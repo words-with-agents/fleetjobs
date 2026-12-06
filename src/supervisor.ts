@@ -8,7 +8,16 @@ import { constants } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { schedule } from "./schedule.ts";
 import type { Job, QueueState } from "./schema.ts";
-import { appendLog, clearKey, liveJobs, pruneJobs, self, withLock, writeJob } from "./store.ts";
+import {
+  appendLog,
+  clearKey,
+  liveJobs,
+  parseJob,
+  pruneJobs,
+  self,
+  withLock,
+  writeJob,
+} from "./store.ts";
 
 const TICK_MS = 500;
 const KILL_AFTER_MS = 30_000;
@@ -17,7 +26,8 @@ const CANCELLED = 130;
 
 const now = (): number => Date.now() / 1000;
 
-let job: Job = { ...(JSON.parse(process.argv[2]!) as Omit<Job, "owner">), owner: self() };
+// The client passes the job without an owner; this process becomes it.
+let job: Job = { ...parseJob(process.argv[2]!), owner: self() };
 let cancelled = false;
 let child: ChildProcess | undefined;
 

@@ -89,6 +89,7 @@ async function startSupervisor(spec: Omit<Job, "owner">): Promise<Job> {
   });
   closeSync(stdout);
   closeSync(stderr);
+  // SAFETY: stdio[3] is the "pipe" asked for above, which Node gives as a readable stream.
   const pipe = child.stdio[3] as Readable;
   const ready = await new Promise<boolean>((resolve) => {
     pipe.once("data", () => resolve(true));

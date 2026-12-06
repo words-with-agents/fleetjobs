@@ -17,7 +17,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Job } from "./schema.ts";
+import { JOB_SCHEMA, type Job } from "./schema.ts";
 
 /** The process that owns a record or the lock. */
 export type Owner = Job["owner"];
@@ -76,11 +76,28 @@ export function alive(owner: Owner): boolean {
   return startTime(owner.pid) === owner.start;
 }
 
+/** Only this package writes job documents, so the schema id is enough to trust the rest. */
+export function parseJob(text: string): Job {
+  const value: unknown = JSON.parse(text);
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    !("schema" in value) ||
+    value.schema !== JOB_SCHEMA
+  )
+    throw new Error(`Not a ${JOB_SCHEMA} document: ${text.slice(0, 80)}`);
+  // SAFETY: the schema id checked above names a document this package wrote.
+  return value as Job;
+}
+
+const errorCode = (error: unknown): unknown =>
+  typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+
 export async function readJob(id: string): Promise<Job | undefined> {
   try {
-    return JSON.parse(await readFile(jobFile(id), "utf8")) as Job;
+    return parseJob(await readFile(jobFile(id), "utf8"));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    if (errorCode(error) === "ENOENT") return undefined;
     throw error;
   }
 }
@@ -110,8 +127,9 @@ export async function withLock<T>(fn: () => Promise<T>): Promise<T> {
         await link(tmp, lock);
         break;
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        if (errorCode(error) !== "EEXIST") throw error;
       }
+      // The holder may release the lock between the link and this read.
       const held = await readFile(lock, "utf8").catch(() => undefined);
       const [pid = 0, start = 0] = held?.split(" ").map(Number) ?? [];
       if (held !== undefined && !alive({ pid, start })) {
@@ -133,6 +151,7 @@ export async function withLock<T>(fn: () => Promise<T>): Promise<T> {
 
 /** The job a live key points at. Call it under the lock. */
 export async function keyedJob(key: string): Promise<Job | undefined> {
+  // No key file: no live job runs this command.
   const id = await readFile(keyFile(key), "utf8").catch(() => undefined);
   const job = id === undefined ? undefined : await readJob(id);
   return job !== undefined && live(job) ? job : undefined;
@@ -144,6 +163,7 @@ export async function setKey(key: string, id: string): Promise<void> {
 
 /** Removes the key while it still points at `id`. Call it under the lock. */
 export async function clearKey(key: string, id: string): Promise<void> {
+  // No key file: liveJobs already dropped it.
   if ((await readFile(keyFile(key), "utf8").catch(() => undefined)) === id)
     await unlink(keyFile(key));
 }
@@ -184,11 +204,12 @@ export async function appendLog(job: Job): Promise<void> {
 
 /** The final records in the current log that ended at or after `since`. */
 export async function loggedSince(since: number): Promise<Job[]> {
+  // No log yet until the first job ends.
   const text = await readFile(logFile(), "utf8").catch(() => "");
   return text
     .split("\n")
     .filter((line) => line !== "")
-    .map((line) => JSON.parse(line) as Job)
+    .map(parseJob)
     .filter((job) => (job.endedAt ?? 0) >= since);
 }
 
