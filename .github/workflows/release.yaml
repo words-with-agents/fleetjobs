@@ -186,7 +186,7 @@ jobs:
                 *) tag=latest ;;
               esac
             fi
-            npm publish "$tarball" --ignore-scripts --access public --tag "$tag"
+            npm publish "$tarball" --provenance --ignore-scripts --access public --tag "$tag"
           }
           export -f publish_package
           jq -jr '.[] | ., "\u0000"' <<<"$FILES" | xargs -0 -r -n 1 -P 4 bash -c 'set -euo pipefail; publish_package "$1"' _

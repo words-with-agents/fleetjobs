@@ -42,7 +42,7 @@ export async function readRemoteConfig(
   const never = field(parsed, "never");
   return {
     hosts,
-    never: Array.isArray(never) ? never.filter((p) => typeof p === "string") : ["quiverdk/*"],
+    never: Array.isArray(never) ? never.filter((p) => typeof p === "string") : [],
   };
 }
 

@@ -19,7 +19,6 @@ Modules:
 
 ## Rules
 
-- The repository is private, so `release.yaml` publishes without `--provenance` and `publishConfig` has no `provenance`. Restore both when the repository goes public.
 - Exported names and signatures stay stable; a change to one is a breaking change.
 - `schedule()` is pure: it reads a `QueueState` and touches no clock, disk or network.
 - Only a job's owner (its supervisor) writes its `job.json`.
@@ -30,7 +29,7 @@ Modules:
 - `src/supervisor.ts` runs as its own process, started by path from `src/jobs.ts` (`supervisor.ts` under the tests, `supervisor.mjs` in `dist/`). It is a `pack.entry` and a knip entry without being an export; renaming it breaks every job.
 - `src/host.ts` is sent whole to each host and run with `node -e`, so it imports only `node:` modules, and its mode dispatch stays at the end of the file, after every declaration it calls. It is a `pack.entry` and a knip entry like the supervisor.
 - A host whose `address` in the config is an absolute folder runs on this machine with that folder as its home (`localTransport`); the tests rely on it. They also lower the busy rule's limits (`HEAVY_HOST_MIN_DISK_GB`, `HEAVY_HOST_MIN_MEM_GB`, `HEAVY_HOST_MAX_OTHERS`), because a CI runner has under 15 GB of disk.
-- `FLEETJOBS_CONFIG` replaces `~/.config/fleetjobs/config.json`. The `live` vitest project (`test/live/*.live.ts`, `pnpm test:live`, never in CI) drives the heavy at `FLEETJOBS_BIN` (default `dist/cli.mjs`) on this machine, on servarica and through the skills repo's `oom-test.sh` scenario D; `local.heavy: 0` also needs `idle: 0`, or an idle machine still runs jobs.
+- `FLEETJOBS_CONFIG` replaces `~/.config/fleetjobs/config.json`. The `live` vitest project (`test/live/*.live.ts`, `pnpm test:live`, never in CI) drives the heavy at `FLEETJOBS_BIN` (default `dist/cli.mjs`) on this machine, on the ssh host `FLEETJOBS_LIVE_HOST` (default `servarica`) and through scenario D of `oom-test.sh` in the skills checkout at `FLEETJOBS_SKILLS` (default `~/onmax/skills`); `local.heavy: 0` also needs `idle: 0`, or an idle machine still runs jobs.
 - A test that starts jobs calls `settle()` from `test/settle.ts` before it removes its store: a supervisor still writes its log line and prunes after its job is done, so removing the store first fails with "directory not empty".
 - A test that starts jobs sets `HEAVY_DIR` to a temporary folder, or its jobs land in the real store at `~/.local/state/fleetjobs`.
 - The README stays at 600 words or fewer, and its commands and output come from a run.

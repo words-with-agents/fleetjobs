@@ -2,15 +2,15 @@
 // a throwaway app-oomtest.slice (MemoryMax 1G), so only that scope is at risk.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vite-plus/test";
 import { bin } from "./heavy.ts";
 
-const skills = "/home/maxi/onmax/skills";
+const skills = process.env.FLEETJOBS_SKILLS ?? join(homedir(), "onmax/skills");
 const script = spawnSync(
   "git",
-  ["-C", skills, "show", "origin/feat/fleetjobs:skills/fleet/slimbook/oom-test.sh"],
+  ["-C", skills, "show", "origin/main:skills/fleet/slimbook/oom-test.sh"],
   { encoding: "utf8" },
 );
 

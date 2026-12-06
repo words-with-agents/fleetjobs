@@ -70,7 +70,7 @@ const job = (fields: Partial<Job> = {}): Job => ({
 
 const config = (fields: Partial<RemoteConfig> = {}): RemoteConfig => ({
   hosts: [host()],
-  never: ["quiverdk/*"],
+  never: ["acme/*"],
   ...fields,
 });
 
@@ -190,8 +190,8 @@ describe("which jobs may leave", () => {
   it("keeps light jobs, HEAVY_LOCAL and repositories the config names here", async () => {
     expect(why(job({ lane: "light" }))).toBe("light jobs run here");
     expect(why(job({ remote: "never" }))).toBe("HEAVY_LOCAL=1 keeps it here");
-    git("remote", "add", "origin", "git@github.com:quiverdk/portal.git");
-    expect(why(job())).toBe("the config keeps quiverdk/* here");
+    git("remote", "add", "origin", "git@github.com:acme/portal.git");
+    expect(why(job())).toBe("the config keeps acme/* here");
     expect(why(job(), config({ never: [] }))).toBeUndefined();
   });
 
@@ -311,7 +311,7 @@ describe("the supervisor with hosts", () => {
   const fastHost = (local: object = {}, speed = 1000): Promise<void> =>
     writeFile(
       join(home(), ".config/fleetjobs/config.json"),
-      JSON.stringify({ local, hosts: [host("h1", { speed })] }),
+      JSON.stringify({ local, hosts: [host("h1", { speed })], never: ["acme/*"] }),
     );
 
   it("places a job on the host when the config closes the local slots", async () => {
@@ -381,7 +381,7 @@ describe("the supervisor with hosts", () => {
 
     await enable();
     await rm(join(dir, "store", "hosts", "h1.json"));
-    git("remote", "add", "origin", "https://github.com/quiverdk/portal");
+    git("remote", "add", "origin", "https://github.com/acme/portal");
     const never = await submit(["sh", "-c", "true"], { cwd: repo(), remote: "any" });
     expect(await wait(never)).toBe(0);
     expect(await readJob(never)).toMatchObject({ where: "local", remote: "never" });

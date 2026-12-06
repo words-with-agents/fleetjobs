@@ -66,6 +66,7 @@ describe("a config file that does not parse", () => {
       JSON.stringify({ local: { heavy: 4 }, hosts: [{ name: "a", address: "a" }] }),
     );
     expect((await readLocalConfig(file, warn)).heavy).toBe(4);
+    expect((await readRemoteConfig(file, warn)).never).toEqual([]);
     await writeFile(file, '{"local": {"heavy": 4}, "hos');
     for (let tick = 0; tick < 3; tick++) {
       expect((await readLocalConfig(file, warn)).heavy).toBe(4);
