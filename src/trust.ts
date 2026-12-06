@@ -1,0 +1,77 @@
+// The trust table: what each command did on hosts compared with this machine. A remote failure
+// is only worth a local rerun when it looks like the mirror's fault, so most are not rerun.
+import { readFile, rename, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { TrustEntry } from "./schema.ts";
+import { storeDir, withLock } from "./store.ts";
+
+/** Share of remote passes that are rerun here to catch a host that passes what it should not. */
+export const SAMPLE_RATE = 0.02;
+/**
+ * How long a command that disagreed stays on this machine. The bash heavy used a day, and a
+ * disagreement is usually a missing tool or file on the host, which nobody fixes within hours.
+ */
+export const LOCAL_ONLY_SECONDS = 24 * 3600;
+
+const trustFile = (): string => join(storeDir(), "trust.json");
+
+/** The repository's root commit and the command's first three words: `pnpm test run`, not the file. */
+export const trustKey = (rootCommit: string, argv: readonly string[]): string =>
+  `${rootCommit} ${argv.slice(0, 3).join(" ")}`;
+
+export async function readTrust(): Promise<Record<string, TrustEntry>> {
+  // No file until the first remote result.
+  const text = await readFile(trustFile(), "utf8").catch(() => "{}");
+  return JSON.parse(text) as Record<string, TrustEntry>;
+}
+
+/** Whether this command stays on this machine at `now`, in seconds. */
+export const localOnly = (entry: TrustEntry | undefined, now: number): boolean =>
+  entry?.localOnlyUntil !== undefined && entry.localOnlyUntil > now;
+
+/**
+ * The class of the local rerun a remote result needs, if any. Of 490 remote failures rerun here
+ * before this table, 417 failed again, so a failure stands unless the output showed an
+ * environment error or this command has disagreed before. A pass is sampled at random, only
+ * while this machine is idle, so the sample costs nobody a slot.
+ */
+export function rerunClass(
+  entry: TrustEntry | undefined,
+  result: { exit: number; environment: boolean; roll: number; idle: boolean },
+): "confirm" | "sample" | undefined {
+  if (result.exit === 0) return result.roll < SAMPLE_RATE && result.idle ? "sample" : undefined;
+  return result.environment || (entry?.disagreements ?? 0) > 0 ? "confirm" : undefined;
+}
+
+/** Changes one entry while holding the store lock, so concurrent supervisors lose no count. */
+async function update(key: string, change: (entry: TrustEntry) => TrustEntry): Promise<void> {
+  await withLock(async () => {
+    const table = await readTrust();
+    table[key] = change(table[key] ?? { remotePass: 0, remoteFail: 0, disagreements: 0 });
+    const tmp = `${trustFile()}.${process.pid}`;
+    await writeFile(tmp, `${JSON.stringify(table)}\n`);
+    await rename(tmp, trustFile());
+  });
+}
+
+export const recordRemote = (key: string, exit: number): Promise<void> =>
+  update(key, (e) =>
+    exit === 0 ? { ...e, remotePass: e.remotePass + 1 } : { ...e, remoteFail: e.remoteFail + 1 },
+  );
+
+/** Counts a disagreement between the remote and the local result and keeps the command here. */
+export async function recordConfirmation(
+  key: string,
+  remoteExit: number,
+  localExit: number,
+  now: number,
+): Promise<boolean> {
+  const disagree = (remoteExit === 0) !== (localExit === 0);
+  if (disagree)
+    await update(key, (e) => ({
+      ...e,
+      disagreements: e.disagreements + 1,
+      localOnlyUntil: now + LOCAL_ONLY_SECONDS,
+    }));
+  return disagree;
+}

@@ -41,6 +41,14 @@ import {
   withLock,
   writeJob,
 } from "./store.ts";
+import {
+  localOnly,
+  readTrust,
+  recordConfirmation,
+  recordRemote,
+  rerunClass,
+  trustKey,
+} from "./trust.ts";
 
 const TICK_MS = 500;
 /** How long finished jobs in the log stay the basis of usage and classes before it is read again. */
@@ -85,7 +93,10 @@ job = { ...job, ...classify(job, await history()) };
 const remote = eligibility(job, await readRemoteConfig(machine.configFile, warn));
 // The scheduler places a job on a host only while its record allows it.
 const mirror: Mirror | undefined = "local" in remote ? undefined : remote;
-if (mirror === undefined) job = { ...job, remote: "never" };
+const trustId = mirror === undefined ? "" : trustKey(mirror.rootCommit, job.argv);
+// A command that disagreed with this machine stays here until its window ends.
+if (mirror === undefined || localOnly((await readTrust())[trustId], now()))
+  job = { ...job, remote: "never" };
 await writeJob(job);
 try {
   writeSync(3, "ready\n");
@@ -96,6 +107,8 @@ try {
 
 let exit = CANCELLED;
 const attempts: Job["attempts"] = [];
+/** The remote exit that a local rerun is checked against. */
+let remoteExit: number | undefined;
 while (await takeSlot()) {
   if (job.where === "local") {
     const local = runLocal(job, machine, say);
@@ -104,6 +117,11 @@ while (await takeSlot()) {
     const result = await local.done;
     exit = result.exit;
     attempts.push(...result.attempts);
+    if (remoteExit !== undefined && exit !== CANCELLED) {
+      const disagreed = await recordConfirmation(trustId, remoteExit, exit, now());
+      if (disagreed)
+        say("it disagreed with the run on the host, so this command stays here for a day.");
+    }
     break;
   }
   const host = chosen!;
@@ -124,17 +142,27 @@ while (await takeSlot()) {
   const result = await far.done;
   exit = result.exit;
   attempts.push(result.attempt);
-  if (result.rerun === undefined) break;
-  // Later the trust table also decides which remote failures to confirm here.
+  if (cancelled) break;
   if (result.rerun === "not started") {
     await rest(storeDir(), host, `it did not start a job (exit ${result.exit})`, now());
     say(`it did not start on ${host.name}, so it goes back to its place in the queue here.`);
     job = { ...requeued(job), remote: "never" };
   } else {
+    await recordRemote(trustId, result.exit);
+    const again = rerunClass((await readTrust())[trustId], {
+      exit: result.exit,
+      environment: result.rerun === "environment",
+      roll: Math.random(),
+      idle: localState(machine.proc).idle,
+    });
+    if (again === undefined) break;
+    remoteExit = result.exit;
     say(
-      `it failed on ${host.name} for something the mirror lacks, so it runs here ahead of the queue.`,
+      again === "sample"
+        ? `it passed on ${host.name}; this is a spot check, so it also runs here and that result counts.`
+        : `it failed on ${host.name} and the table does not trust that, so it runs here ahead of the queue.`,
     );
-    job = { ...requeued(job), remote: "never", class: "confirm" };
+    job = { ...requeued(job), remote: "never", class: again };
   }
   await writeJob(job);
 }
