@@ -40,8 +40,7 @@ export function systemMachine(storeDir: string): Machine {
     systemdRun: "systemd-run",
     systemctl: "systemctl",
     choom: onPath("choom", process.env.PATH ?? ""),
-    configFile:
-      process.env.FLEETJOBS_CONFIG ?? join(homedir(), ".config/fleetjobs/config.json"),
+    configFile: process.env.FLEETJOBS_CONFIG ?? join(homedir(), ".config/fleetjobs/config.json"),
     storeDir,
     env: process.env,
     uid: process.getuid!(),
