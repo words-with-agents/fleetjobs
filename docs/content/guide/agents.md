@@ -37,6 +37,7 @@ Output of the job goes to stdout and stderr as it would without `heavy`. Heavy's
 | `0` | The command passed | Go on |
 | `1` | A heavy command failed, such as an unknown job id | Read the message |
 | `2` | The invocation is wrong | Read the `fix:` line. The same call gives the same result |
+| `64` | `heavy` refuses the command, such as `pnpm store prune` | Do not run it through `heavy`. The disk timer prunes the stores |
 | `75` | Nobody waited for the job, so it left the queue | Run it again |
 | `124` | The job passed its time limit, `HEAVY_MAX` | Find out why it hangs, or raise the limit once |
 | `130` | The job was cancelled | None |

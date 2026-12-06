@@ -66,16 +66,17 @@ const exit = await wait(id);
 
 ## Environment
 
-| Variable          | Effect                                                    |
-| ----------------- | --------------------------------------------------------- |
-| `HEAVY_MAX`       | Seconds a job may run: 1200, light 300, `0` for no limit  |
-| `HEAVY_LOCAL=1`   | Keep the job on this machine                              |
-| `HEAVY_REMOTE=1`  | Let any command, not only builds and tests, leave         |
-| `HEAVY_DIR`       | The store, `~/.local/state/fleetjobs` by default          |
-| `HEAVY_SLICE`     | The systemd slice for job scopes                          |
-| `HEAVY_OOM_WAIT`  | Seconds to wait for memory before the retry, 180          |
-| `HEAVY_NO_SCOPE`  | Run jobs without a systemd scope                          |
-| `HEAVY_NIGHT_RUN` | Set on the night run, so a killed job is not queued again |
+| Variable            | Effect                                                     |
+| ------------------- | ---------------------------------------------------------- |
+| `HEAVY_MAX`         | Seconds a job may run: 1200, light 300, `0` for no limit   |
+| `HEAVY_LOCAL=1`     | Keep the job on this machine                               |
+| `HEAVY_REMOTE=1`    | Let any command, not only builds and tests, leave          |
+| `HEAVY_DIR`         | The store, `~/.local/state/fleetjobs` by default           |
+| `HEAVY_SLICE`       | The systemd slice for job scopes                           |
+| `HEAVY_OOM_WAIT`    | Seconds to wait for memory before the retry, 180           |
+| `HEAVY_NO_SCOPE`    | Run jobs without a systemd scope                           |
+| `HEAVY_MAINTENANCE` | Lets `pnpm store prune` run; else `heavy` refuses, exit 64 |
+| `HEAVY_NIGHT_RUN`   | Set on the night run, so a killed job is not queued again  |
 
 ## Remote hosts
 

@@ -75,6 +75,7 @@ A command run through `heavy <cmd>` returns the exit code of `<cmd>`. These are 
 | `2` | The invocation is wrong, such as an unknown flag. The next line names the fix |
 | `74` | A job passed on a host, but the files it wrote did not come back intact |
 | `75` | Nobody waited for the job, so it left the queue |
+| `64` | `heavy` refuses the command: `pnpm store prune` without `HEAVY_MAINTENANCE` set |
 | `124` | The job passed its time limit |
 | `130` | The job was cancelled |
 | `137` | The job was killed for memory | Run `heavy --help` for the same list as this page.

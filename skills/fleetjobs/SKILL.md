@@ -11,7 +11,7 @@ Many agents share one machine. `heavy` puts your command in a queue and runs it 
 2. If your shell may give up before the job ends, queue it and come back:
    - `heavy submit <cmd>` prints a job id and returns at once.
    - `heavy wait <id>` waits and returns the exit code. Run it again if it was interrupted: the job keeps running without it.
-3. Read the exit code as the command's: `0` passed, anything else is the command's own failure. Heavy's own failures are `2` for a wrong invocation (read the `fix:` line) and `75` when a job was dropped because nobody waited for it in time. Run it again.
+3. Read the exit code as the command's: `0` passed, anything else is the command's own failure. Heavy's own failures are `2` for a wrong invocation (read the `fix:` line), `64` when it refuses the command (`pnpm store prune` is never a queued job) and `75` when a job was dropped because nobody waited for it in time. Run it again.
 4. To see the queue, run `heavy status`, or `heavy status --json` for the records. To stop a job, run `heavy cancel <id>`.
 
 Do not:

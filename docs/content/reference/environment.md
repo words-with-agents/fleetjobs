@@ -17,6 +17,8 @@ Set these in the environment of the `heavy` call, except where noted.
 | `HEAVY_SLICE` | `app-t3code-heavy.slice` | The systemd slice for each job's scope |
 | `HEAVY_NO_SCOPE` | unset | Any value runs jobs without a systemd scope |
 | `HEAVY_OOM_WAIT` | `180` | Seconds to wait for memory before the retry after a kill |
+| `HEAVY_MAINTENANCE` | unset | Any value lets `pnpm store prune` run through `heavy`; without it `heavy` refuses with exit 64 |
+| `FLEETJOBS_CONFIG` | `~/.config/fleetjobs/config.json` | The config file to read. The live tests use it |
 | `HEAVY_NIGHT_RUN` | unset | Set by `heavy night run`. A job killed for memory is not queued again |
 
 ## On a host

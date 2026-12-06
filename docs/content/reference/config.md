@@ -26,7 +26,7 @@ Slot counts on this machine. See [placement](/guide/placement#lanes-and-slots).
 | `light` | `1` | Light slots that are always open |
 | `lightExtra` | `1` | Extra light slots while CPU pressure is low |
 
-Setting `heavy` and `idle` to `0` sends every heavy job to a host.
+Setting `heavy` and `idle` both to `0` sends every heavy job to a host.
 
 ## `hosts`
 

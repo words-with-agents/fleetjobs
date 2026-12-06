@@ -31,6 +31,7 @@ Modules:
 - `src/host.ts` is sent whole to each host and run with `node -e`, so it imports only `node:` modules, and its mode dispatch stays at the end of the file, after every declaration it calls. It is a `pack.entry` and a knip entry like the supervisor.
 - A host whose `address` in the config is an absolute folder runs on this machine with that folder as its home (`localTransport`); the tests rely on it. They also lower the busy rule's limits (`HEAVY_HOST_MIN_DISK_GB`, `HEAVY_HOST_MIN_MEM_GB`, `HEAVY_HOST_MAX_OTHERS`), because a CI runner has under 15 GB of disk.
 - `FLEETJOBS_CONFIG` replaces `~/.config/fleetjobs/config.json`. The `live` vitest project (`test/live/*.live.ts`, `pnpm test:live`, never in CI) drives the heavy at `FLEETJOBS_BIN` (default `dist/cli.mjs`) on this machine, on servarica and through the skills repo's `oom-test.sh` scenario D; `local.heavy: 0` also needs `idle: 0`, or an idle machine still runs jobs.
+- A test that starts jobs calls `settle()` from `test/settle.ts` before it removes its store: a supervisor still writes its log line and prunes after its job is done, so removing the store first fails with "directory not empty".
 - A test that starts jobs sets `HEAVY_DIR` to a temporary folder, or its jobs land in the real store at `~/.local/state/fleetjobs`.
 - The README stays at 600 words or fewer, and its commands and output come from a run.
 - `docs/` is a Nuxt app and a workspace package. Its build and `pnpm check:doctor` check it; the root lint and format skip it. Deploy settings are in `docs/README.md`.
@@ -48,7 +49,11 @@ Modules:
 | Unused files and exports      | `pnpm knip`                           |
 | Everything before a PR        | `pnpm ready`                          |
 | README and docs wording       | `pnpm lint:words`                     |
+| Live run on real hosts        | `pnpm build && pnpm test:live`        |
 | Vite Doctor, strict           | `pnpm check:doctor`                   |
+
+- `pnpm test:live` drives a real binary (`FLEETJOBS_BIN`, default `dist/cli.mjs`) in a temporary store and config (`FLEETJOBS_CONFIG`, which `src/local.ts` reads in place of `~/.config/fleetjobs/config.json`), on this machine and a real host. It never runs in CI. In its config, `local.heavy: 0` keeps heavy jobs off this machine only with `idle: 0` too.
+- `heavy` refuses `pnpm store prune` with exit 64 unless `HEAVY_MAINTENANCE` is set (`refusal` in `src/local.ts`).
 
 ## Conventions
 
