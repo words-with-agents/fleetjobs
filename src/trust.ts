@@ -6,7 +6,7 @@ import type { TrustEntry } from "./schema.ts";
 import { storeDir, withLock } from "./store.ts";
 
 /** Share of remote passes that are rerun here to catch a host that passes what it should not. */
-export const SAMPLE_RATE = 0.02;
+const SAMPLE_RATE = 0.02;
 /**
  * How long a command that disagreed stays on this machine. The bash heavy used a day, and a
  * disagreement is usually a missing tool or file on the host, which nobody fixes within hours.
