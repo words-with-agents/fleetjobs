@@ -9,7 +9,7 @@ icon: i-lucide-download
 pnpm add -g fleetjobs
 ```
 
-Requires Node 22.20 or later.
+Requires Node 22.20 or later, on Linux. The local machine rules use `/proc` and systemd, and remote hosts need `ssh` and `rsync`.
 
 ## First run
 
@@ -34,7 +34,13 @@ heavy --light pnpm lint
 heavy submit pnpm build
 heavy status
 ```
+
+`submit` prints a job id. `heavy wait <id>` waits for the job and returns its exit code.
 ::
+
+## Next
+
+Add a machine that can take jobs in [Remote hosts](/guide/hosts), or tune the slots in [the config file](/reference/config).
 
 ## What you get
 
