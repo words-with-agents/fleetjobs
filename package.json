@@ -1,6 +1,6 @@
 {
   "name": "fleetjobs",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Runs your agents' builds and tests on whichever machine finishes them first.",
   "keywords": [
     "agent",
