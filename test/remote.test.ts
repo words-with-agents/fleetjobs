@@ -30,6 +30,11 @@ function git(...args: string[]): void {
   execFileSync("git", ["-C", repo(), ...args], { stdio: "ignore" });
 }
 
+// A CI runner has under 15 GB of disk, and the other test files load its CPUs.
+process.env.HEAVY_HOST_MIN_DISK_GB = "0";
+process.env.HEAVY_HOST_MIN_MEM_GB = "0";
+process.env.HEAVY_HOST_MAX_OTHERS = "101";
+
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "fleetjobs-remote-"));
   await mkdir(join(repo(), "src"), { recursive: true });

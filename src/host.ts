@@ -26,6 +26,14 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 const base = join(homedir(), "overflow");
 const GB = 1024 * 1024 * 1024;
+/**
+ * The busy rule's limits. A host may set them in its environment; the tests lower them, because a
+ * CI runner has under 15 GB of disk and its other test files load the CPUs.
+ */
+const limit = (name: string, fallback: number): number => Number(process.env[name] ?? fallback);
+const MIN_MEM_GB = limit("HEAVY_HOST_MIN_MEM_GB", 3);
+const MIN_DISK_GB = limit("HEAVY_HOST_MIN_DISK_GB", 15);
+const MAX_OTHERS = limit("HEAVY_HOST_MAX_OTHERS", 25);
 /** Matches what a mirror lacks: .git, and the caller's own /tmp files. */
 const ENVIRONMENT_ERROR = /not a git repository|\/tmp\/claude-\d+\//;
 const KILL_AFTER_MS = 30_000;
@@ -86,10 +94,10 @@ function ourJiffies(): Map<number, number> {
 async function busy(): Promise<string | undefined> {
   if (!existsSync(join(base, "ENABLED"))) return `overflow is off (no ~/overflow/ENABLED)`;
   const meminfo = readFileSync("/proc/meminfo", "utf8");
-  if (Number(/^MemAvailable:\s+(\d+)/m.exec(meminfo)?.[1]) * 1024 < 3 * GB)
-    return "under 3 GB free";
+  if (Number(/^MemAvailable:\s+(\d+)/m.exec(meminfo)?.[1]) * 1024 < MIN_MEM_GB * GB)
+    return `under ${MIN_MEM_GB} GB free`;
   const disk = statfsSync(homedir());
-  if (disk.bavail * disk.bsize < 15 * GB) return "under 15 GB disk";
+  if (disk.bavail * disk.bsize < MIN_DISK_GB * GB) return `under ${MIN_DISK_GB} GB disk`;
   // A kernel without pressure stall info leaves the call to what other processes use.
   const psi = existsSync("/proc/pressure/cpu")
     ? /^some avg10=([\d.]+)/m.exec(readFileSync("/proc/pressure/cpu", "utf8"))?.[1]
@@ -104,7 +112,7 @@ async function busy(): Promise<string | undefined> {
   for (const [pid, jiffies] of oursAfter) ours += jiffies - (oursBefore.get(pid) ?? 0);
   const others = Math.max(0, after.busy - before.busy - ours);
   const share = Math.min(100, Math.round((100 * others) / Math.max(1, after.all - before.all)));
-  return share >= 25
+  return share >= MAX_OTHERS
     ? `CPU pressure ${pressure}%, other processes use ${share}% of the CPUs`
     : undefined;
 }
