@@ -25,7 +25,7 @@ interface NightEntry {
 const KEEP_SECONDS = 14 * 24 * 3600;
 /** What a night run needs from the caller's environment; FLEETJOBS_NIGHT_RUN is set again for the run. */
 const KEPT_ENV =
-  /^(PATH|LANG|LC_[A-Z]+|NODE_OPTIONS|NODE_ENV|CI|VITEST_MAX_WORKERS|COREPACK_[A-Z_]+|PNPM_HOME|FLEETJOBS_(?!NIGHT_RUN$)[A-Z_]+)$/;
+  /^(PATH|LANG|LC_[A-Z]+|NODE_OPTIONS|NODE_ENV|CI|VITEST_MAX_WORKERS|COREPACK_[A-Z_]+|PNPM_HOME|FLEETJOBS_(?:CONFIG|DIR|MAX|LOCAL|REMOTE|SLICE|NO_SCOPE|OOM_WAIT|ABANDON))$/;
 
 // The CLI sits next to this module: cli.ts beside the source, cli.mjs in dist.
 const here = fileURLToPath(import.meta.url);

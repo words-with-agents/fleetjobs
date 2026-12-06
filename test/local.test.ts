@@ -432,7 +432,11 @@ describe("the night queue", () => {
     const id = await addNight(night(), job({ argv: ["pnpm", "build"] }), {
       PATH: "/bin",
       FOO: "x",
+      FLEETJOBS_MAX: "60",
+      FLEETJOBS_TEST_TOKEN: "s3cret",
     });
+    const saved = JSON.parse(await readFile(join(night(), id, "entry.json"), "utf8"));
+    expect(saved.env).toEqual({ PATH: "/bin", FLEETJOBS_MAX: "60" });
     expect(await listNight(night())).toEqual([
       expect.stringMatching(new RegExp(`^${id}  queued +.* ${dir}: pnpm build$`)),
     ]);

@@ -31,4 +31,4 @@ These are read by the host script, in the environment of the ssh session on the 
 | `FLEETJOBS_HOST_MIN_DISK_GB` | `15` | Free disk below this makes the host busy |
 | `FLEETJOBS_HOST_MAX_OTHERS` | `25` | The percent of the CPUs that other processes may use while CPU pressure is 40% or more |
 
-`FLEETJOBS_WAIT` and `FLEETJOBS_REMOTES` of the old bash heavy script are gone. See [Migrating](/guide/migrating).
+`HEAVY_WAIT` and `HEAVY_REMOTES` of the old bash heavy script have no new name, and the other `HEAVY_` variables are now `FLEETJOBS_`. See [Migrating](/guide/migrating).
