@@ -28,7 +28,7 @@ const config: UserConfig = defineConfig({
     retry: process.env.CI ? 2 : 0,
     projects: [
       { extends: true, test: { name: "unit", include: ["test/**/*.test.ts"] } },
-      // Drives a real heavy binary on this machine and on servarica: `pnpm test:live`, never in CI.
+      // Drives a real fleetjobs binary on this machine and on servarica: `pnpm test:live`, never in CI.
       {
         extends: true,
         test: {

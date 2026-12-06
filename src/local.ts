@@ -226,13 +226,13 @@ export function isServer(argv: readonly string[]): boolean {
   );
 }
 
-// --- commands heavy refuses ---
+// --- commands fleetjobs refuses ---
 
 /** `pnpm store prune` walks the whole store and held a slot for hours; the disk timer runs it. */
 export function refusal(argv: readonly string[], env: NodeJS.ProcessEnv): string | undefined {
   const list = words(argv);
   if (
-    env.HEAVY_MAINTENANCE === undefined &&
+    env.FLEETJOBS_MAINTENANCE === undefined &&
     list.some((w, i) => w === "store" && list[i + 1] === "prune")
   )
     return "pnpm store prune is not a queued job. slimbook-ttl2.timer prunes both stores daily at 04:30 (and slimbook-disk-guard2 at 92% disk); see the fleet skill's references/slimbook-disk.md.";
@@ -246,7 +246,8 @@ function duration(seconds: number): string {
   return s >= 60 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s` : `${s}s`;
 }
 
-const sliceOf = (env: NodeJS.ProcessEnv): string => env.HEAVY_SLICE ?? "app-t3code-heavy.slice";
+const sliceOf = (env: NodeJS.ProcessEnv): string =>
+  env.FLEETJOBS_SLICE ?? "app-t3code-fleetjobs.slice";
 
 interface Scope {
   /** The command words that put the job in its scope, up to and including the `--`. */
@@ -254,10 +255,10 @@ interface Scope {
   unit: string;
 }
 
-/** The scope's command prefix, or undefined when the job runs plain (HEAVY_NO_SCOPE, no user manager). */
+/** The scope's command prefix, or undefined when the job runs plain (FLEETJOBS_NO_SCOPE, no user manager). */
 function scopeFor(machine: Machine, unit: string): Scope | undefined {
   const { env } = machine;
-  if (env.HEAVY_NO_SCOPE) return undefined;
+  if (env.FLEETJOBS_NO_SCOPE) return undefined;
   const base = [machine.systemdRun, "--user", "--scope", "--quiet", `--slice=${sliceOf(env)}`];
   const probe = spawnSync(base[0]!, [...base.slice(1), "--collect", "true"], {
     env: runtimeEnv(machine),
@@ -357,7 +358,7 @@ export interface LocalRun {
 /**
  * Runs the job here, in its own scope and under its time limit. A job killed for memory exits
  * 137, is retried once when memory frees up, and after a second kill goes to the night queue.
- * `say` receives heavy's own lines for the job's stderr.
+ * `say` receives fleetjobs' own lines for the job's stderr.
  */
 export function runLocal(job: Job, machine: Machine, say: (line: string) => void): LocalRun {
   let stopped = false;
@@ -409,7 +410,7 @@ export function runLocal(job: Job, machine: Machine, say: (line: string) => void
   const done = (async () => {
     const attempts: Job["attempts"] = [];
     const stamp = Math.floor(Date.now() / 1000);
-    let scope = scopeFor(machine, `heavy-${process.pid}-${stamp}.scope`);
+    let scope = scopeFor(machine, `fleetjobs-${process.pid}-${stamp}.scope`);
     let exit = CANCELLED;
     for (const attempt of [1, 2]) {
       if (stopped) break;
@@ -430,7 +431,7 @@ export function runLocal(job: Job, machine: Machine, say: (line: string) => void
       if (oom === undefined) {
         if (result.timedOut)
           say(
-            `stopped after ${duration(job.max)} because HEAVY_MAX is ${job.max}s. If it needs longer, rerun with a higher HEAVY_MAX; if it hung, find out why.`,
+            `stopped after ${duration(job.max)} because FLEETJOBS_MAX is ${job.max}s. If it needs longer, rerun with a higher FLEETJOBS_MAX; if it hung, find out why.`,
           );
         break;
       }
@@ -440,12 +441,12 @@ export function runLocal(job: Job, machine: Machine, say: (line: string) => void
       );
       // A dev server or watcher killed for memory is not retried: it ran outside the queue before.
       if (isServer(job.argv)) break;
-      if (machine.env.HEAVY_NIGHT_RUN !== undefined) {
+      if (machine.env.FLEETJOBS_NIGHT_RUN !== undefined) {
         say("this was the night run, so it is not queued again.");
         break;
       }
       if (attempt === 1 && (await waitForMemory(oom.peakKb))) {
-        scope = scopeFor(machine, `heavy-${process.pid}-${stamp}-retry.scope`);
+        scope = scopeFor(machine, `fleetjobs-${process.pid}-${stamp}-retry.scope`);
         say("retrying now.");
         continue;
       }
@@ -459,22 +460,22 @@ export function runLocal(job: Job, machine: Machine, say: (line: string) => void
       say(
         `tell Maxi that \`${job.argv.join(" ")}\` in ${job.cwd} ${why}, and that it runs tonight unless he rejects it.`,
       );
-      say(`  heavy night reject ${id}    (he says no)`);
-      say(`  heavy night accept ${id}    (he says yes; it runs either way)`);
-      say(`  heavy night show ${id}      (tomorrow: its state and output)`);
+      say(`  fj night reject ${id}    (he says no)`);
+      say(`  fj night accept ${id}    (he says yes; it runs either way)`);
+      say(`  fj night show ${id}      (tomorrow: its state and output)`);
       break;
     }
     return { exit, attempts };
   })();
 
   /**
-   * Waits up to HEAVY_OOM_WAIT seconds (default 180) until the killed job's peak plus 2 GB is free
+   * Waits up to FLEETJOBS_OOM_WAIT seconds (default 180) until the killed job's peak plus 2 GB is free
    * (at least what the lane needs, at most 12 GB) and nothing stalls on memory, on the host or in
-   * the slice above heavy's.
+   * the slice above fleetjobs'.
    */
   async function waitForMemory(peakKb: number): Promise<boolean> {
     const parent = `${sliceOf(machine.env).replace(/-[^-]*$/, "")}.slice`;
-    const wait = Number(machine.env.HEAVY_OOM_WAIT ?? 180);
+    const wait = Number(machine.env.FLEETJOBS_OOM_WAIT ?? 180);
     const floor = (job.lane === "light" ? 2 : 4) * GB;
     const need = Math.min(Math.max(peakKb + 2 * GB, floor), 12 * GB);
     say(

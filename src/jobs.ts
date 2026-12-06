@@ -62,11 +62,12 @@ export async function submitJob(
     lane,
     class: "normal",
     worktree: worktreeOf(cwd),
-    max: env.HEAVY_MAX === undefined ? (lane === "light" ? 300 : 1200) : Number(env.HEAVY_MAX),
+    max:
+      env.FLEETJOBS_MAX === undefined ? (lane === "light" ? 300 : 1200) : Number(env.FLEETJOBS_MAX),
     ...(options.blocking === true ? { blocking: true } : {}),
     remote:
       options.remote ??
-      (env.HEAVY_LOCAL === "1" ? "never" : env.HEAVY_REMOTE === "1" ? "any" : "auto"),
+      (env.FLEETJOBS_LOCAL === "1" ? "never" : env.FLEETJOBS_REMOTE === "1" ? "any" : "auto"),
     ...callerEnv(env),
     state: "queued",
     submittedAt: Date.now() / 1000,
@@ -121,8 +122,7 @@ function worktreeOf(cwd: string): string {
 
 /** Resolves with the job's exit code once it is done, passing its output on as it grows. */
 export async function follow(id: string, output?: Sinks): Promise<number> {
-  if ((await readJob(id)) === undefined)
-    throw new Error(`No job ${id}; heavy status lists the jobs.`);
+  if ((await readJob(id)) === undefined) throw new Error(`No job ${id}; fj status lists the jobs.`);
   const streams = await Promise.all(
     output === undefined
       ? []

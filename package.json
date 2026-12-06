@@ -18,8 +18,8 @@
     "url": "git+https://github.com/words-with-agents/fleetjobs.git"
   },
   "bin": {
-    "fleetjobs": "./dist/cli.mjs",
-    "heavy": "./dist/cli.mjs"
+    "fj": "./dist/cli.mjs",
+    "fleetjobs": "./dist/cli.mjs"
   },
   "files": [
     "dist",

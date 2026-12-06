@@ -32,9 +32,9 @@ const GB = 1024 * 1024 * 1024;
  * CI runner has under 15 GB of disk and its other test files load the CPUs.
  */
 const limit = (name: string, fallback: number): number => Number(process.env[name] ?? fallback);
-const MIN_MEM_GB = limit("HEAVY_HOST_MIN_MEM_GB", 3);
-const MIN_DISK_GB = limit("HEAVY_HOST_MIN_DISK_GB", 15);
-const MAX_OTHERS = limit("HEAVY_HOST_MAX_OTHERS", 25);
+const MIN_MEM_GB = limit("FLEETJOBS_HOST_MIN_MEM_GB", 3);
+const MIN_DISK_GB = limit("FLEETJOBS_HOST_MIN_DISK_GB", 15);
+const MAX_OTHERS = limit("FLEETJOBS_HOST_MAX_OTHERS", 25);
 /** Matches what a mirror lacks: .git, and the caller's own /tmp files. */
 const ENVIRONMENT_ERROR = /not a git repository|\/tmp\/claude-\d+\//;
 const KILL_AFTER_MS = 30_000;
@@ -44,7 +44,7 @@ const [mode, ...args] = process.argv.slice(2);
 const name = hostname().split(".")[0];
 
 function exit(code: number, message: string): never {
-  process.stderr.write(`heavy: ${message}\n`);
+  process.stderr.write(`fleetjobs: ${message}\n`);
   process.exit(code);
 }
 
@@ -124,7 +124,7 @@ function dropOldMirrors(): void {
     "sh",
     [
       "-c",
-      'find "$1" -name node_modules -prune -o -name .heavy-mirror-used -mtime +3 -print | while read -r f; do rm -rf "${f%/.heavy-mirror-used}"; done',
+      'find "$1" -name node_modules -prune -o -name .fleetjobs-mirror-used -mtime +3 -print | while read -r f; do rm -rf "${f%/.fleetjobs-mirror-used}"; done',
       "sh",
       join(base, "mirror"),
     ],
@@ -243,9 +243,9 @@ async function run(a: RunArgs): Promise<number> {
   const slot = claim(a.slots);
   if (slot === undefined) exit(200, `all ${a.slots} slots on ${name} are busy`);
   process.on("exit", () => rmSync(slot, { recursive: true, force: true }));
-  touch(join(mirror, ".heavy-mirror-used"));
+  touch(join(mirror, ".fleetjobs-mirror-used"));
 
-  const tmp = `/tmp/heavy-${process.getuid!()}`;
+  const tmp = `/tmp/fleetjobs-${process.getuid!()}`;
   mkdirSync(tmp, { recursive: true, mode: 0o700 });
   const workers = String(Math.max(1, Math.floor(availableParallelism() / 2)));
   const env = {
@@ -259,14 +259,14 @@ async function run(a: RunArgs): Promise<number> {
   };
 
   if (a.install.length > 0 && !installed(mirror, a.lockHash)) {
-    if (read(join(mirror, ".heavy-install-failed")) === a.lockHash)
+    if (read(join(mirror, ".fleetjobs-install-failed")) === a.lockHash)
       exit(
         203,
-        `dependencies for this lockfile failed to install on ${name} before (see ${mirror}/.heavy-install.log)`,
+        `dependencies for this lockfile failed to install on ${name} before (see ${mirror}/.fleetjobs-install.log)`,
       );
-    process.stderr.write(`heavy: installing dependencies on ${name}, once per lockfile\n`);
+    process.stderr.write(`fleetjobs: installing dependencies on ${name}, once per lockfile\n`);
     const [cmd, cmdArgs, cwd] = command(a, mirror, a.root, a.install);
-    const log = openSync(join(mirror, ".heavy-install.log"), "w");
+    const log = openSync(join(mirror, ".fleetjobs-install.log"), "w");
     // CI=1: pnpm stops instead of asking when it would remove node_modules.
     const result = spawnSync(cmd, cmdArgs, {
       cwd,
@@ -275,17 +275,19 @@ async function run(a: RunArgs): Promise<number> {
     });
     closeSync(log);
     if (result.status !== 0) {
-      writeFileSync(join(mirror, ".heavy-install-failed"), a.lockHash);
-      const tail = readFileSync(join(mirror, ".heavy-install.log"), "utf8").split("\n").slice(-15);
+      writeFileSync(join(mirror, ".fleetjobs-install-failed"), a.lockHash);
+      const tail = readFileSync(join(mirror, ".fleetjobs-install.log"), "utf8")
+        .split("\n")
+        .slice(-15);
       exit(203, `installing dependencies on ${name} failed:\n${tail.join("\n")}`);
     }
-    writeFileSync(join(mirror, ".heavy-lockhash"), a.lockHash);
-    rmSync(join(mirror, ".heavy-install-failed"), { force: true });
+    writeFileSync(join(mirror, ".fleetjobs-lockhash"), a.lockHash);
+    rmSync(join(mirror, ".fleetjobs-install-failed"), { force: true });
   }
 
   const cwd = join(a.root, a.rel);
   if (!existsSync(cwd.replace(a.root, mirror))) exit(202, `no ${a.rel} in the mirror`);
-  const marker = join(mirror, ".heavy-marker");
+  const marker = join(mirror, ".fleetjobs-marker");
   touch(marker);
   const started = statSync(marker).mtimeMs;
   const [cmd, cmdArgs, spawnCwd] = command(a, mirror, cwd, a.argv);
@@ -309,17 +311,17 @@ async function run(a: RunArgs): Promise<number> {
   process.stdin.on("end", stop).on("error", stop).resume();
   const code = await new Promise<number>((resolve) => {
     child.on("error", (error) => {
-      process.stderr.write(`heavy: ${a.argv[0]}: ${error.message}\n`);
+      process.stderr.write(`fleetjobs: ${a.argv[0]}: ${error.message}\n`);
       resolve(127);
     });
     child.on("close", (status, signal) => resolve(status ?? 128 + (signal === "SIGKILL" ? 9 : 15)));
   });
   process.stdin.off("end", stop).pause();
 
-  writeFileSync(join(mirror, ".heavy-changed"), changedSince(mirror, started));
+  writeFileSync(join(mirror, ".fleetjobs-changed"), changedSince(mirror, started));
   if (code !== 0 && ENVIRONMENT_ERROR.test(tail)) {
     process.stderr.write(
-      "heavy: the job needs git metadata or local /tmp files that the mirror lacks; running it locally instead\n",
+      "fleetjobs: the job needs git metadata or local /tmp files that the mirror lacks; running it locally instead\n",
     );
     return 206;
   }
@@ -351,7 +353,8 @@ function signalGroup(pid: number, signal: NodeJS.Signals): void {
 
 function installed(mirror: string, lockHash: string): boolean {
   return (
-    read(join(mirror, ".heavy-lockhash")) === lockHash && existsSync(join(mirror, "node_modules"))
+    read(join(mirror, ".fleetjobs-lockhash")) === lockHash &&
+    existsSync(join(mirror, "node_modules"))
   );
 }
 
@@ -380,7 +383,7 @@ function changedSince(mirror: string, since: number): string {
       if (entry.isDirectory()) walk(path, relPath);
       else if (
         entry.isFile() &&
-        !entry.name.startsWith(".heavy-") &&
+        !entry.name.startsWith(".fleetjobs-") &&
         statSync(path).mtimeMs >= since
       )
         lines.push(`${createHash("sha256").update(readFileSync(path)).digest("hex")}  ${relPath}`);
@@ -420,6 +423,6 @@ if (mode === "probe") {
     }),
   );
 } else if (mode === "changed") {
-  const file = join(base, `mirror${args[0]}`, ".heavy-changed");
+  const file = join(base, `mirror${args[0]}`, ".fleetjobs-changed");
   process.stdout.write(existsSync(file) ? readFileSync(file, "utf8") : "");
 } else exit(2, `unknown mode ${mode}`);

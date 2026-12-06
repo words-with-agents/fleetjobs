@@ -269,7 +269,7 @@ function lastFive(
 
 /**
  * The bash heavy's classes: short at 30 s or less, long at 15 minutes or more (heavy lane only).
- * Without any history a raised HEAVY_MAX made a job long; the log doesn't record HEAVY_MAX, but a
+ * Without any history a raised FLEETJOBS_MAX made a job long; the log doesn't record FLEETJOBS_MAX, but a
  * job that ran past the default 1200 s had it raised.
  */
 function classify(job: LoggedJob, est: { own?: number; family?: number }): Job["class"] {
@@ -315,7 +315,7 @@ function speedOf(host: string, jobs: readonly LoggedJob[], sync: Map<LoggedJob, 
   return median(ratios) ?? 1;
 }
 
-/** When each host could take jobs, from the probes: down or short of memory or disk keeps it out; CPU pressure was heavy's own jobs. */
+/** When each host could take jobs, from the probes: down or short of memory or disk keeps it out; CPU pressure was fleetjobs' own jobs. */
 function availability(logs: Logs, host: string): (t: number) => boolean {
   const changes = logs.probes
     .filter((p) => p.host === host)

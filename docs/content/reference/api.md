@@ -24,7 +24,7 @@ Queues a command and returns the job id as a string. While a job with the same w
 | --- | --- | --- |
 | `cwd` | `process.cwd()` | The working directory |
 | `lane` | `"heavy"` | `"heavy"` or `"light"` |
-| `remote` | from `HEAVY_LOCAL` and `HEAVY_REMOTE`, else `"auto"` | `"auto"`, `"any"` or `"never"` |
+| `remote` | from `FLEETJOBS_LOCAL` and `FLEETJOBS_REMOTE`, else `"auto"` | `"auto"`, `"any"` or `"never"` |
 | `blocking` | `false` | The caller waits for the job, so it leaves the queue after 10 minutes without a waiter, not 60 |
 
 ### `wait(id, options?)`
@@ -53,11 +53,11 @@ const decisions = schedule(state, "default");
 | `SLOTS`, `HALF_LIFE` | The local slot names, and the half-life of the usage count in seconds |
 | `replay(logs, options)` | Runs the scheduler over `Logs` and returns a `ReplayReport`, schema `fleetjobs/replay@1` |
 | `REPLAY_SCHEMA` | `"fleetjobs/replay@1"` |
-| `readLogs(files)`, `defaultLogFiles()` | Read log files, and list the ones `heavy replay` reads by default |
-| `parseText(text, file)`, `parseJobs(text, file)` | Parse the bash heavy's text log, and `log/jobs.jsonl` |
+| `readLogs(files)`, `defaultLogFiles()` | Read log files, and list the ones `fj replay` reads by default |
+| `parseText(text, file)`, `parseJobs(text, file)` | Parse the old bash heavy script's text log, and `log/jobs.jsonl` |
 | `emptyLogs()` | An empty `Logs` to parse into |
 
-`ReplayOptions` is `{ policy, from?, to?, hosts? }`, where `from` and `to` are `YYYY-MM-DD` and `hosts` is a list of `{ name, slots }`. The report holds `parsed`, `assumptions`, `lanes` and `days`; run `heavy replay --json` to see one.
+`ReplayOptions` is `{ policy, from?, to?, hosts? }`, where `from` and `to` are `YYYY-MM-DD` and `hosts` is a list of `{ name, slots }`. The report holds `parsed`, `assumptions`, `lanes` and `days`; run `fj replay --json` to see one.
 
 `schedule` reads no clock, disk or network: it uses `state.now`. A `Decision` is `{ id, start, slot?, finishAt? }` to start a job in `start`, which is `"local"` or a host name, or `{ id, wait }`, where `wait` says why the job waits.
 

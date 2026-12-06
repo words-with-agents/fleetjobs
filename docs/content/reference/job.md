@@ -1,11 +1,11 @@
 ---
 title: Job record
-description: The fields of the fleetjobs/job@1 record that heavy status prints and the store keeps for every job, and the files of the store.
+description: The fields of the fleetjobs/job@1 record that fj status prints and the store keeps for every job, and the files of the store.
 navigation.order: 5
 icon: i-lucide-file-json
 ---
 
-`heavy status --json` prints `{ "schema": "fleetjobs/status@1", "jobs": [...] }`, and each job is a `fleetjobs/job@1` record. Times are seconds since 1970, with fractions.
+`fj status --json` prints `{ "schema": "fleetjobs/status@1", "jobs": [...] }`, and each job is a `fleetjobs/job@1` record. Times are seconds since 1970, with fractions.
 
 ```json
 {
@@ -46,7 +46,7 @@ icon: i-lucide-file-json
 | `remote` | `"auto"`, `"any"` or `"never"` | Whether the job may leave this machine |
 | `env` | object, optional | The variables the caller set beyond its session's own, with their values. A run on a host gets them |
 | `secretEnv` | string[], optional | The names of the variables the caller set that look like secrets. Their values are not stored, and the job stays on this machine |
-| `blocking` | boolean, optional | A waiting `heavy <cmd>` started it |
+| `blocking` | boolean, optional | A waiting `fj <cmd>` started it |
 | `state` | `"queued"`, `"running"` or `"done"` | Where the job is |
 | `submittedAt` | number | When it was queued |
 | `startedAt`, `endedAt` | number, optional | When it started and ended |
@@ -60,7 +60,7 @@ Only a job's supervisor writes its record. A record whose owner died frees its s
 
 ## The store
 
-The store is `$HEAVY_DIR`, or `~/.local/state/fleetjobs`.
+The store is `$FLEETJOBS_DIR`, or `~/.local/state/fleetjobs`.
 
 | Path | Holds |
 | --- | --- |

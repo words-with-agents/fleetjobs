@@ -102,10 +102,10 @@ function secretFile(root: string, depth = 0): string | undefined {
 
 /**
  * Names a login, a desktop, a terminal, systemd, a package manager or an agent session sets, or
- * heavy's own settings. They describe this machine and session, not the job, so a host keeps its own.
+ * fleetjobs' own settings. They describe this machine and session, not the job, so a host keeps its own.
  */
 const SESSION_ENV =
-  /^(HOME|USER|LOGNAME|PATH|SHELL|PWD|OLDPWD|SHLVL|_|HOSTNAME|HOSTTYPE|OSTYPE|MACHTYPE|MAIL|MOTD_SHOWN|TMPDIR|TMP|TEMP|LANG|LANGUAGE|LC_.*|SSH_.*|XDG_.*|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_.*|SESSION_MANAGER|DESKTOP_SESSION|GNOME_.*|GDM.*|KDE_.*|GTK_.*|QT_.*|GPG_.*|GIO_.*|TERM|TERM_.*|COLORTERM|COLUMNS|LINES|VTE_.*|KONSOLE_.*|TMUX.*|STY|WINDOW|LS_COLORS|LESS.*|PAGER|GIT_PAGER|EDITOR|VISUAL|GIT_EDITOR|HIST.*|PS[1-4]|PROMPT_COMMAND|INVOCATION_ID|JOURNAL_STREAM|MANAGERPID.*|SYSTEMD_.*|MEMORY_PRESSURE_.*|NOTIFY_SOCKET|LISTEN_.*|DOCKER_HOST|npm_.*|INIT_CWD|PNPM_HOME|NVM_.*|VOLTA_.*|FNM_.*|CLAUDECODE|CLAUDE_.*|ANTHROPIC_.*|CODEX_.*|AI_AGENT|MCP_.*|T3_.*|T3CODE_.*|VSCODE_.*|CURSOR_.*|HEAVY_.*|FLEETJOBS_CONFIG)$/;
+  /^(HOME|USER|LOGNAME|PATH|SHELL|PWD|OLDPWD|SHLVL|_|HOSTNAME|HOSTTYPE|OSTYPE|MACHTYPE|MAIL|MOTD_SHOWN|TMPDIR|TMP|TEMP|LANG|LANGUAGE|LC_.*|SSH_.*|XDG_.*|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_.*|SESSION_MANAGER|DESKTOP_SESSION|GNOME_.*|GDM.*|KDE_.*|GTK_.*|QT_.*|GPG_.*|GIO_.*|TERM|TERM_.*|COLORTERM|COLUMNS|LINES|VTE_.*|KONSOLE_.*|TMUX.*|STY|WINDOW|LS_COLORS|LESS.*|PAGER|GIT_PAGER|EDITOR|VISUAL|GIT_EDITOR|HIST.*|PS[1-4]|PROMPT_COMMAND|INVOCATION_ID|JOURNAL_STREAM|MANAGERPID.*|SYSTEMD_.*|MEMORY_PRESSURE_.*|NOTIFY_SOCKET|LISTEN_.*|DOCKER_HOST|npm_.*|INIT_CWD|PNPM_HOME|NVM_.*|VOLTA_.*|FNM_.*|CLAUDECODE|CLAUDE_.*|ANTHROPIC_.*|CODEX_.*|AI_AGENT|MCP_.*|T3_.*|T3CODE_.*|VSCODE_.*|CURSOR_.*|FLEETJOBS_(?:CONFIG|DIR|MAX|LOCAL|REMOTE|SLICE|NO_SCOPE|OOM_WAIT|NIGHT_RUN|MAINTENANCE|ABANDON|HOST_[A-Z_]+))$/;
 const SECRET_ENV = /TOKEN|SECRET|PASSWORD|PASSWD|KEY|AUTH|CREDENTIAL|COOKIE|SESSION/i;
 
 /**
@@ -151,12 +151,12 @@ function lockHash(root: string): string {
 }
 
 /**
- * The mirror a job would run in, or why it stays here. `remote: "any"` (HEAVY_REMOTE=1) lets any
+ * The mirror a job would run in, or why it stays here. `remote: "any"` (FLEETJOBS_REMOTE=1) lets any
  * command go; `auto` only builds, tests, typechecks and lint in a checkout with a lockfile.
  */
 export function eligibility(job: Job, config: RemoteConfig): Mirror | { local: string } {
   if (job.lane !== "heavy") return { local: "light jobs run here" };
-  if (job.remote === "never") return { local: "HEAVY_LOCAL=1 keeps it here" };
+  if (job.remote === "never") return { local: "FLEETJOBS_LOCAL=1 keeps it here" };
   if (config.hosts.length === 0) return { local: "the config lists no hosts" };
   if (job.remote === "auto" && !offloadable(job.argv))
     return { local: "only builds, tests, typechecks and lint run elsewhere" };
@@ -354,7 +354,7 @@ function rerunFor(started: boolean, exit: number): RemoteResult["rerun"] {
 
 /**
  * Copies the checkout to `h`, runs the job there under its time limit, and copies back the files
- * it wrote, checking each one's checksum. `say` receives heavy's own lines for the job's stderr.
+ * it wrote, checking each one's checksum. `say` receives fleetjobs' own lines for the job's stderr.
  */
 export function runRemote(run: {
   store: string;
@@ -404,7 +404,7 @@ export function runRemote(run: {
     if (stopped) return { exit: 130, attempt: attempt(130, "cancelled") };
     if (timedOut) {
       say(
-        `stopped after ${job.max}s because HEAVY_MAX is ${job.max}s. If it needs longer, rerun with a higher HEAVY_MAX; if it hung, find out why.`,
+        `stopped after ${job.max}s because FLEETJOBS_MAX is ${job.max}s. If it needs longer, rerun with a higher FLEETJOBS_MAX; if it hung, find out why.`,
       );
       return { exit: TIMEOUT_EXIT, attempt: attempt(TIMEOUT_EXIT, "timeout") };
     }
@@ -414,7 +414,7 @@ export function runRemote(run: {
     });
     if (!fetched.ok) {
       say(
-        `the files the job wrote on ${h.name} did not come back intact, so heavy returns ${result.exit === 0 ? COPY_BACK_EXIT : result.exit}.`,
+        `the files the job wrote on ${h.name} did not come back intact, so fleetjobs returns ${result.exit === 0 ? COPY_BACK_EXIT : result.exit}.`,
       );
       const exit = result.exit === 0 ? COPY_BACK_EXIT : result.exit;
       return { exit, attempt: attempt(exit, "copy-back failed") };

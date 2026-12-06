@@ -14,20 +14,20 @@ import { version } from "./version.ts";
 const usage = `fleetjobs: runs your agents' builds and tests on whichever machine finishes them first.
 
 Usage:
-  heavy [--light] <cmd>      run a command, wait for it, return its exit code
-  heavy submit [--light] <cmd>   queue a command and print its job id
-  heavy wait <id>            wait for a job and return its exit code
-  heavy cancel <id>          stop a job
-  heavy status [--json]      list queued, running and recent jobs
-  heavy night [list|accept|reject|show|run]   manage the night queue
-  heavy replay [--log <file>] [--policy <name>] [--json]   run the scheduler over a log
+  fj [--light] <cmd>            run a command, wait for it, return its exit code
+  fj submit [--light] <cmd>     queue a command and print its job id
+  fj wait <id>                  wait for a job and return its exit code
+  fj cancel <id>                stop a job
+  fj status [--json]            list queued, running and recent jobs
+  fj night [list|accept|reject|show|run]  manage the night queue
+  fj replay [--log <file>] [--policy <name>] [--json]  run the scheduler over a log
 
-A job outlives the heavy that started it: Ctrl-C cancels it, a killed heavy leaves it
-running, and heavy wait <id> picks it up again. Stdin is not passed to the job.
+A job outlives the fleetjobs that started it: Ctrl-C cancels it, a killed fleetjobs leaves it
+running, and fj wait <id> picks it up again. Stdin is not passed to the job.
 
 Options:
   --light          use the light lane
-  --log <file>     with replay, a log to read; repeatable (default: ~/.cache/heavy.log*,
+  --log <file>     with replay, a log to read; repeatable (default: the old bash heavy script's ~/.cache/heavy.log*,
                    ~/.cache/heavy-remote.log and the store's log/jobs.jsonl)
   --policy <name>  with replay, bash (the default) or default
   --from <day>     with replay, the first day to replay, YYYY-MM-DD
@@ -47,12 +47,12 @@ const options = {
   help: { type: "boolean", short: "h" },
 } as const;
 
-/** Commands whose arguments are heavy's own; any other first word starts a command to run. */
+/** Commands whose arguments are fleetjobs' own; any other first word starts a command to run. */
 const commands = ["submit", "wait", "cancel", "status", "night", "replay"];
 
 const STATUS_SCHEMA = "fleetjobs/status@1";
 
-function usageError(message: string, fix = "Run heavy --help for the options."): FailureError {
+function usageError(message: string, fix = "Run fleetjobs --help for the options."): FailureError {
   return new FailureError(failure("usage", message, { fix }));
 }
 
@@ -85,7 +85,7 @@ export async function main(argv: readonly string[]): Promise<number> {
       name === "status" ? STATUS_SCHEMA : name === "replay" ? REPLAY_SCHEMA : "fleetjobs/result@1",
     argv,
     renderers: { json },
-    // run, submit and wait print the job's output or id on stdout; heavy's own lines go to stderr.
+    // run, submit and wait print the job's output or id on stdout; fleetjobs' own lines go to stderr.
     stderrOnly: name !== "status" && name !== "replay" && name !== "night",
   });
   try {
@@ -114,7 +114,7 @@ export async function main(argv: readonly string[]): Promise<number> {
       case "run":
         return await run(out, cmd, lane);
       case "submit": {
-        if (cmd.length === 0) throw usageError("heavy submit needs a command.");
+        if (cmd.length === 0) throw usageError("fleetjobs submit needs a command.");
         const { job } = await submitJob(cmd, { lane });
         process.stdout.write(`${job.id}\n`);
         return 0;
@@ -132,7 +132,7 @@ export async function main(argv: readonly string[]): Promise<number> {
         return await night(out, positionals);
       default:
         throw new FailureError(
-          failure("runtime", `heavy ${name} is not implemented yet.`, {
+          failure("runtime", `fleetjobs ${name} is not implemented yet.`, {
             fix: "It arrives in a later release.",
           }),
         );
@@ -142,32 +142,36 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
 }
 
-/** `heavy night [list|accept <id>|reject <id>|show <id>|run]`. */
+/** `fleetjobs night [list|accept <id>|reject <id>|show <id>|run]`. */
 async function night(out: Out, [sub = "list", id]: string[]): Promise<number> {
   const dir = join(storeDir(), "night");
   const needId = (): string => {
-    if (id === undefined) throw usageError(`heavy night ${sub} takes a job id.`);
+    if (id === undefined) throw usageError(`fleetjobs night ${sub} takes a job id.`);
     return id;
   };
   try {
     switch (sub) {
       case "list": {
         const lines = await listNight(dir);
-        out.write(lines.length === 0 ? "heavy night: nothing queued\n" : `${lines.join("\n")}\n`);
+        out.write(
+          lines.length === 0 ? "fleetjobs night: nothing queued\n" : `${lines.join("\n")}\n`,
+        );
         break;
       }
       case "accept":
       case "reject":
-        out.write(`heavy night: ${await decideNight(dir, needId(), sub)}\n`);
+        out.write(`fleetjobs night: ${await decideNight(dir, needId(), sub)}\n`);
         break;
       case "show":
         out.write(`${(await showNight(dir, needId())).join("\n")}\n`);
         break;
       case "run":
-        out.info(`heavy night: ran ${await runNight(dir, { env: process.env })} job(s).`);
+        out.info(`fleetjobs night: ran ${await runNight(dir, { env: process.env })} job(s).`);
         break;
       default:
-        throw usageError("usage: heavy night [list | accept <id> | reject <id> | show <id> | run]");
+        throw usageError(
+          "usage: fleetjobs night [list | accept <id> | reject <id> | show <id> | run]",
+        );
     }
   } catch (error) {
     if (error instanceof FailureError) throw error;
@@ -177,7 +181,7 @@ async function night(out: Out, [sub = "list", id]: string[]): Promise<number> {
 }
 
 function onlyId(positionals: string[], command: string): string {
-  if (positionals.length !== 1) throw usageError(`heavy ${command} takes one job id.`);
+  if (positionals.length !== 1) throw usageError(`fleetjobs ${command} takes one job id.`);
   return positionals[0]!;
 }
 

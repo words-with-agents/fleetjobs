@@ -26,9 +26,9 @@ const LOG_ROLL_BYTES = 2 * 1024 * 1024;
 const LOG_KEEP_SECONDS = 30 * 24 * 3600;
 const JOB_KEEP_SECONDS = 24 * 3600;
 
-/** `$HEAVY_DIR`, read on every call so each test and each supervisor sees its own. */
+/** `$FLEETJOBS_DIR`, read on every call so each test and each supervisor sees its own. */
 export function storeDir(): string {
-  return process.env.HEAVY_DIR ?? join(homedir(), ".local/state/fleetjobs");
+  return process.env.FLEETJOBS_DIR ?? join(homedir(), ".local/state/fleetjobs");
 }
 
 export const jobDir = (id: string): string => join(storeDir(), "jobs", id);
@@ -261,11 +261,11 @@ export async function watched(id: string): Promise<boolean> {
 
 /**
  * Whether a queued job nobody has waited for in `idle` seconds is given up. A job from a blocking
- * `heavy <cmd>` loses its client when the shell times out; one from `heavy submit` is meant to be
- * picked up later, so it keeps its place six times as long. HEAVY_ABANDON replaces the 10 minutes.
+ * `fj <cmd>` loses its client when the shell times out; one from `fj submit` is meant to be
+ * picked up later, so it keeps its place six times as long. FLEETJOBS_ABANDON replaces the 10 minutes.
  */
 export function abandoned(job: Job, idle: number, env: NodeJS.ProcessEnv): boolean {
-  const base = Number(env.HEAVY_ABANDON ?? 600);
+  const base = Number(env.FLEETJOBS_ABANDON ?? 600);
   return idle >= (job.blocking === true ? base : base * 6);
 }
 

@@ -12,7 +12,7 @@ A job is one command with its working directory, kept as a record until it ends.
 
 | Piece | What it does |
 | --- | --- |
-| `heavy` | Runs a command and returns its exit code |
+| `fj` | Runs a command and returns its exit code |
 | `fleetjobs` | The same command line under the package's name |
 | `fleetjobs` import | `submit`, `wait`, `status` and `cancel` for a program |
 | `fleetjobs/schedule` | The scheduler, a pure function of the queue, with the log parsers and the replay |
