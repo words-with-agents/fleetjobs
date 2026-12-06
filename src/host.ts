@@ -1,0 +1,388 @@
+// The host side of a remote job. The transport sends this file to the host with every call, so a
+// host needs only Node, and it imports only Node's own modules. Modes:
+//   probe <slots>                                         prints {"free":n,"busy":"..."}
+//   run <slots> <root> <rel> <lockHash> <install> <wrap> -- <argv...>
+//   changed <root>                                        prints the files the last run wrote
+// The mirror of a checkout at <root> is ~/overflow/mirror<root>. Exit codes 200-205 mean the job
+// did not start; 206 means it failed for something the mirror lacks, not for the code.
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statfsSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { availableParallelism, homedir, hostname } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
+const base = join(homedir(), "overflow");
+const GB = 1024 * 1024 * 1024;
+/** Matches what a mirror lacks: .git, and the caller's own /tmp files. */
+const ENVIRONMENT_ERROR = /not a git repository|\/tmp\/claude-\d+\//;
+const KILL_AFTER_MS = 30_000;
+
+// `node host.ts <mode> ...` and `node -e <code> host <mode> ...` both leave the mode at argv[2].
+const [mode, ...args] = process.argv.slice(2);
+const name = hostname().split(".")[0];
+
+function exit(code: number, message: string): never {
+  process.stderr.write(`heavy: ${message}\n`);
+  process.exit(code);
+}
+
+// --- whether this host takes work ---
+
+/** CPU jiffies: all, and the ones not spent idle or waiting on disk. */
+function cpuTimes(): { all: number; busy: number } {
+  const fields = readFileSync("/proc/stat", "utf8").split("\n")[0]!.trim().split(/\s+/).slice(1);
+  const values = fields.map(Number);
+  const all = values.reduce((a, b) => a + b, 0);
+  return { all, busy: all - values[3]! - values[4]! };
+}
+
+/** CPU jiffies used so far by the processes our slots started, the slot holders included. */
+function ourJiffies(): number {
+  const parent = new Map<number, number>();
+  const used = new Map<number, number>();
+  for (const entry of readdirSync("/proc")) {
+    if (!/^\d+$/.test(entry)) continue;
+    let stat: string;
+    try {
+      stat = readFileSync(`/proc/${entry}/stat`, "utf8");
+    } catch {
+      continue; // the process ended between the listing and the read
+    }
+    // The command name in field 2 may hold spaces, so fields are counted after its ")".
+    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    parent.set(Number(entry), Number(fields[1]));
+    used.set(Number(entry), Number(fields[11]) + Number(fields[12]));
+  }
+  const holders = new Set(slotPids());
+  let sum = 0;
+  for (const [pid, jiffies] of used)
+    for (let p: number | undefined = pid; p !== undefined && p > 1; p = parent.get(p))
+      if (holders.has(p)) {
+        sum += jiffies;
+        break;
+      }
+  return sum;
+}
+
+/**
+ * Why this host takes no job now, or undefined. Tasks waiting for a CPU 40% of the last 10 s
+ * (pressure stall info) make it busy only while processes other than our jobs use a quarter of
+ * its CPUs: our own jobs competing for the CPUs is what a slot count is for. Under 3 GB of free
+ * memory or 15 GB of free disk it is busy too.
+ */
+async function busy(): Promise<string | undefined> {
+  if (!existsSync(join(base, "ENABLED"))) return `overflow is off (no ~/overflow/ENABLED)`;
+  const meminfo = readFileSync("/proc/meminfo", "utf8");
+  if (Number(/^MemAvailable:\s+(\d+)/m.exec(meminfo)?.[1]) * 1024 < 3 * GB)
+    return "under 3 GB free";
+  const disk = statfsSync(homedir());
+  if (disk.bavail * disk.bsize < 15 * GB) return "under 15 GB disk";
+  // A kernel without pressure stall info leaves the call to what other processes use.
+  const psi = existsSync("/proc/pressure/cpu")
+    ? /^some avg10=([\d.]+)/m.exec(readFileSync("/proc/pressure/cpu", "utf8"))?.[1]
+    : "100";
+  const pressure = Math.floor(Number(psi));
+  if (pressure < 40) return undefined;
+  const [before, oursBefore] = [cpuTimes(), ourJiffies()];
+  await sleep(1000);
+  const [after, oursAfter] = [cpuTimes(), ourJiffies()];
+  const others = Math.max(0, after.busy - before.busy - (oursAfter - oursBefore));
+  const share = Math.round((100 * others) / Math.max(1, after.all - before.all));
+  return share >= 25
+    ? `CPU pressure ${pressure}%, other processes use ${share}% of the CPUs`
+    : undefined;
+}
+
+/** Mirrors no job used for three days go. */
+function dropOldMirrors(): void {
+  spawn(
+    "sh",
+    [
+      "-c",
+      'find "$1" -name node_modules -prune -o -name .heavy-mirror-used -mtime +3 -print | while read -r f; do rm -rf "${f%/.heavy-mirror-used}"; done',
+      "sh",
+      join(base, "mirror"),
+    ],
+    { detached: true, stdio: "ignore" },
+  ).unref();
+}
+
+// --- slots: ~/overflow/heavy-slot-<i>/pid, as the bash heavy kept them ---
+
+const slotDir = (i: number): string => join(base, `heavy-slot-${i}`);
+
+function holder(dir: string): number | undefined {
+  try {
+    return Number(readFileSync(join(dir, "pid"), "utf8"));
+  } catch {
+    return undefined; // no slot, or one whose holder has not written its pid yet
+  }
+}
+
+function running(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A slot whose holder died, or that has had no pid for a minute, is free. */
+function stale(dir: string): boolean {
+  const pid = holder(dir);
+  if (pid !== undefined) return !running(pid);
+  return Date.now() - statSync(dir).mtimeMs > 60_000;
+}
+
+function slotPids(): number[] {
+  if (!existsSync(base)) return [];
+  return readdirSync(base)
+    .filter((entry) => /^heavy-slot-\d+$/.test(entry))
+    .map((entry) => holder(join(base, entry)))
+    .filter((pid): pid is number => pid !== undefined && running(pid));
+}
+
+function freeSlots(slots: number): number {
+  let free = 0;
+  for (let i = 1; i <= slots; i++) if (!existsSync(slotDir(i)) || stale(slotDir(i))) free++;
+  return free;
+}
+
+function claim(slots: number): string | undefined {
+  for (let i = 1; i <= slots; i++) {
+    const dir = slotDir(i);
+    if (existsSync(dir) && stale(dir)) rmSync(dir, { recursive: true, force: true });
+    try {
+      mkdirSync(dir);
+    } catch {
+      continue; // another job holds it
+    }
+    writeFileSync(join(dir, "pid"), String(process.pid));
+    return dir;
+  }
+  return undefined;
+}
+
+// --- running a job ---
+
+interface RunArgs {
+  slots: number;
+  root: string;
+  rel: string;
+  lockHash: string;
+  install: string[];
+  wrap: boolean;
+  argv: string[];
+}
+
+/**
+ * Under bwrap the mirror is mounted at the checkout's own path, so absolute paths in configs,
+ * output and the files a job writes are the ones on the local machine.
+ */
+function command(
+  a: RunArgs,
+  mirror: string,
+  cwd: string,
+  argv: string[],
+): [string, string[], string] {
+  const nice = ["nice", "-n", "10", ...argv];
+  return a.wrap
+    ? [
+        "bwrap",
+        [
+          "--dev-bind",
+          "/",
+          "/",
+          "--bind",
+          mirror,
+          a.root,
+          "--chdir",
+          cwd,
+          "--die-with-parent",
+          "--",
+          ...nice,
+        ],
+        "/",
+      ]
+    : [nice[0]!, nice.slice(1), cwd.replace(a.root, mirror)];
+}
+
+async function run(a: RunArgs): Promise<number> {
+  const mirror = join(base, `mirror${a.root}`);
+  if (!existsSync(mirror)) exit(202, `no mirror at ${mirror}`);
+  const reason = await busy();
+  if (reason !== undefined) exit(200, `${name} is busy: ${reason}`);
+  const slot = claim(a.slots);
+  if (slot === undefined) exit(200, `all ${a.slots} slots on ${name} are busy`);
+  process.on("exit", () => rmSync(slot, { recursive: true, force: true }));
+  touch(join(mirror, ".heavy-mirror-used"));
+
+  const tmp = `/tmp/heavy-${process.getuid!()}`;
+  mkdirSync(tmp, { recursive: true, mode: 0o700 });
+  const workers = String(Math.max(1, Math.floor(availableParallelism() / 2)));
+  const env = {
+    ...process.env,
+    PATH: `${homedir()}/.local/bin:${homedir()}/.npm-global/bin:/usr/local/bin:${process.env.PATH}`,
+    TMPDIR: tmp,
+    VITEST_MAX_WORKERS: workers,
+    // English messages, which the check for what a mirror lacks reads.
+    LANGUAGE: "en",
+  };
+
+  if (a.install.length > 0 && !installed(mirror, a.lockHash)) {
+    if (read(join(mirror, ".heavy-install-failed")) === a.lockHash)
+      exit(
+        203,
+        `dependencies for this lockfile failed to install on ${name} before (see ${mirror}/.heavy-install.log)`,
+      );
+    process.stderr.write(`heavy: installing dependencies on ${name}, once per lockfile\n`);
+    const [cmd, cmdArgs, cwd] = command(a, mirror, a.root, a.install);
+    const log = openSync(join(mirror, ".heavy-install.log"), "w");
+    // CI=1: pnpm stops instead of asking when it would remove node_modules.
+    const result = spawnSync(cmd, cmdArgs, {
+      cwd,
+      env: { ...env, CI: "1" },
+      stdio: ["ignore", log, log],
+    });
+    closeSync(log);
+    if (result.status !== 0) {
+      writeFileSync(join(mirror, ".heavy-install-failed"), a.lockHash);
+      const tail = readFileSync(join(mirror, ".heavy-install.log"), "utf8").split("\n").slice(-15);
+      exit(203, `installing dependencies on ${name} failed:\n${tail.join("\n")}`);
+    }
+    writeFileSync(join(mirror, ".heavy-lockhash"), a.lockHash);
+    rmSync(join(mirror, ".heavy-install-failed"), { force: true });
+  }
+
+  const cwd = join(a.root, a.rel);
+  if (!existsSync(cwd.replace(a.root, mirror))) exit(202, `no ${a.rel} in the mirror`);
+  const marker = join(mirror, ".heavy-marker");
+  touch(marker);
+  const started = statSync(marker).mtimeMs;
+  const [cmd, cmdArgs, spawnCwd] = command(a, mirror, cwd, a.argv);
+  const child = spawn(cmd, cmdArgs, {
+    cwd: spawnCwd,
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
+  });
+  let tail = "";
+  const keep = (chunk: Buffer): void => {
+    tail = (tail + chunk.toString()).slice(-1_000_000);
+  };
+  child.stdout.on("data", (chunk: Buffer) => (keep(chunk), process.stdout.write(chunk)));
+  child.stderr.on("data", (chunk: Buffer) => (keep(chunk), process.stderr.write(chunk)));
+  // The caller keeps stdin open while it waits; end of input means it went away or gave up.
+  const stop = (): void => {
+    signalGroup(child.pid!, "SIGTERM");
+    setTimeout(() => signalGroup(child.pid!, "SIGKILL"), KILL_AFTER_MS).unref();
+  };
+  process.stdin.on("end", stop).on("error", stop).resume();
+  const code = await new Promise<number>((resolve) => {
+    child.on("error", (error) => {
+      process.stderr.write(`heavy: ${a.argv[0]}: ${error.message}\n`);
+      resolve(127);
+    });
+    child.on("close", (status, signal) => resolve(status ?? 128 + (signal === "SIGKILL" ? 9 : 15)));
+  });
+  process.stdin.off("end", stop).pause();
+
+  writeFileSync(join(mirror, ".heavy-changed"), changedSince(mirror, started));
+  if (code !== 0 && ENVIRONMENT_ERROR.test(tail)) {
+    process.stderr.write(
+      "heavy: the job needs git metadata or local /tmp files that the mirror lacks; running it locally instead\n",
+    );
+    return 206;
+  }
+  return code;
+}
+
+function signalGroup(pid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    // The whole group already ended.
+  }
+}
+
+function installed(mirror: string, lockHash: string): boolean {
+  return (
+    read(join(mirror, ".heavy-lockhash")) === lockHash && existsSync(join(mirror, "node_modules"))
+  );
+}
+
+function read(file: string): string | undefined {
+  try {
+    return readFileSync(file, "utf8").trim();
+  } catch {
+    return undefined; // not written yet
+  }
+}
+
+function touch(file: string): void {
+  closeSync(openSync(file, "a"));
+  const now = new Date();
+  utimesSync(file, now, now);
+}
+
+/** `<sha256>  <path>` for every file under `mirror` written since `since`, as sha256sum prints. */
+function changedSince(mirror: string, since: number): string {
+  const lines: string[] = [];
+  const walk = (dir: string, rel: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === "node_modules" || entry.name === ".git") continue;
+      const path = join(dir, entry.name);
+      const relPath = rel === "" ? entry.name : `${rel}/${entry.name}`;
+      if (entry.isDirectory()) walk(path, relPath);
+      else if (
+        entry.isFile() &&
+        !entry.name.startsWith(".heavy-") &&
+        statSync(path).mtimeMs >= since
+      )
+        lines.push(`${createHash("sha256").update(readFileSync(path)).digest("hex")}  ${relPath}`);
+    }
+  };
+  walk(mirror, "");
+  return lines.map((line) => `${line}\n`).join("");
+}
+
+// Last, so every declaration above is initialized when a mode runs.
+if (mode === "probe") {
+  const reason = await busy();
+  process.stdout.write(
+    `${JSON.stringify(reason === undefined ? { free: freeSlots(Number(args[0])) } : { free: 0, busy: reason })}\n`,
+  );
+  if (Math.random() < 1 / 30) dropOldMirrors();
+} else if (mode === "run") {
+  const [slots, root, rel, lockHash, install, wrap, dashes, ...argv] = args;
+  if (dashes !== "--" || argv.length === 0) exit(2, `bad run arguments: ${args.join(" ")}`);
+  // stdin stays open while the caller waits, so the process ends here and not when it closes.
+  process.exit(
+    await run({
+      slots: Number(slots),
+      root: root!,
+      rel: rel!,
+      lockHash: lockHash!,
+      install: install === "" ? [] : (JSON.parse(install!) as string[]),
+      wrap: wrap === "bwrap",
+      argv,
+    }),
+  );
+} else if (mode === "changed") {
+  const file = join(base, `mirror${args[0]}`, ".heavy-changed");
+  process.stdout.write(existsSync(file) ? readFileSync(file, "utf8") : "");
+} else exit(2, `unknown mode ${mode}`);

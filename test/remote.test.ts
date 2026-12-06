@@ -1,0 +1,329 @@
+import { execFileSync } from "node:child_process";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { cancel, status, submit, wait } from "../src/index.ts";
+import { eligibility, hostStates, runRemote, type RemoteConfig } from "../src/remote.ts";
+import { JOB_SCHEMA, type Host, type Job, type Mirror, type Transport } from "../src/schema.ts";
+import { readJob } from "../src/store.ts";
+import { localTransport } from "../src/transport.ts";
+
+let dir: string;
+const repo = (): string => join(dir, "repo");
+const hosts = (): string => join(dir, "hosts");
+const host = (name = "h1", fields: Partial<Host> = {}): Host => ({
+  name,
+  address: join(hosts(), name),
+  slots: 1,
+  speed: 1,
+  ...fields,
+});
+
+/** A host's home with overflow switched on. */
+async function enable(name = "h1"): Promise<void> {
+  await mkdir(join(hosts(), name, "overflow"), { recursive: true });
+  await writeFile(join(hosts(), name, "overflow", "ENABLED"), "");
+}
+
+function git(...args: string[]): void {
+  execFileSync("git", ["-C", repo(), ...args], { stdio: "ignore" });
+}
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "fleetjobs-remote-"));
+  await mkdir(join(repo(), "src"), { recursive: true });
+  await writeFile(join(repo(), "src", "a.txt"), "source\n");
+  await writeFile(join(repo(), ".gitignore"), "out/\n");
+  git("init", "-q");
+  git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "root", "--allow-empty");
+  await enable();
+});
+
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+const job = (fields: Partial<Job> = {}): Job => ({
+  schema: JOB_SCHEMA,
+  id: "j1",
+  key: "k1",
+  cwd: repo(),
+  argv: ["sh", "-c", "true"],
+  lane: "heavy",
+  class: "normal",
+  worktree: repo(),
+  max: 60,
+  remote: "any",
+  state: "running",
+  submittedAt: 0,
+  owner: { pid: 1, start: 0 },
+  attempts: [],
+  ...fields,
+});
+
+const config = (fields: Partial<RemoteConfig> = {}): RemoteConfig => ({
+  hosts: [host()],
+  never: ["quiverdk/*"],
+  ...fields,
+});
+
+function mirrorOf(j: Job): Mirror {
+  const m = eligibility(j, config());
+  if ("local" in m) throw new Error(m.local);
+  return m;
+}
+
+async function runOn(argv: string[], fields: Partial<Job> = {}) {
+  const j = job({ argv, ...fields });
+  let stdout = "";
+  let stderr = "";
+  const result = await runRemote({
+    store: join(dir, "store"),
+    job: j,
+    host: host(),
+    mirror: mirrorOf(j),
+    transport: localTransport(hosts()),
+    out: {
+      stdout: (chunk) => void (stdout += Buffer.from(chunk).toString()),
+      stderr: (chunk) => void (stderr += Buffer.from(chunk).toString()),
+    },
+    say: (line) => void (stderr += `heavy: ${line}\n`),
+  }).done;
+  return { ...result, stdout, stderr };
+}
+
+describe("a run on a host", () => {
+  beforeEach(() => mkdir(join(dir, "store", "hosts"), { recursive: true }));
+
+  it("runs the job on the mirror and brings back the files it wrote, checksums matching", async () => {
+    const result = await runOn([
+      "sh",
+      "-c",
+      "mkdir -p out && cat src/a.txt > out/b.txt; echo done",
+    ]);
+    expect(result.exit).toBe(0);
+    expect(result.rerun).toBeUndefined();
+    expect(result.stdout).toBe("done\n");
+    expect(result.stderr).toContain("copied back 1 file(s)");
+    expect(await readFile(join(repo(), "out", "b.txt"), "utf8")).toBe("source\n");
+    expect(result.attempt).toMatchObject({ where: "h1", exit: 0 });
+    const mirrored = join(hosts(), "h1", "overflow", `mirror${repo()}`);
+    expect(await readFile(join(mirrored, ".heavy-changed"), "utf8")).toMatch(
+      /^[0-9a-f]{64} {2}out\/b\.txt\n$/,
+    );
+  });
+
+  it("leaves git metadata and ignored output out of the mirror", async () => {
+    await mkdir(join(repo(), "out"), { recursive: true });
+    await writeFile(join(repo(), "out", "old.txt"), "ignored\n");
+    const result = await runOn(["sh", "-c", "ls -a; test -e out || echo no out"]);
+    expect(result.stdout).not.toContain(".git\n");
+    expect(result.stdout).toContain("no out");
+  });
+
+  it("returns a failing job's exit code", async () => {
+    const result = await runOn(["sh", "-c", "echo broken >&2; exit 3"]);
+    expect(result.exit).toBe(3);
+    expect(result.rerun).toBeUndefined();
+    expect(result.stderr).toContain("broken");
+  });
+
+  it("asks for a local run when the output shows the mirror lacked git metadata", async () => {
+    const result = await runOn(["sh", "-c", "echo 'fatal: not a git repository' >&2; exit 128"]);
+    expect(result.rerun).toBe("environment");
+    expect(result.attempt).toMatchObject({ where: "h1", why: "environment" });
+  });
+
+  it("does not start on a host with overflow switched off", async () => {
+    await rm(join(hosts(), "h1", "overflow", "ENABLED"));
+    const result = await runOn(["sh", "-c", "true"]);
+    expect(result).toMatchObject({ exit: 200, rerun: "not started" });
+  });
+
+  it("installs dependencies once per lockfile", async () => {
+    const bin = join(hosts(), "h1", ".local", "bin");
+    await mkdir(bin, { recursive: true });
+    await writeFile(
+      join(bin, "pnpm"),
+      '#!/bin/sh\necho install >> "$HOME/installs"; mkdir -p node_modules\n',
+    );
+    await chmod(join(bin, "pnpm"), 0o755);
+    await writeFile(join(repo(), "package.json"), "{}\n");
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+    const installs = async (): Promise<number> =>
+      (await readFile(join(hosts(), "h1", "installs"), "utf8")).split("\n").length - 1;
+    expect((await runOn(["sh", "-c", "test -d node_modules"])).exit).toBe(0);
+    expect((await runOn(["sh", "-c", "test -d node_modules"])).exit).toBe(0);
+    expect(await installs()).toBe(1);
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n# changed\n");
+    await runOn(["sh", "-c", "true"]);
+    expect(await installs()).toBe(2);
+  });
+
+  it("stops the job at its time limit", async () => {
+    const result = await runOn(["sleep", "30"], { max: 1 });
+    expect(result.exit).toBe(124);
+    expect(result.stderr).toContain("HEAVY_MAX");
+  }, 15_000);
+});
+
+describe("which jobs may leave", () => {
+  const why = (j: Job, c = config()): string | undefined => {
+    const m = eligibility(j, c);
+    return "local" in m ? m.local : undefined;
+  };
+
+  it("keeps light jobs, HEAVY_LOCAL and repositories the config names here", async () => {
+    expect(why(job({ lane: "light" }))).toBe("light jobs run here");
+    expect(why(job({ remote: "never" }))).toBe("HEAVY_LOCAL=1 keeps it here");
+    git("remote", "add", "origin", "git@github.com:quiverdk/portal.git");
+    expect(why(job())).toBe("the config keeps quiverdk/* here");
+    expect(why(job(), config({ never: [] }))).toBeUndefined();
+  });
+
+  it("sends only builds, tests, typechecks and lint unless HEAVY_REMOTE=1", async () => {
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "");
+    expect(why(job({ remote: "auto", argv: ["pnpm", "build"] }))).toBeUndefined();
+    expect(why(job({ remote: "auto", argv: ["sh", "-c", "pnpm vitest run"] }))).toBeUndefined();
+    expect(why(job({ remote: "auto", argv: ["pnpm", "install"] }))).toBe(
+      "only builds, tests, typechecks and lint run elsewhere",
+    );
+    expect(why(job({ remote: "auto", argv: ["pnpm", "test", "-t", "dev"] }))).toBeUndefined();
+    expect(why(job({ remote: "auto", argv: ["pnpm", "test", "-t", "deploy"] }))).toBeUndefined();
+    expect(why(job({ remote: "auto", argv: ["echo"] }))).toBe(
+      "only builds, tests, typechecks and lint run elsewhere",
+    );
+    expect(why(job({ remote: "any", argv: ["echo"] }))).toBeUndefined();
+  });
+
+  it("keeps checkouts with secrets and commands that name /tmp here", async () => {
+    expect(why(job({ argv: ["cat", "/tmp/x/y"] }))).toBe("it names files outside the checkout");
+    await writeFile(join(repo(), "src", ".env.example"), "");
+    expect(why(job())).toBeUndefined();
+    await writeFile(join(repo(), "src", ".env"), "TOKEN=1\n");
+    expect(why(job())).toBe(`${join(repo(), "src", ".env")} holds secrets`);
+  });
+});
+
+describe("the hosts the scheduler sees", () => {
+  const store = (): string => join(dir, "store");
+
+  it("probes a host at most every 15 seconds and reports a busy one", async () => {
+    let probes = 0;
+    const counting: Transport = {
+      ...localTransport(hosts()),
+      probe: async () => {
+        probes++;
+        return { free: 0, busy: "CPU pressure 80%, other processes use 60% of the CPUs" };
+      },
+    };
+    const c = config({ hosts: [host("h1", { slots: 2 })] });
+    const first = await hostStates(store(), c, () => counting, 1000);
+    expect(first).toEqual([
+      {
+        name: "h1",
+        slots: 2,
+        running: 2,
+        busy: "CPU pressure 80%, other processes use 60% of the CPUs",
+        syncSeconds: 10,
+        speed: 1,
+      },
+    ]);
+    await hostStates(store(), c, () => counting, 1014);
+    expect(probes).toBe(1);
+    await hostStates(store(), c, () => counting, 1016);
+    expect(probes).toBe(2);
+  });
+
+  it("marks a host that does not answer as down for two minutes", async () => {
+    const down: Transport = {
+      ...localTransport(hosts()),
+      probe: () => Promise.reject(new Error("no route")),
+    };
+    const [state] = await hostStates(store(), config(), () => down, 1000);
+    expect(state?.busy).toBe("down: no route");
+    const [later] = await hostStates(store(), config(), () => localTransport(hosts()), 1100);
+    expect(later?.busy).toBe("down: no route");
+  });
+
+  it("probes a real host script for free slots", async () => {
+    const [state] = await hostStates(store(), config(), () => localTransport(hosts()), 1000);
+    expect(state).toMatchObject({ name: "h1", slots: 1, running: 0 });
+  });
+});
+
+describe("the supervisor with hosts", () => {
+  const home = (): string => join(dir, "home");
+
+  beforeEach(async () => {
+    process.env.HEAVY_DIR = join(dir, "store");
+    process.env.HEAVY_NO_SCOPE = "1";
+    // The supervisors read their config from $HOME.
+    process.env.HOME_BEFORE_REMOTE_TEST = process.env.HOME;
+    process.env.HOME = home();
+    await mkdir(join(home(), ".config/fleetjobs"), { recursive: true });
+  });
+
+  afterEach(async () => {
+    const live = (await status()).filter((j) => j.state !== "done");
+    await Promise.all(live.map((j) => cancel(j.id)));
+    process.env.HOME = process.env.HOME_BEFORE_REMOTE_TEST;
+    delete process.env.HOME_BEFORE_REMOTE_TEST;
+    delete process.env.HEAVY_DIR;
+    delete process.env.HEAVY_NO_SCOPE;
+  });
+
+  /** With speed 1000 the host finishes any job first, so the policy sends there all it may. */
+  const fastHost = (local: object = {}, speed = 1000): Promise<void> =>
+    writeFile(
+      join(home(), ".config/fleetjobs/config.json"),
+      JSON.stringify({ local, hosts: [host("h1", { speed })] }),
+    );
+
+  it("places a job on the host when the config closes the local slots", async () => {
+    // As fast as this machine, the host loses to a local slot until the config closes them.
+    await fastHost({ heavy: 0, idle: 0 }, 1);
+    const id = await submit(["sh", "-c", "echo ok > out.txt"], { cwd: repo(), remote: "any" });
+    expect(await wait(id)).toBe(0);
+    expect(await readFile(join(repo(), "out.txt"), "utf8")).toBe("ok\n");
+    const record = await readJob(id);
+    expect(record).toMatchObject({ where: "h1", exit: 0, attempts: [{ where: "h1", exit: 0 }] });
+    const failing = await submit(["sh", "-c", "exit 5"], { cwd: repo(), remote: "any" });
+    expect(await wait(failing)).toBe(5);
+  }, 20_000);
+
+  it("reruns a job here when the host lacked something the job needs", async () => {
+    await fastHost();
+    const id = await submit(["sh", "-c", "git status --short >/dev/null || exit 9; echo here"], {
+      cwd: repo(),
+      remote: "any",
+    });
+    expect(await wait(id), await readFile(join(dir, "store", "jobs", id, "stderr"), "utf8")).toBe(
+      0,
+    );
+    const record = await readJob(id);
+    expect(record?.attempts.map((a) => [a.where, a.why])).toEqual([
+      ["h1", "environment"],
+      ["local", undefined],
+    ]);
+    expect(record?.where).toBe("local");
+  }, 20_000);
+
+  it("keeps jobs here for a busy host and a repository the config names", async () => {
+    await fastHost();
+    await rm(join(hosts(), "h1", "overflow", "ENABLED"));
+    const busy = await submit(["sh", "-c", "true"], { cwd: repo(), remote: "any" });
+    expect(await wait(busy)).toBe(0);
+    expect((await readJob(busy))?.where).toBe("local");
+    const probe = JSON.parse(await readFile(join(dir, "store", "hosts", "h1.json"), "utf8"));
+    expect(probe.busy).toContain("overflow is off");
+
+    await enable();
+    await rm(join(dir, "store", "hosts", "h1.json"));
+    git("remote", "add", "origin", "https://github.com/quiverdk/portal");
+    const never = await submit(["sh", "-c", "true"], { cwd: repo(), remote: "any" });
+    expect(await wait(never)).toBe(0);
+    expect(await readJob(never)).toMatchObject({ where: "local", remote: "never" });
+  }, 20_000);
+});

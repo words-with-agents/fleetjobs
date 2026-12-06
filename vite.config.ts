@@ -11,6 +11,8 @@ const config: UserConfig = defineConfig({
       cli: "src/cli.ts",
       // Not an export: the detached process `submit` starts for each job.
       supervisor: "src/supervisor.ts",
+      // Not an export: the transport sends it to a host and runs it there.
+      host: "src/host.ts",
     },
     unbundle: true,
     platform: "node",

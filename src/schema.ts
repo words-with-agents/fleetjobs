@@ -60,12 +60,18 @@ export interface Host {
   speed: number;
 }
 
-/** The copy of a working tree on a host. */
+/** The copy of a checkout on a host, at `~/overflow/mirror<root>` there. */
 export interface Mirror {
-  /** The path on the local machine; the host uses the same path. */
+  /** The checkout's top folder on the local machine; jobs on the host see their copy at this path. */
+  root: string;
+  /** The job's working directory, inside `root`. */
   cwd: string;
   /** The root commit of the repository, which keys the trust table. */
   rootCommit: string;
+  /** A hash of the lockfiles and manifests: the host installs again when it changes. */
+  lockHash: string;
+  /** The install command, or undefined for a checkout without a lockfile. */
+  install?: string[];
 }
 
 /** Where a running job's output goes. */

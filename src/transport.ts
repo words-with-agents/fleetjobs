@@ -1,0 +1,250 @@
+// How the local machine reaches a host: `sshTransport()` over ssh and rsync, `localTransport(dir)`
+// on this machine with `<dir>/<host name>` as the host's home, for tests. Both run src/host.ts
+// on the host side, so a test exercises the same slots, install and copy-back code as a host.
+import { spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { mkdir, readFile } from "node:fs/promises";
+import { dirname, extname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { Host, Transport } from "./schema.ts";
+
+/** Exit codes host.ts uses when the job did not start; ssh uses 255 when it can't connect. */
+const NOT_STARTED = new Set([200, 201, 202, 203, 204, 205, 255]);
+const PROBE_TIMEOUT_MS = 10_000;
+/** After the caller lets go of a run, how long the host gets to stop the job and exit. */
+const STOP_GRACE_MS = 40_000;
+
+const SSH_OPTIONS = [
+  "-o",
+  "BatchMode=yes",
+  "-o",
+  "ConnectTimeout=4",
+  "-o",
+  "ServerAliveInterval=15",
+  "-o",
+  "ServerAliveCountMax=4",
+];
+
+/**
+ * Left out of the mirror: what an install makes, git metadata, secrets, caches and build output
+ * the job makes again. dist and .nuxt go along, because a typecheck or test may read them.
+ */
+const RSYNC_FILTERS = [
+  "--exclude=node_modules/",
+  "--exclude=.git",
+  "--exclude=/.heavy-*",
+  "--exclude=.env",
+  "--exclude=.env.*",
+  "--exclude=.dev.vars*",
+  "--exclude=*.pem",
+  "--include=dist/",
+  "--include=.nuxt/",
+  // Git decides what else is ignored, from the list passed on stdin. rsync's own ':- .gitignore'
+  // filter has no '!' negation, which once left a tracked symlink dangling on the mirror.
+  "--exclude-from=-",
+  "--exclude=.output/",
+  "--exclude=.wrangler/",
+  "--exclude=.data/",
+  "--exclude=coverage/",
+  "--exclude=.turbo/",
+  "--exclude=.cache/",
+  "--exclude=.vercel/",
+  "--exclude=.netlify/",
+  "--exclude=*.log",
+  "--exclude=.DS_Store",
+];
+
+// host.ts sits next to this module: host.ts beside the source, host.mjs in dist.
+const here = fileURLToPath(import.meta.url);
+const hostScript = join(dirname(here), `host${extname(here)}`);
+
+interface Reach {
+  /** Starts host.ts on the host with these arguments. */
+  start(h: Host, args: string[]): ChildProcess;
+  /** The rsync spelling of the mirror of `root` on the host, made ready to receive. */
+  mirror(h: Host, root: string): Promise<{ path: string; options: string[] }>;
+  /** Whether host.ts runs jobs under bwrap at the checkout's own path. */
+  wrap: boolean;
+}
+
+const quote = (word: string): string => `'${word.replaceAll("'", `'\\''`)}'`;
+
+/** Runs jobs on hosts over ssh. Each call sends host.mjs whole, so hosts need only Node. */
+export function sshTransport(): Transport {
+  const code = readFileSync(hostScript, "utf8");
+  const ssh = `ssh ${SSH_OPTIONS.join(" ")}`;
+  return scriptTransport({
+    start: (h, args) =>
+      spawn(
+        "ssh",
+        [
+          ...SSH_OPTIONS,
+          h.address,
+          // A non-login shell leaves Node and pnpm out of PATH on some hosts.
+          `PATH="$HOME/.local/bin:$HOME/.npm-global/bin:/usr/local/bin:$PATH" node --input-type=module -e ${quote(code)} host ${args.map(quote).join(" ")}`,
+        ],
+        { stdio: ["pipe", "pipe", "pipe"] },
+      ),
+    mirror: async (h, root) => ({
+      path: `${h.address}:overflow/mirror${root}/`,
+      options: [
+        "-z",
+        "-e",
+        ssh,
+        `--rsync-path=mkdir -p ${quote(`overflow/mirror${root}`)} && rsync`,
+      ],
+    }),
+    wrap: true,
+  });
+}
+
+/**
+ * Runs "hosts" on this machine: host `name` has its home at `<dir>/<name>`. Jobs run in the
+ * mirror's own path, not under bwrap, which CI runners may not allow.
+ */
+export function localTransport(dir: string): Transport {
+  return scriptTransport({
+    start: (h, args) =>
+      spawn(process.execPath, [hostScript, ...args], {
+        env: { ...process.env, HOME: join(dir, h.name) },
+        stdio: ["pipe", "pipe", "pipe"],
+      }),
+    mirror: async (h, root) => {
+      const path = join(dir, h.name, "overflow", `mirror${root}`);
+      await mkdir(path, { recursive: true });
+      return { path: `${path}/`, options: [] };
+    },
+    wrap: false,
+  });
+}
+
+function scriptTransport(reach: Reach): Transport {
+  /** Runs host.ts to the end and returns its stdout. */
+  const call = async (h: Host, args: string[], timeoutMs?: number): Promise<string> => {
+    const child = reach.start(h, args);
+    child.stdin!.end();
+    const timer =
+      timeoutMs === undefined ? undefined : setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+    const { code, stdout, stderr } = await collect(child);
+    clearTimeout(timer);
+    if (code !== 0) throw new Error(`${h.name}: host ${args[0]} exited ${code}: ${stderr.trim()}`);
+    return stdout;
+  };
+
+  return {
+    async probe(h) {
+      const out = await call(h, ["probe", String(h.slots)], PROBE_TIMEOUT_MS);
+      const parsed: unknown = JSON.parse(out.trim().split("\n").at(-1)!);
+      // SAFETY: host.ts prints exactly this shape on its last line.
+      return parsed as { free: number; busy?: string };
+    },
+
+    async sync(h, m) {
+      const ignored = await output("git", [
+        "-C",
+        m.root,
+        "ls-files",
+        "-z",
+        "-o",
+        "-i",
+        "--exclude-standard",
+        "--directory",
+      ]);
+      const excludes = ignored
+        .split("\0")
+        .filter((path) => path !== "" && !/(^|\/)(dist|\.nuxt)\/$/.test(path))
+        .map((path) => `/${path.replace(/[[\]*?\\]/g, "\\$&")}`)
+        .join("\n");
+      const target = await reach.mirror(h, m.root);
+      const rsync = spawn(
+        "rsync",
+        [
+          "-a",
+          "--delete",
+          "--max-size=50m",
+          ...target.options,
+          ...RSYNC_FILTERS,
+          `${m.root}/`,
+          target.path,
+        ],
+        { stdio: ["pipe", "pipe", "pipe"] },
+      );
+      rsync.stdin!.end(excludes);
+      const { code, stderr } = await collect(rsync);
+      if (code !== 0) throw new Error(`rsync exited ${code}: ${stderr.trim().slice(0, 400)}`);
+    },
+
+    async run(h, m, argv, out, signal) {
+      const rel = m.cwd === m.root ? "." : m.cwd.slice(m.root.length + 1);
+      const child = reach.start(h, [
+        "run",
+        String(h.slots),
+        m.root,
+        rel,
+        m.lockHash,
+        m.install === undefined ? "" : JSON.stringify(m.install),
+        reach.wrap ? "bwrap" : "none",
+        "--",
+        ...argv,
+      ]);
+      child.stdout!.on("data", (chunk: Buffer) => out.stdout(chunk));
+      child.stderr!.on("data", (chunk: Buffer) => out.stderr(chunk));
+      // stdin stays open while this run wants the job; closing it tells the host to stop it.
+      const stop = (): void => {
+        child.stdin!.end();
+        setTimeout(() => child.kill("SIGKILL"), STOP_GRACE_MS).unref();
+      };
+      if (signal.aborted) stop();
+      else signal.addEventListener("abort", stop, { once: true });
+      const code = await new Promise<number>((resolve) =>
+        child.on("close", (status, sig) => resolve(status ?? (sig === "SIGKILL" ? 137 : 143))),
+      );
+      signal.removeEventListener("abort", stop);
+      return { started: !NOT_STARTED.has(code), exit: code };
+    },
+
+    async fetch(h, m) {
+      const list = (await call(h, ["changed", m.root]))
+        .split("\n")
+        .filter((line) => line !== "")
+        .map((line) => ({ sum: line.slice(0, 64), path: line.slice(66) }));
+      if (list.length === 0) return { ok: true, files: 0 };
+      const source = await reach.mirror(h, m.root);
+      const rsync = spawn(
+        "rsync",
+        ["-a", "--files-from=-", ...source.options, source.path, `${m.root}/`],
+        { stdio: ["pipe", "pipe", "pipe"] },
+      );
+      rsync.stdin!.end(list.map(({ path }) => `${path}\n`).join(""));
+      const { code } = await collect(rsync);
+      const matched = await Promise.all(
+        list.map(async ({ sum, path }) => {
+          // A file that did not arrive has no checksum to match.
+          const bytes = await readFile(join(m.root, path)).catch(() => undefined);
+          return bytes !== undefined && createHash("sha256").update(bytes).digest("hex") === sum;
+        }),
+      );
+      return { ok: code === 0 && matched.every(Boolean), files: list.length };
+    },
+  };
+}
+
+function collect(child: ChildProcess): Promise<{ code: number; stdout: string; stderr: string }> {
+  let stdout = "";
+  let stderr = "";
+  child.stdout!.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
+  child.stderr!.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+  return new Promise((resolve) => {
+    child.on("error", (error) => resolve({ code: 127, stdout, stderr: error.message }));
+    child.on("close", (code) => resolve({ code: code ?? 137, stdout, stderr }));
+  });
+}
+
+async function output(command: string, args: string[]): Promise<string> {
+  const { code, stdout, stderr } = await collect(
+    spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] }),
+  );
+  if (code !== 0) throw new Error(`${command} exited ${code}: ${stderr.trim()}`);
+  return stdout;
+}

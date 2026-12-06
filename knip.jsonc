@@ -2,7 +2,7 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
     ".": {
-      // The package entries in vite.config.ts (pack.entry): the three subpaths, the bin and the supervisor process.
+      // The package entries in vite.config.ts (pack.entry): the three subpaths, the bin, the supervisor process and the host script.
       // A `!` marks what `knip --production` uses.
       "entry": [
         "src/index.ts!",
@@ -10,6 +10,7 @@
         "src/schema.ts!",
         "src/cli.ts!",
         "src/supervisor.ts!",
+        "src/host.ts!",
         "test/**/*.test.ts",
       ],
       "project": ["src/**/*.ts!", "test/**/*.ts"],

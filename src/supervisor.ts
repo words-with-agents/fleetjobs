@@ -14,10 +14,18 @@ import {
   runLocal,
   systemMachine,
   usageFrom,
-  type LocalRun,
 } from "./local.ts";
+import {
+  eligibility,
+  hostStates,
+  readRemoteConfig,
+  rest,
+  runRemote,
+  transportFor,
+  withOurs,
+} from "./remote.ts";
 import { schedule } from "./schedule.ts";
-import type { Job, QueueState } from "./schema.ts";
+import type { Host, Job, Mirror, QueueState } from "./schema.ts";
 import {
   appendLog,
   clearKey,
@@ -42,7 +50,9 @@ const say = (line: string): void => void process.stderr.write(`heavy: ${line}\n`
 // The client passes the job without an owner; this process becomes it.
 let job: Job = { ...parseJob(process.argv[2]!), owner: self() };
 let cancelled = false;
-let run: LocalRun | undefined;
+let run: { stop(): void } | undefined;
+/** The host the scheduler placed this job on. */
+let chosen: Host | undefined;
 
 function cancel(): void {
   cancelled = true;
@@ -60,6 +70,10 @@ async function history(): Promise<Job[]> {
 }
 
 job = { ...job, ...classify(job, await history()) };
+const remote = eligibility(job, await readRemoteConfig(machine.configFile));
+// The scheduler places a job on a host only while its record allows it.
+const mirror: Mirror | undefined = "local" in remote ? undefined : remote;
+if (mirror === undefined) job = { ...job, remote: "never" };
 await writeJob(job);
 try {
   writeSync(3, "ready\n");
@@ -68,14 +82,51 @@ try {
   // The client was killed while it waited for this line; the job runs on without it.
 }
 
-const noAttempts: Job["attempts"] = [];
-let result = { exit: CANCELLED, attempts: noAttempts };
-if (await takeSlot()) {
-  run = runLocal(job, machine, say);
-  if (cancelled) run.stop();
-  result = await run.done;
+let exit = CANCELLED;
+const attempts: Job["attempts"] = [];
+while (await takeSlot()) {
+  if (job.where === "local") {
+    const local = runLocal(job, machine, say);
+    run = local;
+    if (cancelled) local.stop();
+    const result = await local.done;
+    exit = result.exit;
+    attempts.push(...result.attempts);
+    break;
+  }
+  const host = chosen!;
+  const far = runRemote({
+    store: storeDir(),
+    job,
+    host,
+    mirror: mirror!,
+    transport: transportFor(host),
+    out: {
+      stdout: (chunk) => void process.stdout.write(chunk),
+      stderr: (chunk) => void process.stderr.write(chunk),
+    },
+    say,
+  });
+  run = far;
+  if (cancelled) far.stop();
+  const result = await far.done;
+  exit = result.exit;
+  attempts.push(result.attempt);
+  if (result.rerun === undefined) break;
+  // Later the trust table also decides which remote failures to confirm here.
+  if (result.rerun === "not started") {
+    await rest(storeDir(), host, `it did not start a job (exit ${result.exit})`, now());
+    say(`it did not start on ${host.name}, so it goes back to its place in the queue here.`);
+    job = { ...requeued(job), remote: "never" };
+  } else {
+    say(
+      `it failed on ${host.name} for something the mirror lacks, so it runs here ahead of the queue.`,
+    );
+    job = { ...requeued(job), remote: "never", class: "confirm" };
+  }
+  await writeJob(job);
 }
-await finish(result.exit, result.attempts);
+await finish(exit, attempts);
 process.exit(0);
 
 /** Waits until the scheduler starts this job; false when the job was cancelled first. */
@@ -92,6 +143,12 @@ async function takeSlot(): Promise<boolean> {
   let announced = false;
   for (;;) {
     if (cancelled) return false;
+    // Probing a host may take seconds, so it happens before the lock.
+    const config = await readRemoteConfig(machine.configFile);
+    const probed =
+      job.remote === "never"
+        ? []
+        : await hostStates(storeDir(), config, transportFor, Date.now() / 1000);
     const reason = await withLock(async () => {
       const jobs = await liveJobs();
       const running = jobs.filter((j) => j.state === "running");
@@ -108,15 +165,32 @@ async function takeSlot(): Promise<boolean> {
         running: running.map(ms),
         usage: usageFrom(await history(), now()),
         local,
-        hosts: [],
+        hosts: withOurs(probed, running),
       };
       // The config is read on every tick, so a change of slot counts applies to the next one.
-      const config = await readLocalConfig(machine.configFile);
-      const decision = schedule(state, "default").find((d) => d.id === job.id);
+      const slots = await readLocalConfig(machine.configFile);
+      let decision = schedule(state, "default").find((d) => d.id === job.id);
       if (decision === undefined) return "the scheduler skipped it";
       if ("wait" in decision) return decision.wait;
-      if (decision.start === "local" && !admit(job.lane, decision.slot, running, local, config))
-        return "the local slots are full";
+      if (decision.start === "local" && !admit(job.lane, decision.slot, running, local, slots)) {
+        // The config closed the slot the policy chose. With no local memory in its view the
+        // policy weighs only the hosts.
+        const short = { ...state, local: { ...local, memAvailableKb: 0 } };
+        decision = schedule(short, "default").find((d) => d.id === job.id);
+        if (decision === undefined || "wait" in decision || decision.start === "local")
+          return [
+            "the local slots are full",
+            ...state.hosts.flatMap((h) =>
+              h.busy === undefined ? [] : [`${h.name} is busy (${h.busy})`],
+            ),
+          ].join(" and ");
+      }
+      const where = decision.start;
+      if (where !== "local") {
+        if (running.some((j) => j.where === where && j.worktree === job.worktree))
+          return `another job of this checkout runs on ${where}`;
+        chosen = config.hosts.find((h) => h.name === where);
+      }
       job = {
         ...job,
         state: "running",
@@ -143,4 +217,10 @@ async function finish(exit: number, attempts: Job["attempts"]): Promise<void> {
     await appendLog(job);
   });
   await pruneJobs(endedAt);
+}
+
+/** The record of a job that goes back to the queue after an attempt elsewhere. */
+function requeued(from: Job): Job {
+  const { startedAt: _started, where: _where, slot: _slot, ...rest } = from;
+  return { ...rest, state: "queued" };
 }
