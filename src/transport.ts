@@ -135,9 +135,9 @@ function scriptTransport(reach: Reach): Transport {
   return {
     async probe(h) {
       const out = await call(h, ["probe", String(h.slots)], PROBE_TIMEOUT_MS);
-      const parsed: unknown = JSON.parse(out.trim().split("\n").at(-1)!);
-      // SAFETY: host.ts prints exactly this shape on its last line.
-      return parsed as { free: number; busy?: string };
+      const answer = probeAnswer(JSON.parse(out.trim().split("\n").at(-1)!));
+      if (answer === undefined) throw new Error(`${h.name}: the probe printed ${out.trim()}`);
+      return answer;
     },
 
     async sync(h, m) {
@@ -183,7 +183,8 @@ function scriptTransport(reach: Reach): Transport {
         m.root,
         rel,
         m.lockHash,
-        m.install === undefined ? "" : JSON.stringify(m.install),
+        // Install commands are plain words, so spaces join them.
+        (m.install ?? []).join(" "),
         reach.wrap ? "bwrap" : "none",
         "--",
         ...argv,
@@ -228,6 +229,15 @@ function scriptTransport(reach: Reach): Transport {
       return { ok: code === 0 && matched.every(Boolean), files: list.length };
     },
   };
+}
+
+/** A host's probe answer, or undefined when the value has another shape. */
+export function probeAnswer(value: unknown): { free: number; busy?: string } | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const free: unknown = Reflect.get(value, "free");
+  const busy: unknown = Reflect.get(value, "busy");
+  if (typeof free !== "number") return undefined;
+  return { free, ...(typeof busy === "string" ? { busy } : {}) };
 }
 
 function collect(child: ChildProcess): Promise<{ code: number; stdout: string; stderr: string }> {

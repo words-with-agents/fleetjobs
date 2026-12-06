@@ -380,7 +380,7 @@ if (mode === "probe") {
       root: root!,
       rel: rel!,
       lockHash: lockHash!,
-      install: install === "" ? [] : (JSON.parse(install!) as string[]),
+      install: install === "" ? [] : install!.split(" "),
       wrap: wrap === "bwrap",
       argv,
     }),

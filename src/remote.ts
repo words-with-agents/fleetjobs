@@ -7,7 +7,7 @@ import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/prom
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import type { Host, Job, Mirror, QueueState, Sinks, Transport } from "./schema.ts";
-import { localTransport, sshTransport } from "./transport.ts";
+import { localTransport, probeAnswer, sshTransport } from "./transport.ts";
 
 export interface RemoteConfig {
   hosts: Host[];
@@ -19,16 +19,28 @@ export interface RemoteConfig {
 export async function readRemoteConfig(file: string): Promise<RemoteConfig> {
   // No file: no hosts.
   const text = await readFile(file, "utf8").catch(() => undefined);
-  const parsed: { hosts?: Partial<Host>[]; never?: string[] } =
-    text === undefined ? {} : JSON.parse(text);
+  const parsed: unknown = text === undefined ? {} : JSON.parse(text);
+  const field = (from: unknown, name: string): unknown =>
+    typeof from === "object" && from !== null ? Reflect.get(from, name) : undefined;
+  const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+  const hosts: Host[] = [];
+  for (const h of list(field(parsed, "hosts"))) {
+    const [name, address, slots, speed] = ["name", "address", "slots", "speed"].map((key) =>
+      field(h, key),
+    );
+    if (typeof name !== "string" || typeof address !== "string")
+      throw new Error(`${file}: every host needs a "name" and an "address".`);
+    hosts.push({
+      name,
+      address,
+      slots: typeof slots === "number" ? slots : 1,
+      speed: typeof speed === "number" ? speed : 1,
+    });
+  }
+  const never = field(parsed, "never");
   return {
-    hosts: (parsed.hosts ?? []).map((h) => ({
-      name: h.name!,
-      address: h.address!,
-      slots: h.slots ?? 1,
-      speed: h.speed ?? 1,
-    })),
-    never: parsed.never ?? ["quiverdk/*"],
+    hosts,
+    never: Array.isArray(never) ? never.filter((p) => typeof p === "string") : ["quiverdk/*"],
   };
 }
 
@@ -176,6 +188,15 @@ async function writeAtomic(file: string, text: string): Promise<void> {
   await rename(tmp, file);
 }
 
+/** A probe file, or undefined when it has another shape. */
+function parseProbe(text: string): Probe | undefined {
+  const value: unknown = JSON.parse(text);
+  const answer = probeAnswer(value);
+  const until: unknown =
+    typeof value === "object" && value !== null ? Reflect.get(value, "until") : undefined;
+  return answer === undefined || typeof until !== "number" ? undefined : { ...answer, until };
+}
+
 /**
  * The host's last probe, or a fresh one when it is older than 15 seconds (2 minutes for a host
  * that was down). One process probes while the others read the old answer.
@@ -188,11 +209,7 @@ async function probeHost(
 ): Promise<Probe> {
   const file = probeFile(store, h.name);
   // No probe yet.
-  const cached = await readFile(file, "utf8").then(
-    // SAFETY: only this module writes the probe files, always as a Probe.
-    (text) => JSON.parse(text) as Probe,
-    () => undefined,
-  );
+  const cached = await readFile(file, "utf8").then(parseProbe, () => undefined);
   if (cached !== undefined && cached.until > now) return cached;
   const lock = `${file}.probing`;
   const probing = cached ?? { until: 0, free: 0, busy: "being probed" };
@@ -337,7 +354,9 @@ export function runRemote(run: {
     try {
       await transport.sync(h, mirror);
     } catch (error) {
-      say(`copying the checkout to ${h.name} failed: ${(error as Error).message}`);
+      say(
+        `copying the checkout to ${h.name} failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
       return { exit: 208, attempt: attempt(208, "copy failed"), rerun: "not started" };
     }
     await writeAtomic(syncFile(store, h.name), String((Date.now() - started) / 1000));
