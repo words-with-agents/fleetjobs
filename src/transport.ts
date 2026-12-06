@@ -175,7 +175,7 @@ function scriptTransport(reach: Reach): Transport {
       if (code !== 0) throw new Error(`rsync exited ${code}: ${stderr.trim().slice(0, 400)}`);
     },
 
-    async run(h, m, argv, out, signal) {
+    async run(h, m, argv, out, signal, env) {
       const rel = m.cwd === m.root ? "." : m.cwd.slice(m.root.length + 1);
       const child = reach.start(h, [
         "run",
@@ -189,6 +189,8 @@ function scriptTransport(reach: Reach): Transport {
         "--",
         ...argv,
       ]);
+      // The first line on stdin, so values never show on the ssh command line that `ps` lists.
+      child.stdin!.write(`${JSON.stringify(env ?? {})}\n`);
       child.stdout!.on("data", (chunk: Buffer) => out.stdout(chunk));
       child.stderr!.on("data", (chunk: Buffer) => out.stderr(chunk));
       // stdin stays open while this run wants the job; closing it tells the host to stop it.

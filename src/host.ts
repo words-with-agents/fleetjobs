@@ -2,6 +2,7 @@
 // host needs only Node, and it imports only Node's own modules. Modes:
 //   probe <slots>                                         prints {"free":n,"busy":"..."}
 //   run <slots> <root> <rel> <lockHash> <install> <wrap> -- <argv...>
+//                                                         reads the job's variables from stdin
 //   changed <root>                                        prints the files the last run wrote
 // The mirror of a checkout at <root> is ~/overflow/mirror<root>. Exit codes 200-205 mean the job
 // did not start; 206 means it failed for something the mirror lacks, not for the code.
@@ -198,6 +199,8 @@ interface RunArgs {
   install: string[];
   wrap: boolean;
   argv: string[];
+  /** The caller's variables for the job, which override the host's own. */
+  env: Record<string, string>;
 }
 
 /**
@@ -247,6 +250,7 @@ async function run(a: RunArgs): Promise<number> {
   const workers = String(Math.max(1, Math.floor(availableParallelism() / 2)));
   const env = {
     ...process.env,
+    ...a.env,
     PATH: `${homedir()}/.local/bin:${homedir()}/.npm-global/bin:/usr/local/bin:${process.env.PATH}`,
     TMPDIR: tmp,
     VITEST_MAX_WORKERS: workers,
@@ -322,6 +326,21 @@ async function run(a: RunArgs): Promise<number> {
   return code;
 }
 
+/** The first line on stdin, which the caller writes before it waits. */
+function firstLine(): Promise<string> {
+  return new Promise((resolve) => {
+    let text = "";
+    const take = (chunk: Buffer): void => {
+      text += chunk.toString();
+      const end = text.indexOf("\n");
+      if (end === -1) return;
+      process.stdin.off("data", take).pause();
+      resolve(text.slice(0, end));
+    };
+    process.stdin.on("data", take);
+  });
+}
+
 function signalGroup(pid: number, signal: NodeJS.Signals): void {
   try {
     process.kill(-pid, signal);
@@ -381,6 +400,12 @@ if (mode === "probe") {
 } else if (mode === "run") {
   const [slots, root, rel, lockHash, install, wrap, dashes, ...argv] = args;
   if (dashes !== "--" || argv.length === 0) exit(2, `bad run arguments: ${args.join(" ")}`);
+  const line: unknown = JSON.parse(await firstLine());
+  const env = Object.fromEntries(
+    Object.entries(line ?? {}).filter(
+      (pair): pair is [string, string] => typeof pair[1] === "string",
+    ),
+  );
   // stdin stays open while the caller waits, so the process ends here and not when it closes.
   process.exit(
     await run({
@@ -391,6 +416,7 @@ if (mode === "probe") {
       install: install === "" ? [] : install!.split(" "),
       wrap: wrap === "bwrap",
       argv,
+      env,
     }),
   );
 } else if (mode === "changed") {

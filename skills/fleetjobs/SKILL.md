@@ -20,4 +20,4 @@ Do not:
 - Start a dev server or watcher through `heavy` expecting it to queue. It runs at once, outside the queue, under a time limit.
 - Raise `HEAVY_MAX` for a job that hangs. The limit is 1200 seconds, 300 for `--light`, and `HEAVY_MAX=0` removes it.
 
-A job may run on another machine and its files come back when it ends. Set `HEAVY_LOCAL=1` to keep a job here. If a job was killed twice for memory, it is queued for the night: `heavy night list` shows it, and `heavy night reject <id>` cancels it.
+A job may run on another machine and its files come back when it ends. It gets the variables you set for it; one whose name looks like a secret, such as `NPM_TOKEN` or `API_KEY`, keeps the job here. Set `HEAVY_LOCAL=1` to keep a job here. If a job was killed twice for memory, it is queued for the night: `heavy night list` shows it, and `heavy night reject <id>` cancels it.

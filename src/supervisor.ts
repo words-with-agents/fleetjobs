@@ -90,9 +90,18 @@ async function history(): Promise<Job[]> {
 }
 
 job = { ...job, ...classify(job, await history()) };
-const remote = eligibility(job, await readRemoteConfig(machine.configFile, warn));
+const remoteConfig = await readRemoteConfig(machine.configFile, warn);
+const remote = eligibility(job, remoteConfig);
 // The scheduler places a job on a host only while its record allows it.
 const mirror: Mirror | undefined = "local" in remote ? undefined : remote;
+/** Why a heavy job that could have gone to a host stays here, for the waiting line. */
+const stays =
+  "local" in remote &&
+  job.lane === "heavy" &&
+  job.remote !== "never" &&
+  remoteConfig.hosts.length > 0
+    ? remote.local
+    : undefined;
 const trustId = mirror === undefined ? "" : trustKey(mirror.rootCommit, job.argv);
 // A command that disagreed with this machine stays here until its window ends.
 if (mirror === undefined || localOnly((await readTrust())[trustId], now()))
@@ -253,7 +262,7 @@ async function takeSlot(): Promise<boolean> {
     if (reason === undefined) return true;
     if (!announced)
       say(
-        `job ${job.id} is waiting because ${reason}. If your shell gives up, \`heavy wait ${job.id}\` picks it up again; \`heavy status\` lists the queue.`,
+        `job ${job.id} is waiting because ${reason}${stays === undefined ? "" : `, and it stays on this machine because ${stays}`}. If your shell gives up, \`heavy wait ${job.id}\` picks it up again; \`heavy status\` lists the queue.`,
       );
     announced = true;
     await sleep(TICK_MS);
