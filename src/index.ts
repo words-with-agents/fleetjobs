@@ -1,27 +1,34 @@
+import {
+  cancelJob,
+  follow,
+  listJobs,
+  submitJob,
+  type SubmitOptions,
+  type WaitOptions,
+} from "./jobs.ts";
 import type { Job } from "./schema.ts";
 
-export interface SubmitOptions {
-  cwd?: string;
-  lane?: Job["lane"];
-  remote?: Job["remote"];
-}
+export type { SubmitOptions, WaitOptions };
 
-/** Queues a command and returns the job id. */
-export function submit(_argv: string[], _options?: SubmitOptions): Promise<string> {
-  return Promise.reject(new Error("submit is not implemented"));
+/**
+ * Queues a command and returns the job id. While a job with the same working directory and argv
+ * is queued or running, returns that job's id instead of starting a second one.
+ */
+export async function submit(argv: string[], options?: SubmitOptions): Promise<string> {
+  return (await submitJob(argv, options)).job.id;
 }
 
 /** Resolves with the job's exit code once it is done. */
-export function wait(_id: string): Promise<number> {
-  return Promise.reject(new Error("wait is not implemented"));
+export function wait(id: string, options: WaitOptions = {}): Promise<number> {
+  return follow(id, options.output);
 }
 
 /** The jobs the store knows, queued, running and recently done. */
 export function status(): Promise<Job[]> {
-  return Promise.reject(new Error("status is not implemented"));
+  return listJobs();
 }
 
 /** Stops a job and frees its slot. */
-export function cancel(_id: string): Promise<void> {
-  return Promise.reject(new Error("cancel is not implemented"));
+export function cancel(id: string): Promise<void> {
+  return cancelJob(id);
 }

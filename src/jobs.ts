@@ -1,0 +1,172 @@
+// The client side: start a job's supervisor, follow a job's output, list and cancel jobs.
+import { spawn } from "node:child_process";
+import { closeSync, existsSync, openSync } from "node:fs";
+import { mkdir, open } from "node:fs/promises";
+import { dirname, extname, join } from "node:path";
+import type { Readable } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { JOB_SCHEMA, type Job, type Sinks } from "./schema.ts";
+import {
+  alive,
+  ensureStore,
+  jobDir,
+  jobKey,
+  keyedJob,
+  live,
+  liveJobs,
+  loggedSince,
+  newId,
+  readJob,
+  setKey,
+  withLock,
+} from "./store.ts";
+
+export interface SubmitOptions {
+  cwd?: string;
+  lane?: Job["lane"];
+  remote?: Job["remote"];
+}
+
+export interface WaitOptions {
+  /** Receives the job's output from its start, stdout and stderr apart. */
+  output?: Sinks;
+}
+
+const FOLLOW_MS = 200;
+const RECENT_SECONDS = 600;
+
+// The supervisor sits next to this module: supervisor.ts beside the source, supervisor.mjs in dist.
+const here = fileURLToPath(import.meta.url);
+const supervisor = join(dirname(here), `supervisor${extname(here)}`);
+
+/** Starts a job, or returns the live job with the same working directory and argv. */
+export async function submitJob(
+  argv: string[],
+  options: SubmitOptions = {},
+): Promise<{ job: Job; followed: boolean }> {
+  const cwd = options.cwd ?? process.cwd();
+  const lane = options.lane ?? "heavy";
+  const key = jobKey(cwd, argv);
+  const env = process.env;
+  const spec: Omit<Job, "owner"> = {
+    schema: JOB_SCHEMA,
+    id: newId(),
+    key,
+    cwd,
+    argv,
+    lane,
+    class: "normal",
+    worktree: worktreeOf(cwd),
+    max: env.HEAVY_MAX === undefined ? (lane === "light" ? 300 : 1200) : Number(env.HEAVY_MAX),
+    remote:
+      options.remote ??
+      (env.HEAVY_LOCAL === "1" ? "never" : env.HEAVY_REMOTE === "1" ? "any" : "auto"),
+    state: "queued",
+    submittedAt: Date.now() / 1000,
+    attempts: [],
+  };
+  await ensureStore();
+  // The lock stays held until the key is written, so an equal call that comes meanwhile follows.
+  return withLock(async () => {
+    const existing = await keyedJob(key);
+    if (existing !== undefined) return { job: existing, followed: true };
+    const job = await startSupervisor(spec);
+    await setKey(key, job.id);
+    return { job, followed: false };
+  });
+}
+
+async function startSupervisor(spec: Omit<Job, "owner">): Promise<Job> {
+  const dir = jobDir(spec.id);
+  await mkdir(dir);
+  const stdout = openSync(join(dir, "stdout"), "w");
+  const stderr = openSync(join(dir, "stderr"), "w");
+  const child = spawn(process.execPath, [supervisor, JSON.stringify(spec)], {
+    cwd: spec.cwd,
+    detached: true,
+    stdio: ["ignore", stdout, stderr, "pipe"],
+  });
+  closeSync(stdout);
+  closeSync(stderr);
+  const pipe = child.stdio[3] as Readable;
+  const ready = await new Promise<boolean>((resolve) => {
+    pipe.once("data", () => resolve(true));
+    pipe.once("close", () => resolve(false));
+  });
+  pipe.destroy();
+  child.unref();
+  const job = ready ? await readJob(spec.id) : undefined;
+  if (job === undefined)
+    throw new Error(
+      `The supervisor for job ${spec.id} exited before it took the job; ${join(dir, "stderr")} says why.`,
+    );
+  return job;
+}
+
+/** The nearest folder up from `cwd` that holds `.git`, which fair share counts usage by. */
+function worktreeOf(cwd: string): string {
+  for (let dir = cwd; ; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".git"))) return dir;
+    if (dir === dirname(dir)) return cwd;
+  }
+}
+
+/** Resolves with the job's exit code once it is done, passing its output on as it grows. */
+export async function follow(id: string, output?: Sinks): Promise<number> {
+  if ((await readJob(id)) === undefined)
+    throw new Error(`No job ${id}; heavy status lists the jobs.`);
+  const streams = await Promise.all(
+    output === undefined
+      ? []
+      : (["stdout", "stderr"] as const).map(async (name) => ({
+          file: await open(join(jobDir(id), name)),
+          sink: output[name],
+        })),
+  );
+  const buffer = Buffer.alloc(65536);
+  const pump = async (): Promise<void> => {
+    for (const { file, sink } of streams)
+      for (;;) {
+        // Without a position the handle reads on from where it stopped.
+        const { bytesRead } = await file.read(buffer, 0, buffer.length, null);
+        if (bytesRead === 0) break;
+        // A copy, because a pipe write may still hold the chunk when the next read fills the buffer.
+        sink(Buffer.from(buffer.subarray(0, bytesRead)));
+      }
+  };
+  try {
+    for (;;) {
+      const job = (await readJob(id))!;
+      await pump();
+      if (job.state === "done") return job.exit!;
+      if (!alive(job.owner)) {
+        // The owner may have written the final record just before it exited.
+        if ((await readJob(id))?.state === "done") continue;
+        throw new Error(
+          `Job ${id} lost its supervisor (pid ${job.owner.pid}) before it ended, so it has no exit code.`,
+        );
+      }
+      await sleep(FOLLOW_MS);
+    }
+  } finally {
+    await Promise.all(streams.map(({ file }) => file.close()));
+  }
+}
+
+/** The live jobs and the ones that ended in the last ten minutes, oldest first. */
+export async function listJobs(): Promise<Job[]> {
+  await ensureStore();
+  const running = await withLock(liveJobs);
+  const done = await loggedSince(Date.now() / 1000 - RECENT_SECONDS);
+  return [...done, ...running].sort((a, b) => a.submittedAt - b.submittedAt);
+}
+
+/** Asks the job's supervisor to stop it and resolves once the record is done. */
+export async function cancelJob(id: string): Promise<void> {
+  const job = await readJob(id);
+  if (job === undefined) throw new Error(`No job ${id}.`);
+  if (!live(job)) return;
+  process.kill(job.owner.pid, "SIGTERM");
+  await follow(id);
+}

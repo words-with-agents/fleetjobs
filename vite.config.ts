@@ -9,6 +9,8 @@ const config: UserConfig = defineConfig({
       schedule: "src/schedule.ts",
       schema: "src/schema.ts",
       cli: "src/cli.ts",
+      // Not an export: the detached process `submit` starts for each job.
+      supervisor: "src/supervisor.ts",
     },
     unbundle: true,
     platform: "node",
