@@ -49,8 +49,8 @@ function cpuTimes(): { all: number; busy: number } {
   return { all, busy: all - values[3]! - values[4]! };
 }
 
-/** CPU jiffies used so far by the processes our slots started, the slot holders included. */
-function ourJiffies(): number {
+/** CPU jiffies used so far by each process our slots started, the slot holders included. */
+function ourJiffies(): Map<number, number> {
   const parent = new Map<number, number>();
   const used = new Map<number, number>();
   for (const entry of readdirSync("/proc")) {
@@ -67,14 +67,14 @@ function ourJiffies(): number {
     used.set(Number(entry), Number(fields[11]) + Number(fields[12]));
   }
   const holders = new Set(slotPids());
-  let sum = 0;
+  const ours = new Map<number, number>();
   for (const [pid, jiffies] of used)
     for (let p: number | undefined = pid; p !== undefined && p > 1; p = parent.get(p))
       if (holders.has(p)) {
-        sum += jiffies;
+        ours.set(pid, jiffies);
         break;
       }
-  return sum;
+  return ours;
 }
 
 /**
@@ -99,8 +99,11 @@ async function busy(): Promise<string | undefined> {
   const [before, oursBefore] = [cpuTimes(), ourJiffies()];
   await sleep(1000);
   const [after, oursAfter] = [cpuTimes(), ourJiffies()];
-  const others = Math.max(0, after.busy - before.busy - (oursAfter - oursBefore));
-  const share = Math.round((100 * others) / Math.max(1, after.all - before.all));
+  // Per process, so a job that ended in between subtracts nothing; its time counts as others'.
+  let ours = 0;
+  for (const [pid, jiffies] of oursAfter) ours += jiffies - (oursBefore.get(pid) ?? 0);
+  const others = Math.max(0, after.busy - before.busy - ours);
+  const share = Math.min(100, Math.round((100 * others) / Math.max(1, after.all - before.all)));
   return share >= 25
     ? `CPU pressure ${pressure}%, other processes use ${share}% of the CPUs`
     : undefined;
