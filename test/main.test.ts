@@ -25,3 +25,19 @@ it("prints usage for --help", async () => {
   }
   expect(text).toContain("heavy submit");
 });
+
+it("replays a log as JSON", async () => {
+  const stdout = process.stdout.write.bind(process.stdout);
+  let text = "";
+  process.stdout.write = ((chunk: string) => (
+    (text += chunk),
+    true
+  )) as typeof process.stdout.write;
+  const log = new URL("fixtures/heavy.log", import.meta.url).pathname;
+  try {
+    expect(await main(["replay", "--log", log, "--json"])).toBe(0);
+  } finally {
+    process.stdout.write = stdout;
+  }
+  expect(JSON.parse(text)).toMatchObject({ schema: "fleetjobs/replay@1", parsed: { jobs: 7 } });
+});

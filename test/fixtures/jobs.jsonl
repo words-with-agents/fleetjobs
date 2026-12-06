@@ -1,0 +1,3 @@
+{"schema":"fleetjobs/job@1","id":"j1","key":"k1","cwd":"/w/e","argv":["pnpm","build"],"lane":"heavy","class":"normal","worktree":"eeee5555","max":1200,"remote":"auto","state":"done","submittedAt":1796112000000,"startedAt":1796112004000,"endedAt":1796112024000,"where":"local","slot":"heavy-2","exit":0,"owner":{"pid":1,"start":0},"attempts":[]}
+{"schema":"fleetjobs/job@1","id":"j2","key":"k2","cwd":"/w/e","argv":["pnpm","test"],"lane":"heavy","class":"normal","worktree":"eeee5555","max":1200,"remote":"auto","state":"done","submittedAt":1796112000000,"startedAt":1796112010000,"endedAt":1796112070000,"where":"servarica","exit":1,"owner":{"pid":1,"start":0},"attempts":[]}
+not json

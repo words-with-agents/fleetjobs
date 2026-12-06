@@ -1,0 +1,9 @@
+2026-12-01 10:00:10 heavy slimbook-heavy.lock waited=0 ran=10 exit=0 wt=aaaa1111 /w/a: pnpm build
+2026-12-01 10:00:20 heavy slimbook-heavy-2.lock waited=5 ran=15 exit=1 wt=bbbb2222 /w/b: pnpm test
+2026-12-01 10:00:30 light slimbook-heavy-light.lock waited=0 ran=2 exit=0 wt=aaaa1111 /w/a: vp lint src
+2026-12-01 10:04:00 heavy none waited=240 ran=0 exit=75 wt=cccc3333 /w/c: pnpm typecheck
+2026-12-01 10:05:00 heavy remote-servarica waited=10 ran=50 exit=0 wt=bbbb2222 /w/b: pnpm build
+2026-12-01 10:06:00 light slimbook-heavy-light.lock waited=0 ran=1 exit=0 wt=aaaa1111 /w/a: sh -c echo one
+echo two
+2026-12-02 09:00:00 heavy slimbook-heavy-3.lock waited=3 ran=30 exit=0 wt=aaaa1111 /w/a: pnpm build
+2026-12-04 02:34:56 night 1203-161936-239587 exit=0 /w/d: java -jar tla.jar

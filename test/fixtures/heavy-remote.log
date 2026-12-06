@@ -1,0 +1,4 @@
+2026-12-01 10:02:00 servarica probe busy CPU pressure 55%
+2026-12-01 10:03:00 servarica probe ok 2 load 0.5/4
+2026-12-01 10:04:59 servarica rc=0 sync=4s total=50s waited=10 /w/b: pnpm build
+2026-12-01 10:07:00 servarica confirm local-exit=0 remote=servarica:1 /w/b: pnpm test
