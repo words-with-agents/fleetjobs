@@ -2,54 +2,64 @@
 // scheduler for a slot, runs the command and writes the final record and log line. Its stdout and
 // stderr are the job's files, opened by the client that started it; fd 3 tells that client the
 // record exists.
-import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, readFileSync, writeSync } from "node:fs";
-import { constants } from "node:os";
+import { closeSync, writeSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
+import {
+  admit,
+  CANCELLED,
+  classify,
+  isServer,
+  localState,
+  readLocalConfig,
+  runLocal,
+  systemMachine,
+  usageFrom,
+  type LocalRun,
+} from "./local.ts";
 import { schedule } from "./schedule.ts";
 import type { Job, QueueState } from "./schema.ts";
 import {
   appendLog,
   clearKey,
   liveJobs,
+  loggedSince,
   parseJob,
   pruneJobs,
   self,
+  storeDir,
   withLock,
   writeJob,
 } from "./store.ts";
 
 const TICK_MS = 500;
-const KILL_AFTER_MS = 30_000;
-/** A cancelled job exits as a command stopped with Ctrl-C does. */
-const CANCELLED = 130;
+/** How long finished jobs in the log stay the basis of usage and classes before it is read again. */
+const LOG_READ_SECONDS = 10;
 
 const now = (): number => Date.now() / 1000;
+const machine = systemMachine(storeDir());
+const say = (line: string): void => void process.stderr.write(`heavy: ${line}\n`);
 
 // The client passes the job without an owner; this process becomes it.
 let job: Job = { ...parseJob(process.argv[2]!), owner: self() };
 let cancelled = false;
-let child: ChildProcess | undefined;
+let run: LocalRun | undefined;
 
 function cancel(): void {
   cancelled = true;
-  if (child?.pid === undefined || child.exitCode !== null) return;
-  const group = child.pid;
-  signalGroup(group, "SIGTERM");
-  setTimeout(() => signalGroup(group, "SIGKILL"), KILL_AFTER_MS).unref();
-}
-
-/** The job runs in its own process group, so the signal reaches what it started too. */
-function signalGroup(pid: number, signal: NodeJS.Signals): void {
-  try {
-    process.kill(-pid, signal);
-  } catch {
-    // The whole group already ended.
-  }
+  run?.stop();
 }
 process.on("SIGTERM", cancel);
 process.on("SIGINT", cancel);
 
+let logged: { at: number; jobs: Job[] } | undefined;
+/** The finished jobs in the current log, read at most every ten seconds. */
+async function history(): Promise<Job[]> {
+  if (logged === undefined || now() - logged.at > LOG_READ_SECONDS)
+    logged = { at: now(), jobs: await loggedSince(0) };
+  return logged.jobs;
+}
+
+job = { ...job, ...classify(job, await history()) };
 await writeJob(job);
 try {
   writeSync(3, "ready\n");
@@ -58,27 +68,49 @@ try {
   // The client was killed while it waited for this line; the job runs on without it.
 }
 
-const exit = (await takeSlot()) ? await run() : CANCELLED;
-await finish(exit);
+const noAttempts: Job["attempts"] = [];
+let result = { exit: CANCELLED, attempts: noAttempts };
+if (await takeSlot()) {
+  run = runLocal(job, machine, say);
+  if (cancelled) run.stop();
+  result = await run.done;
+}
+await finish(result.exit, result.attempts);
 process.exit(0);
 
 /** Waits until the scheduler starts this job; false when the job was cancelled first. */
 async function takeSlot(): Promise<boolean> {
+  // Dev servers and watchers hold memory, not CPU: they run at once, outside the queue.
+  if (isServer(job.argv)) {
+    say(
+      `dev servers and watchers run outside the queue (limit ${job.max}s, HEAVY_MAX=0 for none).`,
+    );
+    job = { ...job, state: "running", startedAt: now(), where: "local" };
+    await writeJob(job);
+    return true;
+  }
+  let announced = false;
   for (;;) {
     if (cancelled) return false;
-    const started = await withLock(async () => {
+    const reason = await withLock(async () => {
       const jobs = await liveJobs();
       const running = jobs.filter((j) => j.state === "running");
+      const local = localState(machine.proc);
       const state: QueueState = {
         now: now(),
         queued: jobs.filter((j) => j.state === "queued"),
         running,
-        usage: {},
-        local: localState(running),
+        usage: usageFrom(await history(), now()),
+        local,
         hosts: [],
       };
+      // The config is read on every tick, so a change of slot counts applies to the next one.
+      const config = await readLocalConfig(machine.configFile);
       const decision = schedule(state, "default").find((d) => d.id === job.id);
-      if (decision === undefined || !("start" in decision)) return false;
+      if (decision === undefined) return "the scheduler skipped it";
+      if ("wait" in decision) return decision.wait;
+      if (decision.start === "local" && !admit(job.lane, decision.slot, running, local, config))
+        return "the local slots are full";
       job = {
         ...job,
         state: "running",
@@ -87,62 +119,18 @@ async function takeSlot(): Promise<boolean> {
         ...(decision.slot === undefined ? {} : { slot: decision.slot }),
       };
       await writeJob(job);
-      return true;
+      return undefined;
     });
-    if (started) return true;
+    if (reason === undefined) return true;
+    if (!announced) say(`waiting because ${reason}. See \`heavy status\`.`);
+    announced = true;
     await sleep(TICK_MS);
   }
 }
 
-/**
- * The local machine as the scheduler sees it: two heavy slots and one light slot. The machine
- * rules (pressure stall info, the config's slot counts, the night queue) replace these counts.
- */
-function localState(running: Job[]): QueueState["local"] {
-  const count = (lane: Job["lane"]): number =>
-    running.filter((j) => j.lane === lane && j.where === "local").length;
-  const meminfo = readFileSync("/proc/meminfo", "utf8");
-  return {
-    memAvailableKb: Number(/^MemAvailable:\s+(\d+)/m.exec(meminfo)?.[1]),
-    idle: count("heavy") < 2,
-    lightRoom: count("light") < 1,
-  };
-}
-
-/** Runs the command here. Only local runs exist so far; a remote runner will read `job.where`. */
-function run(): Promise<number> {
-  if (cancelled) return Promise.resolve(CANCELLED);
-  const [command, ...args] = job.argv;
-  return new Promise((resolve) => {
-    child = spawn(command!, args, {
-      cwd: job.cwd,
-      stdio: ["ignore", "inherit", "inherit"],
-      detached: true,
-    });
-    child.on("error", (error: NodeJS.ErrnoException) => {
-      process.stderr.write(`heavy: ${command}: ${error.message}\n`);
-      resolve(error.code === "ENOENT" ? 127 : 126);
-    });
-    child.on("exit", (code, signal) => {
-      resolve(cancelled ? CANCELLED : (code ?? 128 + constants.signals[signal!]));
-    });
-  });
-}
-
-async function finish(exit: number): Promise<void> {
+async function finish(exit: number, attempts: Job["attempts"]): Promise<void> {
   const endedAt = now();
-  const attempt =
-    job.startedAt === undefined
-      ? []
-      : [
-          {
-            where: job.where!,
-            exit,
-            seconds: endedAt - job.startedAt,
-            ...(cancelled ? { why: "cancelled" } : {}),
-          },
-        ];
-  job = { ...job, state: "done", endedAt, exit, attempts: [...job.attempts, ...attempt] };
+  job = { ...job, state: "done", endedAt, exit, attempts: [...job.attempts, ...attempts] };
   await writeJob(job);
   await withLock(async () => {
     await clearKey(job.key, job.id);

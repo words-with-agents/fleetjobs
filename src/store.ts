@@ -27,7 +27,7 @@ const LOG_KEEP_SECONDS = 30 * 24 * 3600;
 const JOB_KEEP_SECONDS = 24 * 3600;
 
 /** `$HEAVY_DIR`, read on every call so each test and each supervisor sees its own. */
-function storeDir(): string {
+export function storeDir(): string {
   return process.env.HEAVY_DIR ?? join(homedir(), ".local/state/fleetjobs");
 }
 
