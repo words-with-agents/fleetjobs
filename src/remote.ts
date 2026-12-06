@@ -1,0 +1,404 @@
+// Jobs on other machines: which jobs may leave this one, what the scheduler knows of each host,
+// and one run on a host from copying the checkout to copying back what the job wrote.
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join } from "node:path";
+import type { Host, Job, Mirror, QueueState, Sinks, Transport } from "./schema.ts";
+import { localTransport, probeAnswer, sshTransport } from "./transport.ts";
+
+export interface RemoteConfig {
+  hosts: Host[];
+  /** `owner/repo` patterns, `*` for any part, whose jobs never leave this machine. */
+  never: string[];
+}
+
+/** The `hosts` and `never` of the config file, read again on every tick. */
+export async function readRemoteConfig(file: string): Promise<RemoteConfig> {
+  // No file: no hosts.
+  const text = await readFile(file, "utf8").catch(() => undefined);
+  const parsed: unknown = text === undefined ? {} : JSON.parse(text);
+  const field = (from: unknown, name: string): unknown =>
+    typeof from === "object" && from !== null ? Reflect.get(from, name) : undefined;
+  const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+  const hosts: Host[] = [];
+  for (const h of list(field(parsed, "hosts"))) {
+    const [name, address, slots, speed] = ["name", "address", "slots", "speed"].map((key) =>
+      field(h, key),
+    );
+    if (typeof name !== "string" || typeof address !== "string")
+      throw new Error(`${file}: every host needs a "name" and an "address".`);
+    hosts.push({
+      name,
+      address,
+      slots: typeof slots === "number" ? slots : 1,
+      speed: typeof speed === "number" ? speed : 1,
+    });
+  }
+  const never = field(parsed, "never");
+  return {
+    hosts,
+    never: Array.isArray(never) ? never.filter((p) => typeof p === "string") : ["quiverdk/*"],
+  };
+}
+
+// --- which jobs may run elsewhere ---
+
+/** Words that install, deploy, serve or drive a browser: such a job needs this machine. */
+const LOCAL_WORDS =
+  /^(install|i|add|remove|rm|update|up|upgrade|link|unlink|dlx|create|init|publish|deploy|release|changeset|dev|serve|preview|start|watch|--watch|-w|playwright|cypress|.*e2e.*|docker|docker-compose|wrangler|migrate|db:.*|prisma|drizzle-kit)$/;
+/** Builds, tests, typechecks and lint read the checkout and report, so a mirror serves them. */
+const REMOTE_WORDS =
+  /^(tsc|vue-tsc|tsgo|typecheck|type-check|typecheck:.*|vitest|test|test:.*|lint|lint:.*|eslint|oxlint|biome|knip|build|build:.*|pack|generate|check|check:.*|--noEmit|.*#(build|test|typecheck|lint|check)|.*typecheck.*\.(mjs|js|ts))$/;
+const VALUE_FLAGS = new Set(["-t", "--testNamePattern", "-g", "--grep", "-m", "--message"]);
+
+/** The command's words, `sh -c` strings split too, without test names and messages. */
+function words(argv: readonly string[]): string[] {
+  const all = argv.flatMap((arg) => arg.split(/\s+/)).filter((word) => word !== "");
+  return all
+    .filter((word, i) => !VALUE_FLAGS.has(word) && !(i > 0 && VALUE_FLAGS.has(all[i - 1]!)))
+    .map((word) => word.slice(word.lastIndexOf("/") + 1));
+}
+
+function offloadable(argv: readonly string[]): boolean {
+  const list = words(argv);
+  return !list.some((word) => LOCAL_WORDS.test(word)) && list.some((w) => REMOTE_WORDS.test(w));
+}
+
+function git(cwd: string, args: string[]): string | undefined {
+  const result = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
+  return result.status === 0 ? result.stdout.trim() : undefined;
+}
+
+/** `owner/repo` of the origin remote. */
+function repoSlug(root: string): string | undefined {
+  const url = git(root, ["remote", "get-url", "origin"]);
+  return url === undefined ? undefined : /[:/]([^/:]+\/[^/]+?)(\.git)?$/.exec(url)?.[1];
+}
+
+const glob = (pattern: string): RegExp =>
+  new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", "[^/]*")}$`);
+
+const SECRET = /^(\.env|\.env\..*|\.dev\.vars.*|.*\.pem)$/;
+const NOT_SECRET = /\.(example|sample|template)$|^\.env\.dist$/;
+
+/** The first file within four levels of `root` that holds secrets. */
+function secretFile(root: string, depth = 0): string | undefined {
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (entry.name === "node_modules" || entry.name === ".git") continue;
+    const path = join(root, entry.name);
+    if (entry.isFile() && SECRET.test(entry.name) && !NOT_SECRET.test(entry.name)) return path;
+    if (entry.isDirectory() && depth < 3) {
+      const found = secretFile(path, depth + 1);
+      if (found !== undefined) return found;
+    }
+  }
+  return undefined;
+}
+
+const read = (file: string): string => (existsSync(file) ? readFileSync(file, "utf8") : "");
+
+/** The lockfiles and every source manifest; generated ones under dist change on every build. */
+function lockHash(root: string): string {
+  const hash = createHash("sha256");
+  for (const name of [
+    "pnpm-lock.yaml",
+    "package-lock.json",
+    "pnpm-workspace.yaml",
+    ".npmrc",
+    ".pnpmfile.cjs",
+  ])
+    hash.update(read(join(root, name)));
+  const manifests = git(root, [
+    "ls-files",
+    "-co",
+    "--exclude-standard",
+    "--",
+    "*package.json",
+    "patches/*",
+  ]);
+  for (const file of manifests?.split("\n") ?? [])
+    if (file !== "") hash.update(read(join(root, file)));
+  return hash.digest("hex").slice(0, 32);
+}
+
+/**
+ * The mirror a job would run in, or why it stays here. `remote: "any"` (HEAVY_REMOTE=1) lets any
+ * command go; `auto` only builds, tests, typechecks and lint in a checkout with a lockfile.
+ */
+export function eligibility(job: Job, config: RemoteConfig): Mirror | { local: string } {
+  if (job.lane !== "heavy") return { local: "light jobs run here" };
+  if (job.remote === "never") return { local: "HEAVY_LOCAL=1 keeps it here" };
+  if (config.hosts.length === 0) return { local: "the config lists no hosts" };
+  if (job.remote === "auto" && !offloadable(job.argv))
+    return { local: "only builds, tests, typechecks and lint run elsewhere" };
+  const root = git(job.cwd, ["rev-parse", "--show-toplevel"]);
+  if (root === undefined) return { local: "it is not in a git checkout" };
+  const slug = repoSlug(root);
+  const never = config.never.find((pattern) => slug !== undefined && glob(pattern).test(slug));
+  if (never !== undefined) return { local: `the config keeps ${never} here` };
+  // Paths outside the checkout don't exist on the host.
+  const home = homedir();
+  if (job.argv.some((arg) => (arg.includes(home) && !arg.includes(root)) || arg.includes("/tmp/")))
+    return { local: "it names files outside the checkout" };
+  // Secrets stay here, and a job that needs them would fail on the mirror.
+  const secret = secretFile(root);
+  if (secret !== undefined) return { local: `${secret} holds secrets` };
+  if (read(join(root, ".npmrc")).includes("_auth")) return { local: ".npmrc holds a token" };
+  const install = existsSync(join(root, "pnpm-lock.yaml"))
+    ? ["pnpm", "install", "--frozen-lockfile", "--prefer-offline"]
+    : existsSync(join(root, "package-lock.json"))
+      ? ["npm", "ci", "--no-audit", "--no-fund"]
+      : undefined;
+  if (install === undefined && job.remote === "auto")
+    return { local: "the checkout has no lockfile to install from" };
+  return {
+    root,
+    cwd: job.cwd,
+    rootCommit: git(root, ["rev-list", "--max-parents=0", "HEAD"])?.split("\n").at(-1) ?? "",
+    lockHash: lockHash(root),
+    ...(install === undefined ? {} : { install }),
+  };
+}
+
+// --- what the scheduler knows of each host ---
+
+/** The last probe of a host, in `hosts/<name>.json`, valid until `until`. */
+interface Probe {
+  until: number;
+  free: number;
+  busy?: string;
+}
+
+const PROBE_SECONDS = 15;
+const DOWN_SECONDS = 120;
+/** A host that refused a job it was offered rests this long. */
+const REST_SECONDS = 60;
+/** Copy time assumed before the first copy to a host. */
+const SYNC_SECONDS = 10;
+
+const probeFile = (store: string, name: string): string => join(store, "hosts", `${name}.json`);
+const syncFile = (store: string, name: string): string => join(store, "hosts", `${name}.sync`);
+
+async function writeAtomic(file: string, text: string): Promise<void> {
+  const tmp = `${file}.${process.pid}`;
+  await writeFile(tmp, text);
+  await rename(tmp, file);
+}
+
+/** A probe file, or undefined when it has another shape. */
+function parseProbe(text: string): Probe | undefined {
+  const value: unknown = JSON.parse(text);
+  const answer = probeAnswer(value);
+  const until: unknown =
+    typeof value === "object" && value !== null ? Reflect.get(value, "until") : undefined;
+  return answer === undefined || typeof until !== "number" ? undefined : { ...answer, until };
+}
+
+/**
+ * The host's last probe, or a fresh one when it is older than 15 seconds (2 minutes for a host
+ * that was down). One process probes while the others read the old answer.
+ */
+async function probeHost(
+  store: string,
+  h: Host,
+  transport: Transport,
+  now: number,
+): Promise<Probe> {
+  const file = probeFile(store, h.name);
+  // No probe yet.
+  const cached = await readFile(file, "utf8").then(parseProbe, () => undefined);
+  if (cached !== undefined && cached.until > now) return cached;
+  const lock = `${file}.probing`;
+  const probing = cached ?? { until: 0, free: 0, busy: "being probed" };
+  // No lock: nobody probes. A prober that died leaves its lock, so an old one is taken over.
+  const age = await stat(lock).then(
+    (s) => now - s.mtimeMs / 1000,
+    () => undefined,
+  );
+  if (age !== undefined && age < 30) return probing;
+  if (age !== undefined) await rm(lock, { force: true });
+  try {
+    await (await open(lock, "wx")).close();
+  } catch {
+    return probing; // another process took the lock first
+  }
+  try {
+    const answer = await transport.probe(h).then(
+      (p) => ({ ...p, until: now + PROBE_SECONDS }),
+      (error: Error) => ({ until: now + DOWN_SECONDS, free: 0, busy: `down: ${error.message}` }),
+    );
+    await writeAtomic(file, JSON.stringify(answer));
+    return answer;
+  } finally {
+    await rm(lock, { force: true });
+  }
+}
+
+/** Keeps `h` out of the schedule for a minute after it refused a job. */
+export async function rest(store: string, h: Host, why: string, now: number): Promise<void> {
+  await mkdir(join(store, "hosts"), { recursive: true });
+  await writeAtomic(
+    probeFile(store, h.name),
+    JSON.stringify({ until: now + REST_SECONDS, free: 0, busy: why }),
+  );
+}
+
+/** The hosts as `schedule()` reads them, from probes up to 15 seconds old. */
+export async function hostStates(
+  store: string,
+  config: RemoteConfig,
+  transport: (h: Host) => Transport,
+  now: number,
+): Promise<QueueState["hosts"]> {
+  await mkdir(join(store, "hosts"), { recursive: true });
+  return Promise.all(
+    config.hosts.map(async (h) => {
+      const probe = await probeHost(store, h, transport(h), now);
+      // No copy to this host yet.
+      const sync = await readFile(syncFile(store, h.name), "utf8").catch(() => undefined);
+      return {
+        name: h.name,
+        slots: h.slots,
+        running: h.slots - probe.free,
+        ...(probe.busy === undefined ? {} : { busy: probe.busy }),
+        syncSeconds: sync === undefined ? SYNC_SECONDS : Number(sync),
+        speed: h.speed,
+      };
+    }),
+  );
+}
+
+/**
+ * A probe up to 15 seconds old misses the newest jobs, and a host's slots also hold jobs from
+ * other machines, so a host runs the larger of what its probe found and what runs there from here.
+ */
+export function withOurs(hosts: QueueState["hosts"], running: Job[]): QueueState["hosts"] {
+  return hosts.map((h) => ({
+    ...h,
+    running: Math.max(h.running, running.filter((job) => job.where === h.name).length),
+  }));
+}
+
+let ssh: Transport | undefined;
+
+/**
+ * ssh for a host at an ssh destination. A host whose address is an absolute folder that ends in its
+ * name stands in for a host on this machine, with that folder as its home; tests run hosts so.
+ */
+export function transportFor(h: Host): Transport {
+  if (isAbsolute(h.address)) return localTransport(dirname(h.address));
+  ssh ??= sshTransport();
+  return ssh;
+}
+
+// --- one run on a host ---
+
+/** host.ts exits 206 when the output shows the mirror lacked git metadata or local /tmp files. */
+const ENVIRONMENT_EXIT = 206;
+const TIMEOUT_EXIT = 124;
+/** The job ran, but what it wrote did not come back intact. */
+const COPY_BACK_EXIT = 74;
+
+interface RemoteResult {
+  exit: number;
+  attempt: Job["attempts"][number];
+  /** Why the job should run here instead; then `exit` is not the job's answer. */
+  rerun?: "not started" | "environment";
+}
+
+export interface RemoteRun {
+  done: Promise<RemoteResult>;
+  stop(): void;
+}
+
+/**
+ * Whether a remote result should be confirmed here. A job that did not start goes back to the
+ * queue, and one that failed for something the mirror lacks runs here; the trust table decides
+ * the other failures.
+ */
+function rerunFor(started: boolean, exit: number): RemoteResult["rerun"] {
+  if (!started) return "not started";
+  return exit === ENVIRONMENT_EXIT ? "environment" : undefined;
+}
+
+/**
+ * Copies the checkout to `h`, runs the job there under its time limit, and copies back the files
+ * it wrote, checking each one's checksum. `say` receives heavy's own lines for the job's stderr.
+ */
+export function runRemote(run: {
+  store: string;
+  job: Job;
+  host: Host;
+  mirror: Mirror;
+  transport: Transport;
+  out: Sinks;
+  say: (line: string) => void;
+}): RemoteRun {
+  const { store, job, host: h, mirror, transport, out, say } = run;
+  const controller = new AbortController();
+  let stopped = false;
+  const done = (async (): Promise<RemoteResult> => {
+    const started = Date.now();
+    const attempt = (exit: number, why?: string): Job["attempts"][number] => ({
+      where: h.name,
+      exit,
+      seconds: (Date.now() - started) / 1000,
+      ...(why === undefined ? {} : { why }),
+    });
+    say(
+      `this runs on ${h.name}, which finishes it first: a mirror of ${mirror.root} with your uncommitted changes, without node_modules, .git and .env files. Files it writes are copied back.`,
+    );
+    try {
+      await transport.sync(h, mirror);
+    } catch (error) {
+      say(
+        `copying the checkout to ${h.name} failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return { exit: 208, attempt: attempt(208, "copy failed"), rerun: "not started" };
+    }
+    await writeAtomic(syncFile(store, h.name), String((Date.now() - started) / 1000));
+    let timedOut = false;
+    const limit =
+      job.max > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, job.max * 1000)
+        : undefined;
+    const result = await transport.run(h, mirror, job.argv, out, controller.signal);
+    clearTimeout(limit);
+    const rerun = stopped ? undefined : rerunFor(result.started, result.exit);
+    if (rerun !== undefined)
+      return { exit: result.exit, attempt: attempt(result.exit, rerun), rerun };
+    if (stopped) return { exit: 130, attempt: attempt(130, "cancelled") };
+    if (timedOut) {
+      say(
+        `stopped after ${job.max}s because HEAVY_MAX is ${job.max}s. If it needs longer, rerun with a higher HEAVY_MAX; if it hung, find out why.`,
+      );
+      return { exit: TIMEOUT_EXIT, attempt: attempt(TIMEOUT_EXIT, "timeout") };
+    }
+    const fetched = await transport.fetch(h, mirror).catch((error: Error) => {
+      say(`reading what the job wrote on ${h.name} failed: ${error.message}`);
+      return { ok: false, files: 0 };
+    });
+    if (!fetched.ok) {
+      say(
+        `the files the job wrote on ${h.name} did not come back intact, so heavy returns ${result.exit === 0 ? COPY_BACK_EXIT : result.exit}.`,
+      );
+      const exit = result.exit === 0 ? COPY_BACK_EXIT : result.exit;
+      return { exit, attempt: attempt(exit, "copy-back failed") };
+    }
+    if (fetched.files > 0) say(`copied back ${fetched.files} file(s) the job wrote on ${h.name}.`);
+    return { exit: result.exit, attempt: attempt(result.exit) };
+  })();
+  return {
+    done,
+    stop: () => {
+      stopped = true;
+      controller.abort();
+    },
+  };
+}
