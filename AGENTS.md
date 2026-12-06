@@ -1,6 +1,6 @@
 # fleetjobs
 
-fleetjobs runs coding agents' builds and tests on whichever machine finishes them first. It ships a library and the `heavy` and `fleetjobs` bins. So far the repository holds the shared types (`src/schema.ts`), a first-in-first-out `schedule()` (`src/schedule.ts`), detached local jobs (`src/store.ts`, `src/supervisor.ts`, `src/jobs.ts`) behind `submit`, `wait`, `status` and `cancel` (`src/index.ts`), and the CLI (`src/cli.ts`, `src/main.ts`), where `night` and `replay` still print "not implemented". The docs site (fleetjobs.loadsheet.dev) lives in `docs/`.
+fleetjobs runs coding agents' builds and tests on whichever machine finishes them first. It ships a library and the `heavy` and `fleetjobs` bins. So far the repository holds the shared types (`src/schema.ts`), `schedule()` with the `bash` and `default` policies (`src/policy.ts`), the log parsers (`src/log.ts`) and the replay over past logs (`src/replay.ts`), all exported from the `./schedule` entry (`src/schedule.ts`), detached local jobs (`src/store.ts`, `src/supervisor.ts`, `src/jobs.ts`) behind `submit`, `wait`, `status` and `cancel` (`src/index.ts`), and the CLI (`src/cli.ts`, `src/main.ts`), where `night` still prints "not implemented". The docs site (fleetjobs.loadsheet.dev) lives in `docs/`.
 
 ## Rules
 

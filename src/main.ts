@@ -2,6 +2,8 @@
 import { parseArgs } from "node:util";
 import { createOut, failure, FailureError, readerFlags, type Out, type Renderer } from "readerly";
 import { cancelJob, follow, listJobs, submitJob } from "./jobs.ts";
+import { defaultLogFiles, readLogs } from "./log.ts";
+import { REPLAY_SCHEMA, replay, replayText } from "./replay.ts";
 import type { Job } from "./schema.ts";
 import { version } from "./version.ts";
 
@@ -21,16 +23,23 @@ running, and heavy wait <id> picks it up again. Stdin is not passed to the job.
 
 Options:
   --light          use the light lane
-  --log <file>     with replay, the log to read
-  --policy <name>  with replay, bash or default
+  --log <file>     with replay, a log to read; repeatable (default: ~/.cache/heavy.log*,
+                   ~/.cache/heavy-remote.log and the store's log/jobs.jsonl)
+  --policy <name>  with replay, bash (the default) or default
+  --from <day>     with replay, the first day to replay, YYYY-MM-DD
+  --to <day>       with replay, the last day to replay, YYYY-MM-DD
+  --host <h:n>     with replay, a host with n slots the default policy may use; repeatable
   --json           print the document as JSON
   --version        print the version
 `;
 
 const options = {
   light: { type: "boolean" },
-  log: { type: "string" },
+  log: { type: "string", multiple: true },
   policy: { type: "string" },
+  from: { type: "string" },
+  to: { type: "string" },
+  host: { type: "string", multiple: true },
   help: { type: "boolean", short: "h" },
 } as const;
 
@@ -68,11 +77,12 @@ export async function main(argv: readonly string[]): Promise<number> {
     tool: "fleetjobs",
     ...(name === undefined ? {} : { command: name }),
     version: version(),
-    schema: name === "status" ? STATUS_SCHEMA : "fleetjobs/result@1",
+    schema:
+      name === "status" ? STATUS_SCHEMA : name === "replay" ? REPLAY_SCHEMA : "fleetjobs/result@1",
     argv,
     renderers: { json },
     // run, submit and wait print the job's output or id on stdout; heavy's own lines go to stderr.
-    stderrOnly: name !== "status",
+    stderrOnly: name !== "status" && name !== "replay",
   });
   try {
     let parsed;
@@ -106,6 +116,8 @@ export async function main(argv: readonly string[]): Promise<number> {
         return 0;
       case "status":
         return showStatus(out, await listJobs());
+      case "replay":
+        return replayCommand(out, values);
       default:
         throw new FailureError(
           failure("runtime", `heavy ${name} is not implemented yet.`, {
@@ -156,6 +168,31 @@ function showStatus(out: Out, jobs: Job[]): number {
   out.write(lines.length === 0 ? "No jobs.\n" : `${lines.join("\n")}\n`);
   const live = jobs.filter((job) => job.state !== "done").length;
   return out.end({ summary: `${live} live, ${jobs.length - live} done in the last 10 minutes` });
+}
+
+function replayCommand(
+  out: Out,
+  values: ReturnType<typeof parseArgs<{ options: typeof options }>>["values"],
+): number {
+  const policy = values.policy ?? "bash";
+  if (policy !== "bash" && policy !== "default")
+    throw usageError(`There is no policy "${policy}".`, "Use --policy bash or --policy default.");
+  const hosts = (values.host ?? []).map((spec) => {
+    const match = /^([^:]+):(\d+)$/.exec(spec);
+    if (!match) throw usageError(`--host takes name:slots, not "${spec}".`);
+    return { name: match[1]!, slots: Number(match[2]) };
+  });
+  const files = values.log ?? defaultLogFiles();
+  if (files.length === 0) throw usageError("No logs to replay.", "Pass one with --log <file>.");
+  const report = replay(readLogs(files), {
+    policy,
+    ...(values.from === undefined ? {} : { from: values.from }),
+    ...(values.to === undefined ? {} : { to: values.to }),
+    hosts,
+  });
+  out.set(report);
+  out.write(replayText(report));
+  return out.end({ summary: `in ${report.parsed.jobs} jobs under ${policy}` });
 }
 
 function duration(seconds: number): string {

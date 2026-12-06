@@ -20,8 +20,11 @@ icon: i-lucide-terminal
 | Flag | What it does |
 | --- | --- |
 | `--light` | Use the light lane |
-| `--log <file>` | With `replay`, the log to read |
-| `--policy <name>` | With `replay`, `bash` or `default` |
+| `--log <file>` | With `replay`, a log to read; repeat it for more. By default `replay` reads `~/.cache/heavy.log*`, `~/.cache/heavy-remote.log` and the store's `log/jobs.jsonl` |
+| `--policy <name>` | With `replay`, `bash` (the default) or `default` |
+| `--from <day>` | With `replay`, the first day to replay, as `YYYY-MM-DD` |
+| `--to <day>` | With `replay`, the last day to replay, as `YYYY-MM-DD` |
+| `--host <name:slots>` | With `replay`, a host the `default` policy may use; repeat it for more |
 | `--json` | Print the document as JSON |
 | `--version` | Print the version |
 
