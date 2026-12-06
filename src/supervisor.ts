@@ -96,10 +96,16 @@ async function takeSlot(): Promise<boolean> {
       const jobs = await liveJobs();
       const running = jobs.filter((j) => j.state === "running");
       const local = localState(machine.proc);
+      // The policies count time in milliseconds; records and usage are in seconds.
+      const ms = (j: Job): Job => ({
+        ...j,
+        submittedAt: j.submittedAt * 1000,
+        ...(j.startedAt === undefined ? {} : { startedAt: j.startedAt * 1000 }),
+      });
       const state: QueueState = {
-        now: now(),
-        queued: jobs.filter((j) => j.state === "queued"),
-        running,
+        now: Date.now(),
+        queued: jobs.filter((j) => j.state === "queued").map(ms),
+        running: running.map(ms),
         usage: usageFrom(await history(), now()),
         local,
         hosts: [],
