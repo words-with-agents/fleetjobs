@@ -1,5 +1,6 @@
 packages:
   - .
+  - docs
 
 catalogMode: prefer
 
@@ -15,6 +16,9 @@ catalog:
   vite-plus: ^1.4.0
 
 minimumReleaseAgeExclude:
+  # The docs site (docs/) runs on ViteHub 0.7.0, released on 2026-12-02.
+  - "vite-hub"
+  - "@vite-hub/*"
   # vite-doctor checks src/ (check:doctor); words-with-agents publishes it.
   - vite-doctor
   # words-with-agents publishes these.

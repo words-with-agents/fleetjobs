@@ -14,5 +14,14 @@
       ],
       "project": ["src/**/*.ts!", "test/**/*.ts"],
     },
+
+    "docs": {
+      // Loaded by Nuxt and ViteHub by folder convention, which knip does not follow:
+      // `::fleetjobs-hero` in docs/content/index.md, the comark parser from nuxt.config.ts, and the
+      // database ViteHub deploys to D1.
+      "entry": ["app/components/content/*.vue", "parser.ts", "server/databases/*.ts"],
+      // Icon packs are used by `i-<pack>-<name>` strings in the config, content and parser.
+      "ignoreDependencies": ["@iconify-json/simple-icons", "@iconify-json/vscode-icons"],
+    },
   },
 }
