@@ -1,7 +1,7 @@
 // The command line behind `src/cli.ts`, loaded only when the run needs more than `--version`.
-import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { createOut, failure, FailureError, readerFlags } from "readerly";
+import { version } from "./version.ts";
 
 const usage = `fleetjobs: runs your agents' builds and tests on whichever machine finishes them first.
 
@@ -33,13 +33,6 @@ const commands = ["submit", "wait", "cancel", "status", "night", "replay"];
 
 function usageError(message: string, fix = "Run heavy --help for the options."): FailureError {
   return new FailureError(failure("usage", message, { fix }));
-}
-
-function version(): string {
-  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
-    version: string;
-  };
-  return pkg.version;
 }
 
 /** Runs one invocation and returns its exit code. */
