@@ -365,7 +365,7 @@ describe("a job killed for memory", () => {
     const m = await fakeMachine(
       dir,
       {},
-      { FLEETJOBS_OOM_WAIT: "5", FLEETJOBS_FOO: "1", SECRET: "no" },
+      { FLEETJOBS_OOM_WAIT: "5", FLEETJOBS_MAX: "60", SECRET: "no" },
     );
     await state(m, "Result", "oom-kill\n");
     await state(m, "Result-retry", "oom-kill\n");
@@ -377,7 +377,7 @@ describe("a job killed for memory", () => {
     expect(lines.join("\n")).toContain("was killed for memory twice");
     const entry = JSON.parse(await readFile(join(m.storeDir, "night", id!, "entry.json"), "utf8"));
     expect(entry).toMatchObject({ state: "queued", lane: "light", argv: ["sh", "-c", "exit 1"] });
-    expect(entry.env).toMatchObject({ FLEETJOBS_FOO: "1" });
+    expect(entry.env).toMatchObject({ FLEETJOBS_MAX: "60" });
     expect(entry.env).not.toHaveProperty("SECRET");
   });
 
@@ -425,7 +425,7 @@ describe("the night queue", () => {
   const base = (env: NodeJS.ProcessEnv = {}) => ({
     env: { HOME: dir, ...env },
     // A stand-in for the fj CLI: prints what a night run sees.
-    cli: ["sh", "-c", 'echo "ran $FLEETJOBS_NIGHT_RUN $FOO $FLEETJOBS_FOO $PWD $@"', "heavy"],
+    cli: ["sh", "-c", 'echo "ran $FLEETJOBS_NIGHT_RUN $FOO $FLEETJOBS_MAX $PWD $@"', "fj"],
   });
 
   it("lists, accepts, rejects and shows jobs", async () => {
@@ -450,7 +450,7 @@ describe("the night queue", () => {
   it("runs queued and accepted jobs with FLEETJOBS_NIGHT_RUN and the kept environment, and skips the rest", async () => {
     const env = {
       PATH: process.env.PATH,
-      FLEETJOBS_FOO: "bar",
+      FLEETJOBS_MAX: "77",
       FOO: "dropped",
       FLEETJOBS_NIGHT_RUN: "0",
     };
@@ -463,7 +463,7 @@ describe("the night queue", () => {
     expect(await runNight(night(), base())).toBe(1);
     expect(await showNight(night(), queued)).toEqual([
       expect.stringMatching(/\[done 0\]$/),
-      `ran 1  bar ${dir} pnpm build`,
+      `ran 1  77 ${dir} pnpm build`,
     ]);
     expect((await showNight(night(), rejected))[0]).toMatch(/\[rejected\]$/);
     expect((await showNight(night(), gone))[0]).toMatch(/\[skipped\]$/);
