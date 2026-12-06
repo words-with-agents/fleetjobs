@@ -1,10 +1,13 @@
 // The command line behind `src/cli.ts`, loaded only when the run needs more than `--version`.
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { createOut, failure, FailureError, readerFlags, type Out, type Renderer } from "readerly";
 import { cancelJob, follow, listJobs, submitJob } from "./jobs.ts";
 import { defaultLogFiles, readLogs } from "./log.ts";
 import { REPLAY_SCHEMA, replay, replayText } from "./replay.ts";
+import { decideNight, listNight, runNight, showNight } from "./night.ts";
 import type { Job } from "./schema.ts";
+import { storeDir } from "./store.ts";
 import { version } from "./version.ts";
 
 const usage = `fleetjobs: runs your agents' builds and tests on whichever machine finishes them first.
@@ -82,7 +85,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     argv,
     renderers: { json },
     // run, submit and wait print the job's output or id on stdout; heavy's own lines go to stderr.
-    stderrOnly: name !== "status" && name !== "replay",
+    stderrOnly: name !== "status" && name !== "replay" && name !== "night",
   });
   try {
     let parsed;
@@ -118,6 +121,8 @@ export async function main(argv: readonly string[]): Promise<number> {
         return showStatus(out, await listJobs());
       case "replay":
         return replayCommand(out, values);
+      case "night":
+        return await night(out, positionals);
       default:
         throw new FailureError(
           failure("runtime", `heavy ${name} is not implemented yet.`, {
@@ -128,6 +133,40 @@ export async function main(argv: readonly string[]): Promise<number> {
   } catch (error) {
     return out.fail(error);
   }
+}
+
+/** `heavy night [list|accept <id>|reject <id>|show <id>|run]`. */
+async function night(out: Out, [sub = "list", id]: string[]): Promise<number> {
+  const dir = join(storeDir(), "night");
+  const needId = (): string => {
+    if (id === undefined) throw usageError(`heavy night ${sub} takes a job id.`);
+    return id;
+  };
+  try {
+    switch (sub) {
+      case "list": {
+        const lines = await listNight(dir);
+        out.write(lines.length === 0 ? "heavy night: nothing queued\n" : `${lines.join("\n")}\n`);
+        break;
+      }
+      case "accept":
+      case "reject":
+        out.write(`heavy night: ${await decideNight(dir, needId(), sub)}\n`);
+        break;
+      case "show":
+        out.write(`${(await showNight(dir, needId())).join("\n")}\n`);
+        break;
+      case "run":
+        out.info(`heavy night: ran ${await runNight(dir, { env: process.env })} job(s).`);
+        break;
+      default:
+        throw usageError("usage: heavy night [list | accept <id> | reject <id> | show <id> | run]");
+    }
+  } catch (error) {
+    if (error instanceof FailureError) throw error;
+    throw usageError(error instanceof Error ? error.message : String(error));
+  }
+  return out.end({ summary: `night ${sub}` });
 }
 
 function onlyId(positionals: string[], command: string): string {

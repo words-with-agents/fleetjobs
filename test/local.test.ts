@@ -1,0 +1,497 @@
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { cancel, status, submit, wait } from "../src/index.ts";
+import {
+  admit,
+  classify,
+  isServer,
+  localState,
+  readLocalConfig,
+  runLocal,
+  usageFrom,
+  type Machine,
+} from "../src/local.ts";
+import { addNight, decideNight, listNight, runNight, showNight } from "../src/night.ts";
+import { JOB_SCHEMA, type Job } from "../src/schema.ts";
+
+const GB = 1024 * 1024;
+let dir: string;
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "fleetjobs-local-"));
+});
+
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+function job(patch: Partial<Job> = {}): Job {
+  return {
+    schema: JOB_SCHEMA,
+    id: "j1",
+    key: "k1",
+    cwd: dir,
+    argv: ["true"],
+    lane: "heavy",
+    class: "normal",
+    worktree: dir,
+    max: 0,
+    remote: "auto",
+    state: "queued",
+    submittedAt: 0,
+    owner: { pid: 1, start: 1 },
+    attempts: [],
+    ...patch,
+  };
+}
+
+interface Fake {
+  mem?: number;
+  cpu?: number;
+  io?: number;
+  memFull?: number;
+  cgroup?: string;
+}
+
+/** A /proc with the files the rules read. */
+async function fakeProc(root: string, fake: Fake = {}): Promise<void> {
+  await mkdir(join(root, "pressure"), { recursive: true });
+  await mkdir(join(root, "self"), { recursive: true });
+  const line = (kind: string, avg: number): string =>
+    `${kind} avg10=${avg}.50 avg60=0.00 avg300=0.00 total=0\n`;
+  await writeFile(join(root, "meminfo"), `MemAvailable:   ${(fake.mem ?? 16) * GB} kB\n`);
+  await writeFile(join(root, "pressure/cpu"), line("some", fake.cpu ?? 0));
+  await writeFile(join(root, "pressure/io"), line("some", 0) + line("full", fake.io ?? 0));
+  await writeFile(join(root, "pressure/memory"), line("some", 0) + line("full", fake.memFull ?? 0));
+  await writeFile(
+    join(root, "self/cgroup"),
+    `0::${fake.cgroup ?? "/user.slice/session-1.scope"}\n`,
+  );
+}
+
+/**
+ * A fake systemd-run that logs its arguments and runs what follows `--`, and a fake systemctl
+ * that answers `show -P <property> <unit>` from files in `state`: `Result` for a first scope,
+ * `Result-retry` for the retry's.
+ */
+async function fakeMachine(
+  root: string,
+  fake: Fake = {},
+  env: NodeJS.ProcessEnv = {},
+): Promise<Machine> {
+  await fakeProc(join(root, "proc"), fake);
+  await mkdir(join(root, "state"), { recursive: true });
+  await mkdir(join(root, "store"), { recursive: true });
+  const systemdRun = join(root, "systemd-run");
+  await writeFile(
+    systemdRun,
+    `#!/bin/sh
+echo "$@" >> "$FAKE_LOG"
+[ -n "$FAKE_NO_MANAGER" ] && exit 1
+for a; do
+  [ "$a" = -- ] && found=1
+  case "$a" in --unit=*) export FAKE_UNIT="\${a#--unit=}" ;; esac
+done
+[ -z "$found" ] && exit 0
+while [ "$1" != -- ]; do shift; done
+shift
+exec "$@"
+`,
+    { mode: 0o755 },
+  );
+  const choom = join(root, "choom");
+  await writeFile(choom, '#!/bin/sh\nshift 3\nexec "$@"\n', { mode: 0o755 });
+  const systemctl = join(root, "systemctl");
+  await writeFile(
+    systemctl,
+    `#!/bin/sh
+[ "$2" = show ] || exit 0
+case "$5" in
+  *-retry.scope) f="$FAKE_STATE/$4-retry" ;;
+  *) f="$FAKE_STATE/$4" ;;
+esac
+cat "$f" 2>/dev/null
+exit 0
+`,
+    { mode: 0o755 },
+  );
+  return {
+    proc: join(root, "proc"),
+    cgroup: join(root, "cgroup"),
+    systemdRun,
+    systemctl,
+    choom,
+    configFile: join(root, "config.json"),
+    storeDir: join(root, "store"),
+    env: {
+      PATH: process.env.PATH,
+      FAKE_LOG: join(root, "systemd-run.log"),
+      FAKE_STATE: join(root, "state"),
+      ...env,
+    },
+    uid: 1000,
+    killAfterMs: 200,
+    pollMs: 10,
+  };
+}
+
+const run = (m: Machine, patch: Partial<Job>, lines: string[] = []) =>
+  runLocal(job(patch), m, (line) => lines.push(line));
+
+describe("the pressure and memory gates", () => {
+  it("opens the third heavy slot only while cpu, io and memory have room", async () => {
+    const proc = join(dir, "proc");
+    await fakeProc(proc, { cpu: 5, io: 10, mem: 16 });
+    expect(localState(proc)).toEqual({ memAvailableKb: 16 * GB, idle: true, lightRoom: true });
+    await fakeProc(proc, { cpu: 10 });
+    expect(localState(proc)).toMatchObject({ idle: false, lightRoom: true });
+    await fakeProc(proc, { io: 25 });
+    expect(localState(proc)).toMatchObject({ idle: false, lightRoom: true });
+    await fakeProc(proc, { mem: 7 });
+    expect(localState(proc)).toMatchObject({ idle: false, lightRoom: true });
+  });
+
+  it("opens the second light slot under 20% cpu pressure and 4 GB free", async () => {
+    const proc = join(dir, "proc");
+    await fakeProc(proc, { cpu: 19, mem: 4 });
+    expect(localState(proc).lightRoom).toBe(true);
+    await fakeProc(proc, { cpu: 20, mem: 4 });
+    expect(localState(proc).lightRoom).toBe(false);
+    await fakeProc(proc, { cpu: 0, mem: 3 });
+    expect(localState(proc).lightRoom).toBe(false);
+  });
+
+  it("keeps the extra slots shut on a kernel without pressure stall info", async () => {
+    const proc = join(dir, "proc");
+    await fakeProc(proc);
+    await rm(join(proc, "pressure"), { recursive: true });
+    expect(localState(proc)).toMatchObject({ idle: false, lightRoom: false });
+  });
+});
+
+describe("the slot counts", () => {
+  const local = { memAvailableKb: 16 * GB, idle: true, lightRoom: true };
+  const at = (slot: string, lane: Job["lane"] = "heavy"): Job =>
+    job({ where: "local", slot, lane, state: "running" });
+
+  it("reads the config on every call and falls back to the defaults", async () => {
+    const file = join(dir, "config.json");
+    expect(await readLocalConfig(file)).toEqual({ heavy: 2, idle: 1, light: 1, lightExtra: 1 });
+    await writeFile(file, JSON.stringify({ local: { heavy: 1 } }));
+    expect(await readLocalConfig(file)).toEqual({ heavy: 1, idle: 1, light: 1, lightExtra: 1 });
+    await writeFile(file, JSON.stringify({ local: { heavy: 3, idle: 0 } }));
+    expect(await readLocalConfig(file)).toMatchObject({ heavy: 3, idle: 0 });
+  });
+
+  it("admits a heavy job up to heavy plus idle, the extra only while the machine is idle", () => {
+    const config = { heavy: 2, idle: 1, light: 1, lightExtra: 1 };
+    const two = [at("heavy-1"), at("heavy-2")];
+    expect(admit("heavy", "heavy-3", two, local, config)).toBe(true);
+    expect(admit("heavy", "heavy-3", two, { ...local, idle: false }, config)).toBe(false);
+    expect(admit("heavy", "heavy-3", [...two, at("heavy-3")], local, config)).toBe(false);
+    expect(admit("heavy", "heavy-1", two, local, { ...config, heavy: 0, idle: 0 })).toBe(false);
+  });
+
+  it("admits a light job into a second slot only while the light lane has room", () => {
+    const config = { heavy: 2, idle: 1, light: 1, lightExtra: 1 };
+    const one = [at("light-1", "light")];
+    expect(admit("light", "light-2", one, local, config)).toBe(true);
+    expect(admit("light", "light-2", one, { ...local, lightRoom: false }, config)).toBe(false);
+    // A short heavy job in the light slot counts against the light lane.
+    expect(admit("heavy", "light-1", [at("light-1")], { ...local, lightRoom: false }, config)).toBe(
+      false,
+    );
+  });
+
+  it("holds a job back while less memory is free than its lane needs", () => {
+    const config = { heavy: 2, idle: 1, light: 1, lightExtra: 1 };
+    expect(admit("heavy", "heavy-1", [], { ...local, memAvailableKb: 3 * GB }, config)).toBe(false);
+    expect(admit("light", "light-1", [], { ...local, memAvailableKb: 3 * GB }, config)).toBe(true);
+    expect(admit("light", "light-1", [], { ...local, memAvailableKb: 1 * GB }, config)).toBe(false);
+  });
+});
+
+describe("the scheduler's inputs", () => {
+  const done = (patch: Partial<Job>, seconds: number, endedAt = 1000): Job =>
+    job({
+      state: "done",
+      exit: 0,
+      endedAt,
+      attempts: [{ where: "local", exit: 0, seconds }],
+      ...patch,
+    });
+
+  it("counts a worktree's local slot-seconds with a half-life of 30 minutes", () => {
+    const usage = usageFrom(
+      [
+        done({ worktree: "a" }, 100, 1000),
+        done({ worktree: "a" }, 100, 1000 - 1800),
+        done({ worktree: "b", lane: "light" }, 100),
+        done({ worktree: "c" }, 100, 1000 - 9 * 1800),
+      ],
+      1000,
+    );
+    expect(Math.round(usage.a!)).toBe(150);
+    expect(usage).not.toHaveProperty("b");
+    expect(usage).not.toHaveProperty("c");
+  });
+
+  it("calls a job short after runs of 30 seconds or less and long after 15 minutes", () => {
+    const logged = [
+      done({ key: "k1" }, 5),
+      done({ key: "k1" }, 30),
+      done({ key: "k1" }, 10),
+      done({ key: "k2" }, 1200),
+    ];
+    expect(classify(job({ key: "k1" }), logged)).toEqual({ class: "short", estimate: 10 });
+    expect(classify(job({ key: "k2" }), logged)).toEqual({ class: "long", estimate: 1200 });
+  });
+
+  it("takes the history of the same first three words, or a raised limit, for a long job", () => {
+    const logged = [done({ key: "old", argv: ["pnpm", "run", "audit", "--config", "a"] }, 1500)];
+    const next = job({ key: "new", argv: ["pnpm", "run", "audit", "--config", "b"] });
+    expect(classify(next, logged)).toEqual({ class: "long" });
+    expect(classify(job({ key: "x", max: 3600 }), [])).toEqual({ class: "long" });
+    expect(classify(job({ key: "x", max: 0 }), [])).toEqual({ class: "long" });
+    expect(classify(job({ key: "x", max: 1200 }), [])).toEqual({ class: "normal" });
+    expect(classify(job({ key: "x", max: 0, lane: "light" }), [])).toEqual({ class: "normal" });
+  });
+
+  it("knows dev servers and watchers, but not a test named dev", () => {
+    expect(isServer(["pnpm", "dev"])).toBe(true);
+    expect(isServer(["pnpm", "run", "dev:docs"])).toBe(true);
+    expect(isServer(["vitest", "--watch"])).toBe(true);
+    expect(isServer(["node", "node_modules/.bin/vite", "preview"])).toBe(true);
+    expect(isServer(["pnpm", "build"])).toBe(false);
+    expect(isServer(["vitest", "run", "-t", "dev handler"])).toBe(false);
+    expect(isServer(["git", "commit", "-m", "start"])).toBe(false);
+  });
+});
+
+describe("one systemd scope per job", () => {
+  const logOf = (m: Machine): Promise<string> => readFile(m.env.FAKE_LOG!, "utf8");
+
+  it("runs the job in a scope under the slice, named heavy-<pid>-<time>.scope", async () => {
+    const m = await fakeMachine(dir, {}, { HEAVY_SLICE: "app-test-heavy.slice" });
+    const { exit } = await run(m, { argv: ["sh", "-c", "exit 3"] }).done;
+    expect(exit).toBe(3);
+    const log = await logOf(m);
+    expect(log).toContain("--user --scope --quiet --slice=app-test-heavy.slice --collect true");
+    expect(log).toMatch(
+      new RegExp(
+        `--user --scope --quiet --slice=app-test-heavy.slice --unit=heavy-${process.pid}-\\d+\\.scope -- .* sh -c exit 3`,
+      ),
+    );
+  });
+
+  it("binds the scope to the caller's, and raises the job's oom score with choom", async () => {
+    const cgroup = "/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code-x.scope";
+    const m = await fakeMachine(dir, { cgroup });
+    expect((await run(m, {}).done).exit).toBe(0);
+    expect(await logOf(m)).toContain(
+      `-p BindsTo=app-t3code-x.scope -p After=app-t3code-x.scope -- ${m.choom} -n 1000 -- true`,
+    );
+  });
+
+  it("runs the job plain with HEAVY_NO_SCOPE or without a user manager", async () => {
+    const off = await fakeMachine(dir, {}, { HEAVY_NO_SCOPE: "1" });
+    expect((await run(off, { argv: ["sh", "-c", "exit 4"] }).done).exit).toBe(4);
+    await expect(readFile(off.env.FAKE_LOG!)).rejects.toThrow();
+    const none = await fakeMachine(join(dir, "b"), {}, { FAKE_NO_MANAGER: "1" });
+    expect((await run(none, { argv: ["sh", "-c", "exit 5"] }).done).exit).toBe(5);
+    expect(await logOf(none)).not.toContain("--unit=");
+  });
+});
+
+describe("the time limit", () => {
+  it("stops a job after HEAVY_MAX with TERM and exits 124 with a message", async () => {
+    const m = await fakeMachine(dir, {}, { HEAVY_NO_SCOPE: "1" });
+    const lines: string[] = [];
+    const { exit } = await run(m, { argv: ["sleep", "30"], max: 0.2 }, lines).done;
+    expect(exit).toBe(124);
+    expect(lines.join("\n")).toContain("because HEAVY_MAX is 0.2s");
+  });
+
+  it("kills with KILL a job that ignores TERM", async () => {
+    const m = await fakeMachine(dir, {}, { HEAVY_NO_SCOPE: "1" });
+    const stubborn = 'trap "" TERM; while true; do sleep 0.05; done';
+    expect((await run(m, { argv: ["sh", "-c", stubborn], max: 0.2 }).done).exit).toBe(137);
+  });
+
+  it("stops a job for good when asked, with the exit of a command stopped by Ctrl-C", async () => {
+    const m = await fakeMachine(dir, {}, { HEAVY_NO_SCOPE: "1" });
+    const running = run(m, { argv: ["sleep", "30"] });
+    await sleep(50);
+    running.stop();
+    const { exit, attempts } = await running.done;
+    expect({ exit, why: attempts[0]?.why }).toEqual({ exit: 130, why: "cancelled" });
+  });
+});
+
+describe("a job killed for memory", () => {
+  const counted = 'n=$(cat count 2>/dev/null || echo 0); echo $((n + 1)) > count; [ "$n" -ge 1 ]';
+  const state = (m: Machine, file: string, text: string): Promise<void> =>
+    writeFile(join(m.env.FAKE_STATE!, file), text);
+
+  it("is retried once when memory frees up, and the retry's scope is named -retry", async () => {
+    const m = await fakeMachine(dir, {}, { HEAVY_OOM_WAIT: "5" });
+    await state(m, "Result", "oom-kill\n");
+    await state(m, "MemoryPeak", String(1024 * 1024 * 1024));
+    const lines: string[] = [];
+    const { exit, attempts } = await run(m, { argv: ["sh", "-c", counted] }, lines).done;
+    expect(exit).toBe(0);
+    expect(attempts.map((a) => [a.exit, a.why])).toEqual([
+      [137, "oom"],
+      [0, undefined],
+    ]);
+    const text = lines.join("\n");
+    expect(text).toContain(
+      "exit 137: Slimbook ran short of memory, and systemd-oomd or the kernel killed this job (peak 1024 MB)",
+    );
+    expect(text).toContain("retrying it once, as soon as 4 GB are free");
+    expect(text).toContain("retrying now.");
+    expect(await readFile(m.env.FAKE_LOG!, "utf8")).toMatch(/--unit=heavy-\d+-\d+-retry\.scope/);
+    expect(await readdir(join(m.storeDir, "night")).catch(() => [])).toEqual([]);
+  });
+
+  it("exits 137 when the retry is killed too, and waits in the night queue", async () => {
+    const m = await fakeMachine(dir, {}, { HEAVY_OOM_WAIT: "5", HEAVY_FOO: "1", SECRET: "no" });
+    await state(m, "Result", "oom-kill\n");
+    await state(m, "Result-retry", "oom-kill\n");
+    const lines: string[] = [];
+    const { exit } = await run(m, { argv: ["sh", "-c", "exit 1"], lane: "light" }, lines).done;
+    expect(exit).toBe(137);
+    const [id] = await readdir(join(m.storeDir, "night"));
+    expect(lines.join("\n")).toContain(`Queued for tonight as ${id}`);
+    expect(lines.join("\n")).toContain("was killed for memory twice");
+    const entry = JSON.parse(await readFile(join(m.storeDir, "night", id!, "entry.json"), "utf8"));
+    expect(entry).toMatchObject({ state: "queued", lane: "light", argv: ["sh", "-c", "exit 1"] });
+    expect(entry.env).toMatchObject({ HEAVY_FOO: "1" });
+    expect(entry.env).not.toHaveProperty("SECRET");
+  });
+
+  it("queues it for the night when memory does not free up for a retry", async () => {
+    const m = await fakeMachine(dir, { mem: 1 }, { HEAVY_OOM_WAIT: "0" });
+    await state(m, "Result", "oom-kill\n");
+    const lines: string[] = [];
+    expect((await run(m, { argv: ["sh", "-c", "exit 1"] }, lines).done).exit).toBe(137);
+    expect(lines.join("\n")).toContain("memory did not free up in time.");
+    expect(lines.join("\n")).toContain("memory did not free up for a retry");
+    expect(await readdir(join(m.storeDir, "night"))).toHaveLength(1);
+  });
+
+  it("waits while the host stalls on memory, then retries", async () => {
+    const m = await fakeMachine(dir, { memFull: 9 }, { HEAVY_OOM_WAIT: "5" });
+    await state(m, "Result", "oom-kill\n");
+    const lines: string[] = [];
+    const result = run(m, { argv: ["sh", "-c", counted] }, lines).done;
+    await sleep(100);
+    expect(lines.join("\n")).not.toContain("retrying now.");
+    await fakeProc(m.proc, { memFull: 0 });
+    expect((await result).exit).toBe(0);
+  });
+
+  it("recognises t3-oom-guard's marker, removes it, and does not queue a night run again", async () => {
+    const m = await fakeMachine(dir, {}, { HEAVY_NIGHT_RUN: "1" });
+    const mark = `mkdir -p "${m.storeDir}/oom"; echo 2097152 > "${m.storeDir}/oom/$FAKE_UNIT"; exit 1`;
+    const lines: string[] = [];
+    const { exit } = await run(m, { argv: ["sh", "-c", mark] }, lines).done;
+    expect(exit).toBe(137);
+    expect(lines.join("\n")).toContain("t3-oom-guard killed this job (peak 2048 MB)");
+    expect(lines.join("\n")).toContain("this was the night run, so it is not queued again.");
+    expect(await readdir(join(m.storeDir, "oom"))).toEqual([]);
+    expect(await readdir(join(m.storeDir, "night")).catch(() => [])).toEqual([]);
+  });
+
+  it("does not take a failing job for an out-of-memory kill", async () => {
+    const m = await fakeMachine(dir);
+    expect((await run(m, { argv: ["sh", "-c", "exit 2"] }).done).exit).toBe(2);
+  });
+});
+
+describe("the night queue", () => {
+  const night = (): string => join(dir, "night");
+  const base = (env: NodeJS.ProcessEnv = {}) => ({
+    env: { HOME: dir, ...env },
+    // A stand-in for the heavy CLI: prints what a night run sees.
+    cli: ["sh", "-c", 'echo "ran $HEAVY_NIGHT_RUN $FOO $HEAVY_FOO $PWD $@"', "heavy"],
+  });
+
+  it("lists, accepts, rejects and shows jobs", async () => {
+    const id = await addNight(night(), job({ argv: ["pnpm", "build"] }), {
+      PATH: "/bin",
+      FOO: "x",
+    });
+    expect(await listNight(night())).toEqual([
+      expect.stringMatching(new RegExp(`^${id}  queued +.* ${dir}: pnpm build$`)),
+    ]);
+    expect(await decideNight(night(), id, "reject")).toContain("rejected");
+    expect(await showNight(night(), id)).toEqual([expect.stringMatching(/\[rejected\]$/)]);
+    await decideNight(night(), id, "accept");
+    expect((await showNight(night(), id))[0]).toMatch(/\[accepted\]$/);
+    await expect(decideNight(night(), "nope", "accept")).rejects.toThrow("No night job nope");
+  });
+
+  it("runs queued and accepted jobs with HEAVY_NIGHT_RUN and the kept environment, and skips the rest", async () => {
+    const env = { PATH: process.env.PATH, HEAVY_FOO: "bar", FOO: "dropped", HEAVY_NIGHT_RUN: "0" };
+    const queued = await addNight(night(), job({ argv: ["pnpm", "build"] }), env);
+    await sleep(1100); // ids carry the second
+    const rejected = await addNight(night(), job({ argv: ["pnpm", "test"] }), env);
+    await sleep(1100);
+    const gone = await addNight(night(), job({ cwd: join(dir, "gone") }), env);
+    await decideNight(night(), rejected, "reject");
+    expect(await runNight(night(), base())).toBe(1);
+    expect(await showNight(night(), queued)).toEqual([
+      expect.stringMatching(/\[done 0\]$/),
+      `ran 1  bar ${dir} pnpm build`,
+    ]);
+    expect((await showNight(night(), rejected))[0]).toMatch(/\[rejected\]$/);
+    expect((await showNight(night(), gone))[0]).toMatch(/\[skipped\]$/);
+    await expect(decideNight(night(), queued, "reject")).rejects.toThrow("is done already");
+  });
+
+  it("starts a light job with --light", async () => {
+    const id = await addNight(night(), job({ argv: ["eslint"], lane: "light" }), {});
+    await runNight(night(), base());
+    expect((await showNight(night(), id))[1]).toBe(`ran 1   ${dir} --light eslint`);
+  });
+});
+
+describe("the detached supervisor", () => {
+  const home = (): string => join(dir, "home");
+
+  beforeEach(async () => {
+    process.env.HEAVY_DIR = join(dir, "store");
+    process.env.HEAVY_NO_SCOPE = "1";
+    // The supervisors read their config from $HOME.
+    process.env.HOME_BEFORE_LOCAL_TEST = process.env.HOME;
+    process.env.HOME = home();
+    await mkdir(join(home(), ".config/fleetjobs"), { recursive: true });
+  });
+
+  afterEach(async () => {
+    const live = (await status()).filter((j) => j.state !== "done");
+    await Promise.all(live.map((j) => cancel(j.id)));
+    process.env.HOME = process.env.HOME_BEFORE_LOCAL_TEST;
+    delete process.env.HOME_BEFORE_LOCAL_TEST;
+    delete process.env.HEAVY_DIR;
+    delete process.env.HEAVY_NO_SCOPE;
+  });
+
+  const config = (local: object): Promise<void> =>
+    writeFile(join(home(), ".config/fleetjobs/config.json"), JSON.stringify({ local }));
+
+  it("holds jobs while the config gives no slot, and starts them when it does; a dev server never waits", async () => {
+    await config({ heavy: 0, idle: 0 });
+    const id = await submit(["sh", "-c", "exit 6"], { cwd: dir });
+    const server = await submit(["sh", "-c", "exit 0", "dev"], { cwd: dir });
+    expect(await wait(server)).toBe(0);
+    await sleep(1200);
+    expect((await status()).find((j) => j.id === id)?.state).toBe("queued");
+    await config({ heavy: 2 });
+    expect(await wait(id)).toBe(6);
+  }, 15_000);
+});

@@ -1,0 +1,164 @@
+// The night queue: jobs killed for memory twice wait here for `heavy night run` (a timer starts it
+// at 02:30). Each is a folder `night/<id>/` with `entry.json` (its command, a few environment
+// variables and its state) and `out`, the output of its run.
+import { spawn } from "node:child_process";
+import { closeSync, openSync } from "node:fs";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, extname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { Job } from "./schema.ts";
+
+interface NightEntry {
+  id: string;
+  cwd: string;
+  argv: string[];
+  lane: Job["lane"];
+  env: Record<string, string>;
+  /** When it was queued, as `YYYY-MM-DD HH:MM:SS`. */
+  at: string;
+  /** queued runs unless rejected; done carries its exit code; skipped, its reason. */
+  state: "queued" | "accepted" | "rejected" | "running" | "done" | "skipped";
+  exit?: number;
+  why?: string;
+}
+
+const KEEP_SECONDS = 14 * 24 * 3600;
+/** What a night run needs from the caller's environment; HEAVY_NIGHT_RUN is set again for the run. */
+const KEPT_ENV =
+  /^(PATH|LANG|LC_[A-Z]+|NODE_OPTIONS|NODE_ENV|CI|VITEST_MAX_WORKERS|COREPACK_[A-Z_]+|PNPM_HOME|HEAVY_(?!NIGHT_RUN$)[A-Z_]+)$/;
+
+// The CLI sits next to this module: cli.ts beside the source, cli.mjs in dist.
+const here = fileURLToPath(import.meta.url);
+const cli = join(dirname(here), `cli${extname(here)}`);
+
+const entryFile = (dir: string, id: string): string => join(dir, id, "entry.json");
+const what = (entry: NightEntry): string => `${entry.at} ${entry.cwd}: ${entry.argv.join(" ")}`;
+
+function stamp(date: Date): string {
+  const p = (n: number): string => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())} ${p(date.getHours())}:${p(date.getMinutes())}:${p(date.getSeconds())}`;
+}
+
+function isEntry(value: unknown): value is NightEntry {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "id" in value &&
+    "state" in value &&
+    "argv" in value
+  );
+}
+
+async function readEntry(dir: string, id: string): Promise<NightEntry> {
+  // No entry file: the id names no queued job.
+  const text = await readFile(entryFile(dir, id), "utf8").catch(() => undefined);
+  if (text === undefined) throw new Error(`No night job ${id}; heavy night list shows them.`);
+  const value: unknown = JSON.parse(text);
+  if (!isEntry(value)) throw new Error(`Night job ${id} has a damaged entry.json.`);
+  return value;
+}
+
+const writeEntry = (dir: string, entry: NightEntry): Promise<void> =>
+  writeFile(entryFile(dir, entry.id), `${JSON.stringify(entry)}\n`);
+
+/** Queues `job` for tonight and returns its id. */
+export async function addNight(dir: string, job: Job, env: NodeJS.ProcessEnv): Promise<string> {
+  const now = new Date();
+  const id = `${stamp(now).slice(5, 10).replace("-", "")}-${stamp(now).slice(11).replaceAll(":", "")}-${process.pid}`;
+  await mkdir(join(dir, id), { recursive: true });
+  const kept = Object.entries(env).filter(
+    (pair): pair is [string, string] => KEPT_ENV.test(pair[0]) && pair[1] !== undefined,
+  );
+  await writeEntry(dir, {
+    id,
+    cwd: job.cwd,
+    argv: job.argv,
+    lane: job.lane,
+    env: Object.fromEntries(kept),
+    at: stamp(now),
+    state: "queued",
+  });
+  return id;
+}
+
+async function entries(dir: string): Promise<NightEntry[]> {
+  // No night folder yet: nothing was queued.
+  const ids = await readdir(dir).catch(() => []);
+  return Promise.all(ids.toSorted((a, b) => a.localeCompare(b)).map((id) => readEntry(dir, id)));
+}
+
+/** One line per queued job: id, state, when, command. */
+export async function listNight(dir: string): Promise<string[]> {
+  return (await entries(dir)).map((e) => `${e.id}  ${e.state.padEnd(10)} ${what(e)}`);
+}
+
+/** Accepting or rejecting a job that already ran, or runs now, changes nothing. */
+export async function decideNight(
+  dir: string,
+  id: string,
+  decision: "accept" | "reject",
+): Promise<string> {
+  const entry = await readEntry(dir, id);
+  if (!["queued", "accepted", "rejected"].includes(entry.state))
+    throw new Error(`Night job ${id} is ${entry.state} already.`);
+  await writeEntry(dir, { ...entry, state: decision === "accept" ? "accepted" : "rejected" });
+  return `${id} ${decision}ed: ${entry.cwd}: ${entry.argv.join(" ")}`;
+}
+
+/** The job's state line and the last 60 lines of its output. */
+export async function showNight(dir: string, id: string): Promise<string[]> {
+  const entry = await readEntry(dir, id);
+  const out = await readFile(join(dir, id, "out"), "utf8").catch(() => ""); // not run yet
+  return [
+    `${what(entry)} [${entry.state}${entry.exit === undefined ? "" : ` ${entry.exit}`}]`,
+    ...out.split("\n").slice(-61, -1),
+  ];
+}
+
+/**
+ * Runs the queued and accepted jobs one after another, each as a `heavy` of its own with
+ * HEAVY_NIGHT_RUN set so that a job killed again is not queued again, and forgets the ones older
+ * than 14 days. Returns how many ran.
+ */
+export async function runNight(
+  dir: string,
+  base: { env: NodeJS.ProcessEnv; cli?: string[] },
+): Promise<number> {
+  let ran = 0;
+  for (const entry of await entries(dir)) {
+    if (entry.state !== "queued" && entry.state !== "accepted") continue;
+    const stat_ = await stat(entry.cwd).catch(() => undefined);
+    if (!stat_?.isDirectory()) {
+      await writeEntry(dir, { ...entry, state: "skipped", why: `${entry.cwd} is gone` });
+      continue;
+    }
+    await writeEntry(dir, { ...entry, state: "running" });
+    const out = openSync(join(dir, entry.id, "out"), "w");
+    const argv = entry.lane === "light" ? ["--light", ...entry.argv] : entry.argv;
+    const [command, ...args] = [...(base.cli ?? [process.execPath, cli]), ...argv];
+    const exit = await new Promise<number>((resolve) => {
+      const child = spawn(command!, args, {
+        cwd: entry.cwd,
+        env: {
+          HOME: base.env.HOME,
+          USER: base.env.USER,
+          XDG_RUNTIME_DIR: base.env.XDG_RUNTIME_DIR,
+          ...entry.env,
+          HEAVY_NIGHT_RUN: "1",
+        },
+        stdio: ["ignore", out, out],
+      });
+      child.on("error", () => resolve(127));
+      child.on("close", (code) => resolve(code ?? 143));
+    });
+    closeSync(out);
+    await writeEntry(dir, { ...entry, state: "done", exit });
+    ran++;
+  }
+  const now = Date.now() / 1000;
+  for (const entry of await entries(dir)) {
+    const modified = (await stat(join(dir, entry.id))).mtimeMs / 1000;
+    if (now - modified > KEEP_SECONDS) await rm(join(dir, entry.id), { recursive: true });
+  }
+  return ran;
+}

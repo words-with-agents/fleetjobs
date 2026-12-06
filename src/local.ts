@@ -1,0 +1,480 @@
+// The local machine's rules: the pressure and memory gates read from /proc, the slot counts from
+// the config file, one systemd scope per job, the time limit, the retry after an out-of-memory
+// kill, and the classes and fair-share usage the scheduler reads. Every path and command the
+// rules touch is a field of `Machine`, so a test points them at a fake /proc and a fake systemd.
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { accessSync, constants as fsConstants, readFileSync } from "node:fs";
+import { readFile, rm } from "node:fs/promises";
+import { homedir } from "node:os";
+import { delimiter, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { Job, QueueState } from "./schema.ts";
+import { addNight } from "./night.ts";
+
+export interface Machine {
+  /** Where /proc is. */
+  proc: string;
+  /** Where the cgroup tree is mounted. */
+  cgroup: string;
+  systemdRun: string;
+  systemctl: string;
+  /** Raises the job's chance of being the kernel's OOM victim; absent when the machine has none. */
+  choom: string | undefined;
+  configFile: string;
+  /** The store: `oom/<scope>` markers and `night/<id>/` live under it. */
+  storeDir: string;
+  env: NodeJS.ProcessEnv;
+  uid: number;
+  /** How long a job that got TERM at its time limit may take to stop before KILL. */
+  killAfterMs: number;
+  /** How often the wait for memory looks again. */
+  pollMs: number;
+}
+
+export function systemMachine(storeDir: string): Machine {
+  return {
+    proc: "/proc",
+    cgroup: "/sys/fs/cgroup",
+    systemdRun: "systemd-run",
+    systemctl: "systemctl",
+    choom: onPath("choom", process.env.PATH ?? ""),
+    configFile: join(homedir(), ".config/fleetjobs/config.json"),
+    storeDir,
+    env: process.env,
+    uid: process.getuid!(),
+    killAfterMs: 30_000,
+    pollMs: 2_000,
+  };
+}
+
+function onPath(name: string, path: string): string | undefined {
+  return path
+    .split(delimiter)
+    .map((dir) => join(dir, name))
+    .find((file) => {
+      try {
+        accessSync(file, fsConstants.X_OK);
+        return true;
+      } catch {
+        return false; // not here
+      }
+    });
+}
+
+const GB = 1024 * 1024;
+/** A cancelled job exits as a command stopped with Ctrl-C does. */
+export const CANCELLED = 130;
+const OOM_EXIT = 137;
+const TIMEOUT_EXIT = 124;
+const HALF_LIFE = 1800;
+const LONG_AFTER = 900;
+
+// --- the config file ---
+
+export interface LocalConfig {
+  heavy: number;
+  idle: number;
+  light: number;
+  lightExtra: number;
+}
+
+const DEFAULT_CONFIG: LocalConfig = { heavy: 2, idle: 1, light: 1, lightExtra: 1 };
+
+/** The `local` block of the config file; the supervisor reads it again on every tick. */
+export async function readLocalConfig(file: string): Promise<LocalConfig> {
+  // No file: the defaults.
+  const text = await readFile(file, "utf8").catch(() => undefined);
+  if (text === undefined) return DEFAULT_CONFIG;
+  const parsed: unknown = JSON.parse(text);
+  const local =
+    typeof parsed === "object" && parsed !== null && "local" in parsed ? parsed.local : undefined;
+  const config = { ...DEFAULT_CONFIG };
+  for (const name of ["heavy", "idle", "light", "lightExtra"] as const) {
+    const value =
+      typeof local === "object" && local !== null ? Reflect.get(local, name) : undefined;
+    if (typeof value === "number") config[name] = value;
+  }
+  return config;
+}
+
+// --- pressure and memory gates ---
+
+function memAvailableKb(proc: string): number {
+  return Number(/^MemAvailable:\s+(\d+)/m.exec(readFileSync(join(proc, "meminfo"), "utf8"))?.[1]);
+}
+
+/** The 10-second average, as a whole percent, of one line of /proc/pressure/<resource>. */
+function pressure(proc: string, resource: "cpu" | "io" | "memory", kind: "some" | "full"): number {
+  let text: string;
+  try {
+    text = readFileSync(join(proc, "pressure", resource), "utf8");
+  } catch {
+    return 100; // a kernel without pressure stall info never opens an extra slot
+  }
+  const line = text.split("\n").find((l) => l.startsWith(`${kind} `));
+  return Math.floor(Number(/avg10=([\d.]+)/.exec(line ?? "")?.[1]));
+}
+
+/**
+ * What the scheduler reads of this machine. The third heavy slot opens while tasks wait for a CPU
+ * under 10% of the time and for disk under 25%, and 8 GB are free; the second light slot while CPU
+ * pressure is under 20% and 4 GB are free. Pressure stall info, not the load average, which
+ * processes waiting on disk inflate.
+ */
+export function localState(proc: string): QueueState["local"] {
+  const mem = memAvailableKb(proc);
+  const cpu = pressure(proc, "cpu", "some");
+  return {
+    memAvailableKb: mem,
+    idle: cpu < 10 && pressure(proc, "io", "full") < 25 && mem >= 8 * GB,
+    lightRoom: cpu < 20 && mem >= 4 * GB,
+  };
+}
+
+const slotLane = (job: Job): Job["lane"] | undefined =>
+  job.slot === undefined ? undefined : job.slot.startsWith("light") ? "light" : "heavy";
+
+/**
+ * Whether a job the scheduler placed in `slot` may start under the config's slot counts and the
+ * memory a lane needs. Dev servers and watchers have no slot and are not counted.
+ */
+export function admit(
+  lane: Job["lane"],
+  slot: string | undefined,
+  running: Job[],
+  local: QueueState["local"],
+  config: LocalConfig,
+): boolean {
+  const need = lane === "light" ? 2 : 4;
+  if (local.memAvailableKb < need * GB) return false;
+  const slotted = slot?.startsWith("light") ? "light" : "heavy";
+  const limit =
+    slotted === "light"
+      ? config.light + (local.lightRoom ? config.lightExtra : 0)
+      : config.heavy + (local.idle ? config.idle : 0);
+  return running.filter((j) => j.where === "local" && slotLane(j) === slotted).length < limit;
+}
+
+// --- classes and fair-share usage from the log ---
+
+const median = (values: number[]): number | undefined => {
+  const sorted = values.toSorted((a, b) => a - b);
+  return sorted.length === 0 ? undefined : sorted[Math.floor((sorted.length + 1) / 2) - 1];
+};
+
+const ran = (job: Job): number => job.attempts.reduce((sum, a) => sum + a.seconds, 0);
+
+/** The median of the last five runs among `logged` that `match`. */
+function recent(logged: Job[], match: (job: Job) => boolean): number | undefined {
+  return median(
+    logged
+      .filter((j) => j.exit !== undefined && j.attempts.length > 0 && match(j))
+      .slice(-5)
+      .map(ran),
+  );
+}
+
+/**
+ * Short jobs: the last runs here took 30 seconds or less. Long jobs: they took 15 minutes or
+ * more; a command without history of its own takes that of the same first three words in this
+ * directory, and with neither, a time limit above the default says the caller expects a long run.
+ */
+export function classify(job: Job, logged: Job[]): Pick<Job, "class" | "estimate"> {
+  const estimate = recent(logged, (j) => j.key === job.key);
+  if (estimate !== undefined && estimate <= 30) return { class: "short", estimate };
+  if (job.lane !== "heavy")
+    return { class: "normal", ...(estimate === undefined ? {} : { estimate }) };
+  if (estimate !== undefined)
+    return { class: estimate >= LONG_AFTER ? "long" : "normal", estimate };
+  const words = job.argv.slice(0, 3).join(" ");
+  const family = recent(logged, (j) => j.cwd === job.cwd && j.argv.slice(0, 3).join(" ") === words);
+  const long = family === undefined ? job.max === 0 || job.max > 1200 : family >= LONG_AFTER;
+  return { class: long ? "long" : "normal" };
+}
+
+/** Each worktree's local heavy-slot seconds from finished jobs, halved every half hour. */
+export function usageFrom(logged: Job[], now: number): Record<string, number> {
+  const usage = new Map<string, number>();
+  for (const job of logged) {
+    const age = now - (job.endedAt ?? 0);
+    if (job.lane !== "heavy" || age < 0 || age > 8 * HALF_LIFE) continue;
+    for (const attempt of job.attempts)
+      if (attempt.where === "local")
+        usage.set(
+          job.worktree,
+          (usage.get(job.worktree) ?? 0) + attempt.seconds * Math.exp((-0.6931 * age) / HALF_LIFE),
+        );
+  }
+  return Object.fromEntries(usage);
+}
+
+// --- dev servers and watchers ---
+
+const SERVER_WORDS = /^(dev|serve|preview|start|watch|--watch|dev:.*|serve:.*|preview:.*)$/;
+/** Flags whose value is a test name or a message, not a command word. */
+const VALUE_FLAGS = new Set(["-t", "--testNamePattern", "-g", "--grep", "-m", "--message"]);
+
+/** Dev servers and watchers hold memory, not CPU, and would keep a slot for their whole life. */
+export function isServer(argv: readonly string[]): boolean {
+  return argv.some(
+    (word, i) =>
+      !(i > 0 && VALUE_FLAGS.has(argv[i - 1]!)) &&
+      !VALUE_FLAGS.has(word) &&
+      SERVER_WORDS.test(word.slice(word.lastIndexOf("/") + 1)),
+  );
+}
+
+// --- running one job here ---
+
+function duration(seconds: number): string {
+  const s = Math.round(seconds);
+  return s >= 60 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s` : `${s}s`;
+}
+
+const sliceOf = (env: NodeJS.ProcessEnv): string => env.HEAVY_SLICE ?? "app-t3code-heavy.slice";
+
+interface Scope {
+  /** The command words that put the job in its scope, up to and including the `--`. */
+  prefix: string[];
+  unit: string;
+}
+
+/** The scope's command prefix, or undefined when the job runs plain (HEAVY_NO_SCOPE, no user manager). */
+function scopeFor(machine: Machine, unit: string): Scope | undefined {
+  const { env } = machine;
+  if (env.HEAVY_NO_SCOPE) return undefined;
+  const base = [machine.systemdRun, "--user", "--scope", "--quiet", `--slice=${sliceOf(env)}`];
+  const probe = spawnSync(base[0]!, [...base.slice(1), "--collect", "true"], {
+    env: runtimeEnv(machine),
+    stdio: "ignore",
+  });
+  if (probe.status !== 0) return undefined; // no user manager: systemd-run fails before the job starts
+  const post: string[] = [];
+  // Stopping the session still stops its job, as when they shared a cgroup. After= only for a
+  // scope: a oneshot service stays "activating" until its script ends, so a job ordered after it
+  // would never start.
+  const cgroup = /^0::(.*)$/m.exec(readFileSync(join(machine.proc, "self/cgroup"), "utf8"))?.[1];
+  const caller = cgroup?.slice(cgroup.lastIndexOf("/") + 1);
+  if (
+    caller !== undefined &&
+    /\.(scope|service)$/.test(caller) &&
+    cgroup!.includes(`/user@${machine.uid}.service/`)
+  ) {
+    post.push("-p", `BindsTo=${caller}`);
+    if (caller.endsWith(".scope")) post.push("-p", `After=${caller}`);
+  }
+  post.push("--");
+  // If the kernel OOM killer acts first, it picks the job: T3 starts agents at 800.
+  if (machine.choom !== undefined) post.push(machine.choom, "-n", "1000", "--");
+  return { prefix: [...base, `--unit=${unit}`, ...post], unit };
+}
+
+const runtimeEnv = (machine: Machine): NodeJS.ProcessEnv => ({
+  ...machine.env,
+  XDG_RUNTIME_DIR: machine.env.XDG_RUNTIME_DIR ?? `/run/user/${machine.uid}`,
+});
+
+const oomMarker = (machine: Machine, unit: string): string => join(machine.storeDir, "oom", unit);
+
+/**
+ * Whether the job died for memory: systemd-oomd or the kernel (the scope's result is oom-kill), or
+ * t3-oom-guard, which leaves `oom/<scope>` in the store. Gives who killed it and the job's peak.
+ */
+async function oomKilled(
+  machine: Machine,
+  unit: string,
+): Promise<{ by: string; peakKb: number } | undefined> {
+  const show = (property: string): string =>
+    spawnSync(machine.systemctl, ["--user", "show", "-P", property, unit], {
+      encoding: "utf8",
+      env: runtimeEnv(machine),
+    }).stdout.trim();
+  const result = show("Result");
+  const peak = show("MemoryPeak");
+  let peakKb = /^\d+$/.test(peak) ? Number(peak) / 1024 : 0;
+  spawnSync(machine.systemctl, ["--user", "reset-failed", unit], { env: runtimeEnv(machine) });
+  // No marker: t3-oom-guard did not kill this job.
+  const marker = await readFile(oomMarker(machine, unit), "utf8").catch(() => undefined);
+  if (marker !== undefined) {
+    const markedKb = Number(marker.split(/\s/)[0]);
+    if (markedKb > peakKb) peakKb = markedKb;
+    await rm(oomMarker(machine, unit));
+    return { by: "t3-oom-guard", peakKb };
+  }
+  return result === "oom-kill" ? { by: "systemd-oomd or the kernel", peakKb } : undefined;
+}
+
+/**
+ * Whether a slice has room for `kb` more: its memory full-stall avg10 is under 5, and `kb` still
+ * leaves 512 MB below MemoryMax, where t3-oom-guard kills. True when the slice isn't running.
+ */
+function sliceHasRoom(machine: Machine, slice: string, kb: number): boolean {
+  const shown = spawnSync(machine.systemctl, ["--user", "show", "-P", "ControlGroup", slice], {
+    encoding: "utf8",
+    env: runtimeEnv(machine),
+  }).stdout.trim();
+  if (shown === "") return true;
+  const dir = join(machine.cgroup, shown);
+  // A cgroup without these files has no limit to hit.
+  const read = (name: string): string | undefined => {
+    try {
+      return readFileSync(join(dir, name), "utf8").trim();
+    } catch {
+      return undefined;
+    }
+  };
+  const full = Math.floor(
+    Number(/^full .*avg10=([\d.]+)/m.exec(read("memory.pressure") ?? "")?.[1]),
+  );
+  if (full >= 5) return false;
+  const max = read("memory.max");
+  const current = read("memory.current");
+  if (!/^\d+$/.test(max ?? "") || !/^\d+$/.test(current ?? "")) return true;
+  return Number(max) - Number(current) >= (kb + 512 * 1024) * 1024;
+}
+
+export interface LocalRun {
+  done: Promise<{ exit: number; attempts: Job["attempts"] }>;
+  /** Stops the job: TERM to its group, KILL after `killAfterMs`. */
+  stop(): void;
+}
+
+/**
+ * Runs the job here, in its own scope and under its time limit. A job killed for memory exits
+ * 137, is retried once when memory frees up, and after a second kill goes to the night queue.
+ * `say` receives heavy's own lines for the job's stderr.
+ */
+export function runLocal(job: Job, machine: Machine, say: (line: string) => void): LocalRun {
+  let stopped = false;
+  let child: ChildProcess | undefined;
+  const signalGroup = (signal: NodeJS.Signals): void => {
+    if (child?.pid === undefined || child.exitCode !== null) return;
+    try {
+      process.kill(-child.pid, signal);
+    } catch {
+      // The whole group already ended.
+    }
+  };
+  const stop = (): void => {
+    stopped = true;
+    signalGroup("SIGTERM");
+    setTimeout(() => signalGroup("SIGKILL"), machine.killAfterMs).unref();
+  };
+
+  const once = (scope: Scope | undefined): Promise<{ exit: number; timedOut: boolean }> =>
+    new Promise((resolve) => {
+      const [command, ...args] = [...(scope?.prefix ?? []), ...job.argv];
+      let timedOut = false;
+      const limit =
+        job.max > 0
+          ? setTimeout(() => {
+              timedOut = true;
+              signalGroup("SIGTERM");
+              setTimeout(() => signalGroup("SIGKILL"), machine.killAfterMs).unref();
+            }, job.max * 1000)
+          : undefined;
+      child = spawn(command!, args, {
+        cwd: job.cwd,
+        env: scope === undefined ? machine.env : runtimeEnv(machine),
+        stdio: ["ignore", "inherit", "inherit"],
+        detached: true,
+      });
+      child.on("error", (error: NodeJS.ErrnoException) => {
+        clearTimeout(limit);
+        say(`${job.argv[0]}: ${error.message}`);
+        resolve({ exit: error.code === "ENOENT" ? 127 : 126, timedOut });
+      });
+      child.on("exit", (code, signal) => {
+        clearTimeout(limit);
+        const exit = code ?? 128 + (signal === "SIGKILL" ? 9 : 15);
+        resolve({ exit: timedOut ? (signal === "SIGKILL" ? 137 : TIMEOUT_EXIT) : exit, timedOut });
+      });
+    });
+
+  const done = (async () => {
+    const attempts: Job["attempts"] = [];
+    const stamp = Math.floor(Date.now() / 1000);
+    let scope = scopeFor(machine, `heavy-${process.pid}-${stamp}.scope`);
+    let exit = CANCELLED;
+    for (const attempt of [1, 2]) {
+      if (stopped) break;
+      const started = Date.now();
+      const result = await once(scope);
+      exit = stopped ? CANCELLED : result.exit;
+      const seconds = (Date.now() - started) / 1000;
+      const oom =
+        scope !== undefined && exit !== 0 && !stopped
+          ? await oomKilled(machine, scope.unit)
+          : undefined;
+      attempts.push({
+        where: "local",
+        exit: oom === undefined ? exit : OOM_EXIT,
+        seconds,
+        ...(oom === undefined ? (stopped ? { why: "cancelled" } : {}) : { why: "oom" }),
+      });
+      if (oom === undefined) {
+        if (result.timedOut)
+          say(
+            `stopped after ${duration(job.max)} because HEAVY_MAX is ${job.max}s. If it needs longer, rerun with a higher HEAVY_MAX; if it hung, find out why.`,
+          );
+        break;
+      }
+      exit = OOM_EXIT;
+      say(
+        `exit 137: Slimbook ran short of memory, and ${oom.by} killed this job (peak ${Math.round(oom.peakKb / 1024)} MB). Your session was not touched.`,
+      );
+      if (machine.env.HEAVY_NIGHT_RUN !== undefined) {
+        say("this was the night run, so it is not queued again.");
+        break;
+      }
+      if (attempt === 1 && (await waitForMemory(oom.peakKb))) {
+        scope = scopeFor(machine, `heavy-${process.pid}-${stamp}-retry.scope`);
+        say("retrying now.");
+        continue;
+      }
+      if (stopped) break;
+      const id = await addNight(join(machine.storeDir, "night"), job, machine.env);
+      const why =
+        attempt === 1
+          ? "was killed for memory, and memory did not free up for a retry"
+          : "was killed for memory twice";
+      say(`not retrying again. Queued for tonight as ${id}: it runs at 02:30 unless rejected.`);
+      say(
+        `tell Maxi that \`${job.argv.join(" ")}\` in ${job.cwd} ${why}, and that it runs tonight unless he rejects it.`,
+      );
+      say(`  heavy night reject ${id}    (he says no)`);
+      say(`  heavy night accept ${id}    (he says yes; it runs either way)`);
+      say(`  heavy night show ${id}      (tomorrow: its state and output)`);
+      break;
+    }
+    return { exit, attempts };
+  })();
+
+  /**
+   * Waits up to HEAVY_OOM_WAIT seconds (default 180) until the killed job's peak plus 2 GB is free
+   * (at least what the lane needs, at most 12 GB) and nothing stalls on memory, on the host or in
+   * the slice above heavy's.
+   */
+  async function waitForMemory(peakKb: number): Promise<boolean> {
+    const parent = `${sliceOf(machine.env).replace(/-[^-]*$/, "")}.slice`;
+    const wait = Number(machine.env.HEAVY_OOM_WAIT ?? 180);
+    const floor = (job.lane === "light" ? 2 : 4) * GB;
+    const need = Math.min(Math.max(peakKb + 2 * GB, floor), 12 * GB);
+    say(
+      `retrying it once, as soon as ${Math.round(need / GB)} GB are free and nothing stalls on memory (up to ${duration(wait)}).`,
+    );
+    for (const until = Date.now() + wait * 1000; Date.now() < until && !stopped;) {
+      if (
+        memAvailableKb(machine.proc) >= need &&
+        pressure(machine.proc, "memory", "full") < 5 &&
+        sliceHasRoom(machine, parent, peakKb)
+      )
+        return true;
+      await sleep(machine.pollMs);
+    }
+    say("memory did not free up in time.");
+    return false;
+  }
+
+  return { done, stop };
+}
