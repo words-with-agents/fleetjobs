@@ -7,6 +7,7 @@ import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/prom
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import type { Host, Job, Mirror, QueueState, Sinks, Transport } from "./schema.ts";
+import { readConfig } from "./store.ts";
 import { localTransport, probeAnswer, sshTransport } from "./transport.ts";
 
 export interface RemoteConfig {
@@ -16,10 +17,11 @@ export interface RemoteConfig {
 }
 
 /** The `hosts` and `never` of the config file, read again on every tick. */
-export async function readRemoteConfig(file: string): Promise<RemoteConfig> {
-  // No file: no hosts.
-  const text = await readFile(file, "utf8").catch(() => undefined);
-  const parsed: unknown = text === undefined ? {} : JSON.parse(text);
+export async function readRemoteConfig(
+  file: string,
+  warn?: (message: string) => void,
+): Promise<RemoteConfig> {
+  const parsed = await readConfig(file, warn);
   const field = (from: unknown, name: string): unknown =>
     typeof from === "object" && from !== null ? Reflect.get(from, name) : undefined;
   const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);

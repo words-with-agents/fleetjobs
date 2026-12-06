@@ -15,6 +15,8 @@ export interface Job {
   estimate?: number;
   max: number;
   remote: "auto" | "any" | "never";
+  /** Started by a blocking `heavy <cmd>`, so it leaves the queue sooner when nobody waits. */
+  blocking?: boolean;
   state: "queued" | "running" | "done";
   submittedAt: number;
   startedAt?: number;

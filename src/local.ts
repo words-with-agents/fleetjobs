@@ -10,6 +10,7 @@ import { delimiter, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Job, QueueState } from "./schema.ts";
 import { addNight } from "./night.ts";
+import { readConfig } from "./store.ts";
 
 export interface Machine {
   /** Where /proc is. */
@@ -81,11 +82,11 @@ export interface LocalConfig {
 const DEFAULT_CONFIG: LocalConfig = { heavy: 2, idle: 1, light: 1, lightExtra: 1 };
 
 /** The `local` block of the config file; the supervisor reads it again on every tick. */
-export async function readLocalConfig(file: string): Promise<LocalConfig> {
-  // No file: the defaults.
-  const text = await readFile(file, "utf8").catch(() => undefined);
-  if (text === undefined) return DEFAULT_CONFIG;
-  const parsed: unknown = JSON.parse(text);
+export async function readLocalConfig(
+  file: string,
+  warn?: (message: string) => void,
+): Promise<LocalConfig> {
+  const parsed = await readConfig(file, warn);
   const local =
     typeof parsed === "object" && parsed !== null && "local" in parsed ? parsed.local : undefined;
   const config = { ...DEFAULT_CONFIG };
@@ -423,6 +424,8 @@ export function runLocal(job: Job, machine: Machine, say: (line: string) => void
       say(
         `exit 137: Slimbook ran short of memory, and ${oom.by} killed this job (peak ${Math.round(oom.peakKb / 1024)} MB). Your session was not touched.`,
       );
+      // A dev server or watcher killed for memory is not retried: it ran outside the queue before.
+      if (isServer(job.argv)) break;
       if (machine.env.HEAVY_NIGHT_RUN !== undefined) {
         say("this was the night run, so it is not queued again.");
         break;

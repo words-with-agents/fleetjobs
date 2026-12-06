@@ -1,0 +1,208 @@
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { cancel, status, submit, wait } from "../src/index.ts";
+import { isServer, readLocalConfig, runLocal, type Machine } from "../src/local.ts";
+import { readRemoteConfig } from "../src/remote.ts";
+import { JOB_SCHEMA, type Job } from "../src/schema.ts";
+import { abandoned, ensureStore, loggedSince, withLock } from "../src/store.ts";
+
+let dir: string;
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "fleetjobs-shared-"));
+  process.env.HEAVY_DIR = join(dir, "store");
+});
+
+afterEach(async () => {
+  delete process.env.HEAVY_DIR;
+  await rm(dir, { recursive: true, force: true });
+});
+
+function job(patch: Partial<Job> = {}): Job {
+  return {
+    schema: JOB_SCHEMA,
+    id: "j1",
+    key: "k1",
+    cwd: dir,
+    argv: ["true"],
+    lane: "heavy",
+    class: "normal",
+    worktree: dir,
+    max: 0,
+    remote: "auto",
+    state: "done",
+    submittedAt: 0,
+    endedAt: 100,
+    exit: 0,
+    owner: { pid: 1, start: 1 },
+    attempts: [],
+    ...patch,
+  };
+}
+
+describe("a config file that does not parse", () => {
+  it("keeps the last good config, or the defaults, and reports each error once", async () => {
+    const file = join(dir, "config.json");
+    const warnings: string[] = [];
+    const warn = (message: string): void => void warnings.push(message);
+    await writeFile(file, '{"local": {"heavy": 4}, "hosts": [{"name": "a", "address": "a"}');
+    expect(await readLocalConfig(file, warn)).toEqual({
+      heavy: 2,
+      idle: 1,
+      light: 1,
+      lightExtra: 1,
+    });
+    expect((await readRemoteConfig(file, warn)).hosts).toEqual([]);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("using the defaults");
+
+    await writeFile(
+      file,
+      JSON.stringify({ local: { heavy: 4 }, hosts: [{ name: "a", address: "a" }] }),
+    );
+    expect((await readLocalConfig(file, warn)).heavy).toBe(4);
+    await writeFile(file, '{"local": {"heavy": 4}, "hos');
+    for (let tick = 0; tick < 3; tick++) {
+      expect((await readLocalConfig(file, warn)).heavy).toBe(4);
+      expect((await readRemoteConfig(file, warn)).hosts).toHaveLength(1);
+    }
+    expect(warnings).toHaveLength(2);
+    expect(warnings[1]).toContain("last good copy");
+  });
+});
+
+describe("the log", () => {
+  it("skips a torn line", async () => {
+    await ensureStore();
+    const good = JSON.stringify(job({ id: "a", endedAt: 50 }));
+    const torn = JSON.stringify(job({ id: "b" })).slice(0, 40);
+    await writeFile(
+      join(dir, "store/log/jobs.jsonl"),
+      `${good}\n${torn}\n${JSON.stringify(job({ id: "c", endedAt: 60 }))}\n`,
+    );
+    expect((await loggedSince(0)).map((j) => j.id)).toEqual(["a", "c"]);
+  });
+});
+
+describe("a job killed for memory that is a dev server", () => {
+  it("is not retried and not queued for the night", async () => {
+    const store = join(dir, "store");
+    await mkdir(join(dir, "proc/pressure"), { recursive: true });
+    await mkdir(join(dir, "proc/self"), { recursive: true });
+    await writeFile(join(dir, "proc/meminfo"), `MemAvailable: ${16 * 1024 * 1024} kB\n`);
+    await writeFile(join(dir, "proc/self/cgroup"), "0::/user.slice/session-1.scope\n");
+    // A systemd-run that names the unit in FAKE_UNIT and runs what follows `--`.
+    const systemdRun = join(dir, "systemd-run");
+    await writeFile(
+      systemdRun,
+      `#!/bin/sh
+for a; do
+  [ "$a" = -- ] && found=1
+  case "$a" in --unit=*) export FAKE_UNIT="\${a#--unit=}" ;; esac
+done
+[ -z "$found" ] && exit 0
+while [ "$1" != -- ]; do shift; done
+shift
+exec "$@"
+`,
+      { mode: 0o755 },
+    );
+    const systemctl = join(dir, "systemctl");
+    await writeFile(systemctl, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const machine: Machine = {
+      proc: join(dir, "proc"),
+      cgroup: join(dir, "cgroup"),
+      systemdRun,
+      systemctl,
+      choom: undefined,
+      configFile: join(dir, "config.json"),
+      storeDir: store,
+      env: { PATH: process.env.PATH },
+      uid: 1000,
+      killAfterMs: 200,
+      pollMs: 10,
+    };
+    const mark = `mkdir -p "${store}/oom"; echo 1024 > "${store}/oom/$FAKE_UNIT"; exit 1`;
+    const argv = ["sh", "-c", mark, "dev"];
+    expect(isServer(argv)).toBe(true);
+    const result = await runLocal(job({ argv, state: "queued" }), machine, () => {}).done;
+    expect(result.exit).toBe(137);
+    expect(result.attempts).toHaveLength(1);
+    await expect(readdir(join(store, "night"))).rejects.toThrow();
+  });
+});
+
+describe("the queue lock", () => {
+  it("lets one of many waiters take it from a dead holder", async () => {
+    await ensureStore();
+    // A pid above the kernel's maximum names no process.
+    await writeFile(join(dir, "store/queue.lock"), "4194305 1");
+    let inside = 0;
+    let overlaps = 0;
+    await Promise.all(
+      Array.from({ length: 30 }, () =>
+        withLock(async () => {
+          if (++inside > 1) overlaps++;
+          await sleep(5);
+          inside--;
+        }),
+      ),
+    );
+    expect(overlaps).toBe(0);
+  });
+});
+
+describe("queued jobs", () => {
+  const home = (): string => join(dir, "home");
+  const config = (local: object): Promise<void> =>
+    writeFile(join(home(), ".config/fleetjobs/config.json"), JSON.stringify({ local }));
+  const before = { HOME: process.env.HOME };
+
+  beforeEach(async () => {
+    process.env.HEAVY_NO_SCOPE = "1";
+    process.env.HOME = home();
+    await mkdir(join(home(), ".config/fleetjobs"), { recursive: true });
+    await config({ heavy: 0, idle: 0 });
+  });
+
+  afterEach(async () => {
+    const live = (await status()).filter((j) => j.state !== "done");
+    await Promise.all(live.map((j) => cancel(j.id)));
+    process.env.HOME = before.HOME;
+    delete process.env.HEAVY_NO_SCOPE;
+    delete process.env.HEAVY_ABANDON;
+  });
+
+  it("names the job in the line it prints while it waits", async () => {
+    const id = await submit(["sh", "-c", "exit 0"], { cwd: dir });
+    await sleep(1500);
+    const stderr = await readFile(join(dir, "store/jobs", id, "stderr"), "utf8");
+    expect(stderr).toContain(`job ${id} is waiting`);
+    expect(stderr).toContain(`heavy wait ${id}`);
+  }, 10_000);
+
+  it("leaves the queue with exit 75 when nobody waits for it, and not while someone does", async () => {
+    process.env.HEAVY_ABANDON = "1";
+    const watched = await submit(["sh", "-c", "exit 0", "a"], { cwd: dir, blocking: true });
+    const dropped = await submit(["sh", "-c", "exit 0", "b"], { cwd: dir, blocking: true });
+    const submitted = await submit(["sh", "-c", "exit 0", "c"], { cwd: dir });
+    const following = wait(watched);
+    await sleep(2500);
+    const states = Object.fromEntries((await status()).map((j) => [j.id, j.state]));
+    expect(states).toMatchObject({ [watched]: "queued", [dropped]: "done", [submitted]: "queued" });
+    expect(await wait(dropped)).toBe(75);
+    await config({ heavy: 2 });
+    expect(await following).toBe(0);
+  }, 15_000);
+
+  it("gives a submitted job six times as long as a blocking one", () => {
+    const blocking = job({ blocking: true });
+    expect(abandoned(blocking, 599, {})).toBe(false);
+    expect(abandoned(blocking, 600, {})).toBe(true);
+    expect(abandoned(job(), 3599, {})).toBe(false);
+    expect(abandoned(job(), 3600, {})).toBe(true);
+  });
+});
