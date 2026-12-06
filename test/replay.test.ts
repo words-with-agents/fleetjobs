@@ -1,40 +1,68 @@
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vite-plus/test";
-import { parseText, readLogs } from "../src/log.ts";
+import { parseJobs, readLogs } from "../src/log.ts";
 import { replay } from "../src/replay.ts";
+import type { Job } from "../src/schema.ts";
 
 const fixture = (name: string) => fileURLToPath(new URL(`fixtures/${name}`, import.meta.url));
 
 it("sums what it parsed", () => {
-  const logs = readLogs([fixture("heavy.log"), fixture("heavy-remote.log"), fixture("jobs.jsonl")]);
-  expect(replay(logs, { policy: "bash" }).parsed).toEqual({
-    jobs: 9,
-    exit75: 1,
-    waited: 272,
-    ran: 188,
+  expect(replay(readLogs([fixture("jobs.jsonl")])).parsed).toEqual({
+    jobs: 2,
+    exit75: 0,
+    waited: 14,
+    ran: 80,
     unparsed: 1,
   });
 });
 
+const T = new Date(2026, 11, 1, 10, 0, 0).getTime() / 1000;
+
+/** A final record of a job submitted `at` seconds past T that waited and ran as given. */
+const record = (id: string, slot: string, at: number, waited: number, ran: number): Job => ({
+  schema: "fleetjobs/job@1",
+  id,
+  key: id,
+  cwd: `/w/${id}`,
+  argv: ["pnpm", "build"],
+  lane: "heavy",
+  class: "normal",
+  worktree: `/w/${id}`,
+  max: 1200,
+  remote: "auto",
+  state: "done",
+  submittedAt: T + at,
+  startedAt: T + at + waited,
+  endedAt: T + at + waited + ran,
+  where: "local",
+  slot,
+  exit: 0,
+  owner: { pid: 1, start: 0 },
+  attempts: [],
+});
+
 // Two builds hold both heavy slots for 100 s; a third arrives 10 s in and waits for one.
-const busy = parseText(
+const busy = parseJobs(
   [
-    "2026-12-01 10:01:40 heavy slimbook-heavy.lock waited=0 ran=100 exit=0 wt=aaaa /w/a: pnpm build",
-    "2026-12-01 10:01:40 heavy slimbook-heavy-2.lock waited=0 ran=100 exit=0 wt=bbbb /w/b: pnpm build",
-    "2026-12-01 10:01:50 heavy slimbook-heavy.lock waited=90 ran=10 exit=0 wt=cccc /w/c: pnpm test",
-    "",
-  ].join("\n"),
-  "busy.log",
+    record("a", "heavy-1", 0, 0, 100),
+    record("b", "heavy-2", 0, 0, 100),
+    record("c", "heavy-1", 10, 90, 10),
+  ]
+    .map((job) => JSON.stringify(job))
+    .join("\n"),
+  "busy.jsonl",
 );
 
-it("waits as long as the log when the bash rules replay it", () => {
-  const report = replay(busy, { policy: "bash" });
-  expect(report.lanes.heavy.simulated).toEqual(report.lanes.heavy.logged);
+it("can't beat a full machine without hosts", () => {
+  const report = replay(busy);
+  expect(report.lanes.heavy.simulated.total).toBe(90);
   expect(report.days).toEqual([
     { day: "2026-12-01", logged: { heavy: 90, light: 0 }, simulated: { heavy: 90, light: 0 } },
   ]);
 });
 
-it("can't beat a full Slimbook without hosts", () => {
-  expect(replay(busy, { policy: "default" }).lanes.heavy.simulated.total).toBe(90);
+it("starts the waiting job on a host at once", () => {
+  const report = replay(busy, { hosts: [{ name: "build-box", slots: 1 }] });
+  expect(report.lanes.heavy.simulated.total).toBe(0);
+  expect(report.assumptions.hosts).toEqual([{ name: "build-box", slots: 1, speed: 1 }]);
 });

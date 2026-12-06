@@ -15,18 +15,17 @@ icon: i-lucide-terminal
 | `fj cancel <id>` | Stop a job |
 | `fj status` | List queued, running and recent jobs |
 | `fj night [list\|accept\|reject\|show\|run]` | Manage the night queue. With no word, `list` |
-| `fj replay` | Run the scheduler over a log of past jobs |
+| `fj replay` | Run the scheduler over the job log |
 
 `fj` reads its own flags before the command's first word, so the command keeps its own: `fj --light pnpm test --run` passes `--run` to `pnpm`. Any first word that is not one of the names above starts a command to run.
 
 | Flag | What it does |
 | --- | --- |
 | `--light` | Use the light lane |
-| `--log <file>` | With `replay`, a log to read; repeat it for more. By default `replay` reads the old bash heavy script's `~/.cache/heavy.log*` and `~/.cache/heavy-remote.log` and the store's `log/jobs.jsonl` |
-| `--policy <name>` | With `replay`, `bash` (the default) or `default` |
+| `--log <file>` | With `replay`, a job log to read; repeat it for more. By default `replay` reads the store's `log/jobs.jsonl` and its rolled files |
 | `--from <day>` | With `replay`, the first day to replay, as `YYYY-MM-DD` |
 | `--to <day>` | With `replay`, the last day to replay, as `YYYY-MM-DD` |
-| `--host <name:slots>` | With `replay`, a host the `default` policy may use; repeat it for more |
+| `--host <name:slots>` | With `replay`, a host the scheduler may use; repeat it for more |
 | `--json` | Print the document as JSON |
 | `--help`, `-h` | Print the usage |
 | `--version` | Print the version |
@@ -59,10 +58,10 @@ Lists the queued and running jobs and the ones that ended in the last 10 minutes
 
 ### `fj replay`
 
-Runs the scheduler over a log of past jobs and compares the simulated waits with the logged ones, for each lane and each day. `--policy bash` follows the rules the logs show, and `--policy default` places jobs where they finish first, on the hosts you give with `--host`. With `--json` it prints `fleetjobs/replay@1`.
+Runs the scheduler over the job log as if the jobs arrived again, and compares the simulated waits with the logged ones, for each lane and each day. Each job keeps the class, estimate and remote setting its record holds. The scheduler places jobs where they finish first, here or on the hosts you give with `--host`; a host's speed comes from the commands that passed both there and here, copy included. With `--json` it prints `fleetjobs/replay@1`.
 
 ```sh
-fj replay --policy default --host build-box:2 --from 2026-11-27
+fj replay --host build-box:2 --from 2026-11-27
 ```
 
 ## Exit codes

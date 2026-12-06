@@ -1,6 +1,6 @@
-// The `fleetjobs/schedule` entry: the scheduler, the log parsers and the replay that ties them.
+// The `fleetjobs/schedule` entry: the scheduler, the job log reader and the replay that ties them.
 export { HALF_LIFE, schedule, SLOTS } from "./policy.ts";
-export { defaultLogFiles, emptyLogs, parseJobs, parseText, readLogs } from "./log.ts";
-export type { Confirm, LoggedJob, Logs, NightRun, Probe, RemoteRun } from "./log.ts";
+export { defaultLogFiles, emptyLogs, parseJobs, readLogs } from "./log.ts";
+export type { LoggedJob, Logs } from "./log.ts";
 export { REPLAY_SCHEMA, replay } from "./replay.ts";
 export type { LaneStats, ReplayOptions, ReplayReport } from "./replay.ts";

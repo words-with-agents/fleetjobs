@@ -64,7 +64,7 @@ const warn = (message: string): void => {
   warned = true;
   out.warn(message);
 };
-/** Exit 75 as the bash script gave it: the job left the queue because nobody waited for it. */
+/** The job left the queue because nobody waited for it. */
 const ABANDONED = 75;
 
 // The client passes the job without an owner; this process becomes it.
@@ -211,7 +211,7 @@ async function takeSlot(): Promise<boolean> {
       const jobs = await liveJobs();
       const running = jobs.filter((j) => j.state === "running");
       const local = localState(machine.proc);
-      // The policies count time in milliseconds; records and usage are in seconds.
+      // The scheduler counts time in milliseconds; records and usage are in seconds.
       const ms = (j: Job): Job => ({
         ...j,
         submittedAt: j.submittedAt * 1000,
@@ -227,14 +227,14 @@ async function takeSlot(): Promise<boolean> {
       };
       // The config is read on every tick, so a change of slot counts applies to the next one.
       const slots = await readLocalConfig(machine.configFile, warn);
-      let decision = schedule(state, "default").find((d) => d.id === job.id);
+      let decision = schedule(state).find((d) => d.id === job.id);
       if (decision === undefined) return "the scheduler skipped it";
       if ("wait" in decision) return decision.wait;
       if (decision.start === "local" && !admit(job.lane, decision.slot, running, local, slots)) {
-        // The config closed the slot the policy chose. With no local memory in its view the
-        // policy weighs only the hosts.
+        // The config closed the slot the scheduler chose. With no local memory in its view the
+        // scheduler weighs only the hosts.
         const short = { ...state, local: { ...local, memAvailableKb: 0 } };
-        decision = schedule(short, "default").find((d) => d.id === job.id);
+        decision = schedule(short).find((d) => d.id === job.id);
         if (decision === undefined || "wait" in decision || decision.start === "local")
           return [
             "the local slots are full",

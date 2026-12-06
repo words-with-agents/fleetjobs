@@ -1,17 +1,16 @@
-// Runs `schedule()` over the jobs of a log, as if they had arrived again, and compares the waits it
-// gives with the waits the log recorded.
+// Runs `schedule()` over the jobs of the job log, as if they had arrived again, and compares the
+// waits it gives with the waits the log recorded.
 import { HALF_LIFE, schedule, SLOTS } from "./policy.ts";
 import type { LoggedJob, Logs } from "./log.ts";
-import { JOB_SCHEMA, type Job, type Policy, type QueueState } from "./schema.ts";
+import { JOB_SCHEMA, type Job, type QueueState } from "./schema.ts";
 
 export const REPLAY_SCHEMA = "fleetjobs/replay@1";
 
 export interface ReplayOptions {
-  policy: Policy;
   /** First and last day to replay, `YYYY-MM-DD` in local time, by the day a job ended. */
   from?: string;
   to?: string;
-  /** Hosts the `default` policy may use. `bash` places remote jobs where the log says they ran. */
+  /** Hosts the scheduler may use besides this machine. */
   hosts?: { name: string; slots: number }[];
 }
 
@@ -31,7 +30,6 @@ interface Lanes<T> {
 
 export interface ReplayReport {
   schema: typeof REPLAY_SCHEMA;
-  policy: Policy;
   from: string;
   to: string;
   /** What the parser read in the window, for checking against the log itself. */
@@ -39,7 +37,8 @@ export interface ReplayReport {
   assumptions: {
     /** Per slot, the hours the log shows it empty while jobs of its lane waited. */
     heldHours: Record<string, number>;
-    hosts: { name: string; slots: number; speed: number; syncSeconds: number }[];
+    /** `speed` counts the copy to the host, which the log records as part of the run. */
+    hosts: { name: string; slots: number; speed: number }[];
   };
   lanes: Lanes<{ logged: LaneStats; simulated: LaneStats }>;
   days: { day: string; logged: Lanes<number>; simulated: Lanes<number> }[];
@@ -50,7 +49,7 @@ interface Sim {
   job: Job;
   logged: LoggedJob;
   arrival: number;
-  /** How long it runs on Slimbook. */
+  /** How long it runs on this machine. */
   local: number;
   /** Where the log says it ran when that was another machine. */
   host?: string;
@@ -126,10 +125,10 @@ function spanAt(spans: Span[], t: number): Span | undefined {
 }
 
 /**
- * When each local slot could take a job. The log records no pressure, memory or plain `flock`
- * callers, but while jobs waited, a free slot that could take one was taken within a second. So
- * a slot the log shows empty while jobs of its lane waited was held by something the log doesn't
- * name, and the replay holds it too. A slot counts from the first job the log shows in it.
+ * When each local slot could take a job. The log records no pressure or memory, but while jobs
+ * waited, a free slot that could take one was taken within a second. So a slot the log shows
+ * empty while jobs of its lane waited was held by something the log doesn't name, and the replay
+ * holds it too. A slot counts from the first job the log shows in it.
  */
 class Capacity {
   readonly held = new Map<string, Span[]>();
@@ -196,187 +195,43 @@ class Capacity {
   }
 }
 
-/** The words of a command without the values of test-name and message flags. */
-function words(command: string): string[] {
-  const out: string[] = [];
-  let skip = false;
-  for (const word of command.split(/\s+/)) {
-    if (skip) skip = false;
-    else if (["-t", "--testNamePattern", "-g", "--grep", "-m", "--message"].includes(word))
-      skip = true;
-    else out.push(word.slice(word.lastIndexOf("/") + 1));
-  }
-  return out;
-}
-
-const stays =
-  /^(install|i|add|remove|rm|update|up|upgrade|link|unlink|dlx|create|init|publish|deploy|release|changeset|dev|serve|preview|start|watch|--watch|-w|playwright|cypress|.*e2e.*|docker|docker-compose|wrangler|migrate|db:.*|prisma|drizzle-kit)$/;
-const travels =
-  /^(tsc|vue-tsc|tsgo|typecheck|type-check|typecheck:.*|vitest|test|test:.*|lint|lint:.*|eslint|oxlint|biome|knip|build|build:.*|pack|generate|check|check:.*|--noEmit|.*#(build|test|typecheck|lint|check)|.*typecheck.*\.(mjs|js|ts))$/;
-
-/** The bash heavy's rule for commands that may run on a mirror: builds, tests, typechecks, lint. */
-function offloadable(command: string): boolean {
-  const list = words(command);
-  return !list.some((w) => stays.test(w)) && list.some((w) => travels.test(w));
-}
-
-/** Recent run times of each command and of each family (same directory, same first three words). */
-class History {
-  private byKey = new Map<string, { end: number; ran: number }[]>();
-  private byFamily = new Map<string, { end: number; ran: number }[]>();
-
-  constructor(jobs: readonly LoggedJob[]) {
-    for (const job of [...jobs].sort((a, b) => a.end - b.end)) {
-      const entry = { end: job.end, ran: job.ran };
-      push(this.byKey, `${job.cwd}: ${job.command}`, entry);
-      push(this.byFamily, family(job), entry);
-    }
-  }
-
-  /** The median of the last five runs that ended before `at`, as the bash heavy takes it. */
-  estimate(job: LoggedJob, at: number): { own?: number; family?: number } {
-    return {
-      own: lastFive(this.byKey.get(`${job.cwd}: ${job.command}`), at),
-      family: lastFive(this.byFamily.get(family(job)), at),
-    };
-  }
-}
-
 function push<T>(map: Map<string, T[]>, key: string, value: T): void {
   const list = map.get(key);
   if (list) list.push(value);
   else map.set(key, [value]);
 }
 
-function family(job: LoggedJob): string {
-  return `${job.cwd}: ${job.command.split(" ").slice(0, 3).join(" ")}`;
-}
-
-function lastFive(
-  list: { end: number; ran: number }[] | undefined,
-  at: number,
-): number | undefined {
-  if (!list) return undefined;
-  let lo = 0;
-  let hi = list.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (list[mid]!.end < at) lo = mid + 1;
-    else hi = mid;
-  }
-  return median(list.slice(Math.max(0, lo - 5), lo).map((e) => e.ran));
-}
-
-/**
- * The bash heavy's classes: short at 30 s or less, long at 15 minutes or more (heavy lane only).
- * Without any history a raised FLEETJOBS_MAX made a job long; the log doesn't record FLEETJOBS_MAX, but a
- * job that ran past the default 1200 s had it raised.
- */
-function classify(job: LoggedJob, est: { own?: number; family?: number }): Job["class"] {
-  if (est.own !== undefined && est.own <= 30) return "short";
-  if (job.lane !== "heavy") return "normal";
-  const long = est.own ?? est.family;
-  if (long === undefined) return job.ran > 1200 ? "long" : "normal";
-  return long >= 900 ? "long" : "normal";
-}
-
-/** Each remote run's copy time, matched to its heavy.log line by command and end time. */
-function syncTimes(logs: Logs): Map<LoggedJob, number> {
-  const byKey = new Map<string, { end: number; sync: number }[]>();
-  for (const run of logs.remote) push(byKey, `${run.cwd}: ${run.command}`, run);
-  const out = new Map<LoggedJob, number>();
-  for (const job of logs.jobs) {
-    if (!job.slot.startsWith("remote-")) continue;
-    const match = byKey
-      .get(`${job.cwd}: ${job.command}`)
-      ?.find((run) => Math.abs(run.end - job.end) <= 5);
-    if (match) out.set(job, match.sync);
-  }
-  return out;
-}
-
-/** Slimbook's speed over a host's: per command that passed in both places, local run time over remote run time without the copy. */
-function speedOf(host: string, jobs: readonly LoggedJob[], sync: Map<LoggedJob, number>): number {
+/** This machine's speed over a host's: per command that passed in both places, local run time over remote run time. */
+function speedOf(host: string, jobs: readonly LoggedJob[]): number {
   const local = new Map<string, number[]>();
   const remote = new Map<string, number[]>();
   for (const job of jobs) {
-    if (job.exit !== 0) continue;
+    if (job.exit !== 0 || job.slot === "none") continue;
     const key = `${job.cwd}: ${job.command}`;
-    if (job.slot === `remote-${host}`) {
-      const s = sync.get(job);
-      if (s !== undefined && job.ran - s > 0) push(remote, key, job.ran - s);
-    } else if (job.slot !== "none" && !job.slot.startsWith("remote-")) push(local, key, job.ran);
+    if (job.slot === `remote-${host}`) push(remote, key, job.ran);
+    else if (!job.slot.startsWith("remote-")) push(local, key, job.ran);
   }
   const ratios: number[] = [];
   for (const [key, times] of remote) {
     const l = median(local.get(key) ?? []);
-    if (l !== undefined && l > 0) ratios.push(l / median(times)!);
+    const r = median(times)!;
+    if (l !== undefined && l > 0 && r > 0) ratios.push(l / r);
   }
   return median(ratios) ?? 1;
 }
 
-/** When each host could take jobs, from the probes: down or short of memory or disk keeps it out; CPU pressure was fleetjobs' own jobs. */
-function availability(logs: Logs, host: string): (t: number) => boolean {
-  const changes = logs.probes
-    .filter((p) => p.host === host)
-    .map((p) => ({ at: p.at, ok: p.state === "ok" || p.detail.startsWith("CPU pressure") }))
-    .sort((a, b) => a.at - b.at);
-  return (t) => {
-    let lo = 0;
-    let hi = changes.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (changes[mid]!.at <= t) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo === 0 || changes[lo - 1]!.ok;
-  };
-}
-
-export function replay(logs: Logs, options: ReplayOptions): ReplayReport {
-  const { policy } = options;
+export function replay(logs: Logs, options: ReplayOptions = {}): ReplayReport {
   const capacity = new Capacity(logs.jobs);
   const days = [...new Set(logs.jobs.map((job) => day(job.end)))].sort();
   const from = options.from ?? days[0] ?? "";
   const to = options.to ?? days.at(-1) ?? "";
   const window = logs.jobs.filter((job) => day(job.end) >= from && day(job.end) <= to);
-  const history = new History(logs.jobs);
-  const sync = syncTimes(logs);
-  const remoteWorktrees = new Set(
-    logs.jobs.filter((job) => job.slot.startsWith("remote-")).map((job) => job.worktree),
-  );
-  const hosts = (policy === "default" ? (options.hosts ?? []) : []).map((h) => {
-    const syncs = window
-      .filter((job) => job.slot === `remote-${h.name}`)
-      .flatMap((job) => {
-        const s = sync.get(job);
-        return s === undefined ? [] : [s];
-      });
-    return {
-      ...h,
-      speed: speedOf(h.name, logs.jobs, sync),
-      syncSeconds: median(syncs) ?? 0,
-      up: availability(logs, h.name),
-    };
-  });
-  const medianSync = median([...sync.values()]) ?? 0;
-  const confirms = new Map<string, number[]>();
-  for (const c of logs.confirms) push(confirms, `${c.cwd}: ${c.command}`, c.at);
+  const hosts = (options.hosts ?? []).map((h) => ({ ...h, speed: speedOf(h.name, logs.jobs) }));
 
   const sims: Sim[] = window.map((logged, i) => {
     const arrival = logged.end - logged.ran - logged.waited;
-    const est = history.estimate(logged, arrival);
     const host = logged.slot.startsWith("remote-") ? logged.slot.slice(7) : undefined;
-    const s = host === undefined ? 0 : (sync.get(logged) ?? medianSync);
     const speed = hosts.find((h) => h.name === host)?.speed ?? 1;
-    const confirm = confirms
-      .get(`${logged.cwd}: ${logged.command}`)
-      ?.some((at) => Math.abs(at - logged.end) <= 3);
-    const remote =
-      logged.lane === "heavy" &&
-      remoteWorktrees.has(logged.worktree) &&
-      !logged.cwd.startsWith("/tmp") &&
-      offloadable(logged.command);
     return {
       job: {
         schema: JOB_SCHEMA,
@@ -385,11 +240,11 @@ export function replay(logs: Logs, options: ReplayOptions): ReplayReport {
         cwd: logged.cwd,
         argv: [logged.command],
         lane: logged.lane,
-        class: confirm && host === undefined ? "confirm" : classify(logged, est),
+        class: logged.class,
         worktree: logged.worktree,
-        ...(est.own === undefined ? {} : { estimate: est.own }),
+        ...(logged.estimate === undefined ? {} : { estimate: logged.estimate }),
         max: 0,
-        remote: remote ? "auto" : "never",
+        remote: logged.remote,
         state: "queued",
         submittedAt: arrival * 1000,
         owner: { pid: 0, start: 0 },
@@ -397,18 +252,13 @@ export function replay(logs: Logs, options: ReplayOptions): ReplayReport {
       },
       logged,
       arrival,
-      local:
-        logged.slot === "none"
-          ? 0
-          : host === undefined
-            ? logged.ran
-            : Math.max(0, logged.ran - s) * speed,
+      local: logged.slot === "none" ? 0 : logged.ran * speed,
       ...(host === undefined ? {} : { host }),
       ...(logged.slot === "none" ? { deadline: arrival + logged.waited } : {}),
     };
   });
   sims.sort((a, b) => a.arrival - b.arrival);
-  simulate(sims, policy, hosts, capacity);
+  simulate(sims, hosts, capacity);
 
   const lane = (l: Job["lane"]) => sims.filter((s) => s.logged.lane === l);
   const waits = (list: Sim[]) => list.map((s) => (s.start ?? s.deadline!) - s.arrival);
@@ -426,7 +276,6 @@ export function replay(logs: Logs, options: ReplayOptions): ReplayReport {
   }
   return {
     schema: REPLAY_SCHEMA,
-    policy,
     from,
     to,
     parsed: {
@@ -438,11 +287,10 @@ export function replay(logs: Logs, options: ReplayOptions): ReplayReport {
     },
     assumptions: {
       heldHours: capacity.heldHours,
-      hosts: hosts.map(({ name, slots, speed, syncSeconds }) => ({
+      hosts: hosts.map(({ name, slots, speed }) => ({
         name,
         slots,
         speed: Math.round(speed * 100) / 100,
-        syncSeconds,
       })),
     },
     lanes: {
@@ -461,21 +309,12 @@ export function replay(logs: Logs, options: ReplayOptions): ReplayReport {
 
 function simulate(
   sims: Sim[],
-  policy: Policy,
-  hosts: {
-    name: string;
-    slots: number;
-    speed: number;
-    syncSeconds: number;
-    up: (t: number) => boolean;
-  }[],
+  hosts: { name: string; slots: number; speed: number }[],
   capacity: Capacity,
 ): void {
   const byId = new Map(sims.map((s) => [s.job.id, s]));
   const queued = new Map<string, Sim>();
   const running = new Map<string, Sim>();
-  // Remote jobs under `bash` start where and when the log says, outside the local queue.
-  const placed: Sim[] = [];
   const usage = new Map<string, { value: number; at: number }>();
   const decayed = (w: string, t: number) => {
     const u = usage.get(w);
@@ -498,12 +337,12 @@ function simulate(
           ? s.local
           : s.host === where
             ? s.logged.ran
-            : (host?.syncSeconds ?? 0) + s.local / (host?.speed ?? 1);
+            : s.local / (host?.speed ?? 1);
     s.end = at + seconds;
     running.set(s.job.id, s);
   };
 
-  while (next < sims.length || queued.size > 0 || running.size > 0 || placed.length > 0) {
+  while (next < sims.length || queued.size > 0 || running.size > 0) {
     for (const [id, s] of running) {
       if (s.end! > t) continue;
       running.delete(id);
@@ -515,14 +354,7 @@ function simulate(
     }
     while (next < sims.length && sims[next]!.arrival <= t) {
       const s = sims[next++]!;
-      if (policy === "bash" && s.host !== undefined) placed.push(s);
-      else queued.set(s.job.id, s);
-    }
-    for (let i = placed.length - 1; i >= 0; i--) {
-      const s = placed[i]!;
-      if (s.arrival + s.logged.waited > t) continue;
-      placed.splice(i, 1);
-      startJob(s, s.host!, undefined, s.arrival + s.logged.waited);
+      queued.set(s.job.id, s);
     }
     if (queued.size > 0) {
       const jobs = [...queued.values()].map((s) => s.job);
@@ -537,12 +369,12 @@ function simulate(
           name: h.name,
           slots: h.slots,
           running: [...running.values()].filter((s) => s.job.where === h.name).length,
-          ...(h.up(t) ? {} : { busy: "down or short of memory or disk" }),
-          syncSeconds: h.syncSeconds,
+          // `speed` counts the copy already.
+          syncSeconds: 0,
           speed: h.speed,
         })),
       };
-      for (const decision of schedule(state, policy)) {
+      for (const decision of schedule(state)) {
         if (!("start" in decision)) continue;
         const s = byId.get(decision.id)!;
         queued.delete(decision.id);
@@ -555,7 +387,6 @@ function simulate(
     let soonest = Infinity;
     if (next < sims.length) soonest = sims[next]!.arrival;
     for (const s of running.values()) soonest = Math.min(soonest, s.end!);
-    for (const s of placed) soonest = Math.min(soonest, s.arrival + s.logged.waited);
     for (const s of queued.values())
       if (s.deadline !== undefined) soonest = Math.min(soonest, s.deadline);
     // With jobs waiting, a held slot freeing or a running job turning long can start one.
@@ -584,7 +415,7 @@ function laneLine(
 export function replayText(report: ReplayReport): string {
   const { parsed, assumptions } = report;
   const lines = [
-    `Replayed ${parsed.jobs} jobs that ended ${report.from} to ${report.to} under the ${report.policy} policy.`,
+    `Replayed ${parsed.jobs} jobs that ended ${report.from} to ${report.to}.`,
     `Parsed: ${parsed.jobs} jobs, ${parsed.exit75} exit 75, ${parsed.waited} s waited, ${parsed.ran} s ran, ${parsed.unparsed} unparsed lines.`,
     laneLine("heavy", report.lanes.heavy),
     laneLine("light", report.lanes.light),
@@ -592,8 +423,7 @@ export function replayText(report: ReplayReport): string {
       .map(([slot, hours]) => `${slot} ${hours}`)
       .join(", ")}.`,
     ...assumptions.hosts.map(
-      (h) =>
-        `${h.name}: ${h.slots} slots, ${h.speed} times Slimbook's speed, ${h.syncSeconds} s to copy.`,
+      (h) => `${h.name}: ${h.slots} slots, ${h.speed} times this machine's speed with the copy.`,
     ),
     "Wait per day in seconds, logged / simulated:",
     ...report.days.map(

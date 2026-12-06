@@ -39,7 +39,7 @@ fj pnpm test
 | `fj status [--json]`                         | List queued, running and recent jobs                |
 | `fj cancel <id>`                             | Stop a job                                          |
 | `fj night [list\|accept\|reject\|show\|run]` | Handle jobs queued for the night                    |
-| `fj replay`                                  | Run the scheduler over a log of past jobs           |
+| `fj replay`                                  | Run the scheduler over the job log                  |
 
 A program can do the same:
 
