@@ -12,6 +12,7 @@
         "src/supervisor.ts!",
         "src/host.ts!",
         "test/**/*.test.ts",
+        "test/live/**/*.live.ts",
       ],
       "project": ["src/**/*.ts!", "test/**/*.ts"],
     },

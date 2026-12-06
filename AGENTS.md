@@ -15,6 +15,7 @@ fleetjobs runs coding agents' builds and tests on whichever machine finishes the
 - `src/supervisor.ts` runs as its own process, started by path from `src/jobs.ts` (`supervisor.ts` under the tests, `supervisor.mjs` in `dist/`). It is a `pack.entry` and a knip entry without being an export; renaming it breaks every job.
 - `src/host.ts` is sent whole to each host and run with `node -e`, so it imports only `node:` modules, and its mode dispatch stays at the end of the file, after every declaration it calls. It is a `pack.entry` and a knip entry like the supervisor.
 - A host whose `address` in the config is an absolute folder runs on this machine with that folder as its home (`localTransport`); the tests rely on it. They also lower the busy rule's limits (`HEAVY_HOST_MIN_DISK_GB`, `HEAVY_HOST_MIN_MEM_GB`, `HEAVY_HOST_MAX_OTHERS`), because a CI runner has under 15 GB of disk.
+- `FLEETJOBS_CONFIG` replaces `~/.config/fleetjobs/config.json`. The `live` vitest project (`test/live/*.live.ts`, `pnpm test:live`, never in CI) drives the heavy at `FLEETJOBS_BIN` (default `dist/cli.mjs`) on this machine, on servarica and through the skills repo's `oom-test.sh` scenario D; `local.heavy: 0` also needs `idle: 0`, or an idle machine still runs jobs.
 - A test that starts jobs sets `HEAVY_DIR` to a temporary folder, or its jobs land in the real store at `~/.local/state/fleetjobs`.
 - `docs/` is a Nuxt app and a workspace package. Its build and `pnpm check:doctor` check it; the root lint and format skip it. Deploy settings are in `docs/README.md`.
 
