@@ -138,19 +138,19 @@ class Capacity {
   constructor(jobs: readonly LoggedJob[]) {
     const waiting = (lane: Job["lane"]) =>
       union(
-        jobs
-          .filter((job) => job.lane === lane)
-          .map((job) => [
-            job.end - job.ran - job.waited,
-            job.slot === "none" ? job.end : job.end - job.ran,
-          ]),
+        jobs.flatMap((job): Span[] =>
+          job.lane === lane
+            ? [[job.end - job.ran - job.waited, job.slot === "none" ? job.end : job.end - job.ran]]
+            : [],
+        ),
       );
-    const lanes = { heavy: waiting("heavy"), light: waiting("light") };
+    const heavy = waiting("heavy");
+    const light = waiting("light");
     for (const slot of [...SLOTS.heavy, SLOTS.idle, SLOTS.light, SLOTS.lightExtra]) {
       const used = union(
-        jobs.filter((job) => job.slot === slot).map((job) => [job.end - job.ran, job.end]),
+        jobs.flatMap((job): Span[] => (job.slot === slot ? [[job.end - job.ran, job.end]] : [])),
       );
-      const gaps = subtract(lanes[slot.startsWith("light") ? "light" : "heavy"], used);
+      const gaps = subtract(slot.startsWith("light") ? light : heavy, used);
       this.heldHours[slot] = Math.round(gaps.reduce((sum, [a, b]) => sum + b - a, 0) / 360) / 10;
       this.held.set(slot, union([[-Infinity, used[0]?.[0] ?? Infinity], ...gaps]));
     }

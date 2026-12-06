@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import type { Job } from "./schema.ts";
+import { JOB_SCHEMA, type Job } from "./schema.ts";
 
 /** One finished job. Times are epoch seconds. */
 export interface LoggedJob {
@@ -82,25 +82,18 @@ const probeLine = /^\S+ \S+ (\S+) probe (ok|busy|down) ?(.*)$/;
 const confirmLine = /^\S+ \S+ (\S+) confirm local-exit=(\d+) remote=\S+:(\d+) (.*?): (.*)$/;
 
 /** The bash heavy's lock files under fleetjobs' slot names. */
-const bashSlots: Record<string, string> = {
-  "slimbook-heavy.lock": "heavy-1",
-  "slimbook-heavy-2.lock": "heavy-2",
-  "slimbook-heavy-3.lock": "heavy-3",
-  "slimbook-heavy-light.lock": "light-1",
-  "slimbook-heavy-light-2.lock": "light-2",
-};
+const bashSlots = new Map([
+  ["slimbook-heavy.lock", "heavy-1"],
+  ["slimbook-heavy-2.lock", "heavy-2"],
+  ["slimbook-heavy-3.lock", "heavy-3"],
+  ["slimbook-heavy-light.lock", "light-1"],
+  ["slimbook-heavy-light-2.lock", "light-2"],
+]);
 
 /** Local wall-clock time, as `date '+%F %T'` wrote it, in epoch seconds. */
 function seconds(m: RegExpExecArray): number {
-  const [y, mo, d, h, mi, s] = m.slice(1, 7).map(Number) as [
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-  ];
-  return new Date(y, mo - 1, d, h, mi, s).getTime() / 1000;
+  const n = (i: number) => Number(m[i]);
+  return new Date(n(1), n(2) - 1, n(3), n(4), n(5), n(6)).getTime() / 1000;
 }
 
 /** Parses the bash heavy's text logs. A command with newlines spans several lines; the lines after the first carry no timestamp. */
@@ -121,8 +114,8 @@ export function parseText(text: string, file: string, logs: Logs = emptyLogs()):
     if ((m = jobLine.exec(line))) {
       const job: LoggedJob = {
         end: at,
-        lane: m[1] as Job["lane"],
-        slot: bashSlots[m[2]!] ?? m[2]!,
+        lane: m[1] === "light" ? "light" : "heavy",
+        slot: bashSlots.get(m[2]!) ?? m[2]!,
         waited: Number(m[3]),
         ran: Number(m[4]),
         exit: Number(m[5]),
@@ -161,6 +154,7 @@ export function parseText(text: string, file: string, logs: Logs = emptyLogs()):
       logs.confirms.push(confirm);
       last = confirm;
     } else if ((m = probeLine.exec(line))) {
+      // SAFETY: probeLine matches only "ok", "busy" or "down" here.
       logs.probes.push({ at, host: m[1]!, state: m[2] as Probe["state"], detail: m[3]! });
       last = undefined;
     } else {
@@ -178,15 +172,18 @@ export function parseText(text: string, file: string, logs: Logs = emptyLogs()):
 export function parseJobs(text: string, file: string, logs: Logs = emptyLogs()): Logs {
   text.split("\n").forEach((line, index) => {
     if (line === "") return;
-    let job: Job;
+    let job: unknown;
     try {
-      job = JSON.parse(line) as Job;
+      job = JSON.parse(line);
     } catch {
       // A line cut short by a crash mid-write is reported, not fatal.
+      job = undefined;
+    }
+    if (!isFinalJob(job)) {
       logs.unparsed.push({ file, line: index + 1, text: line });
       return;
     }
-    const end = job.endedAt! / 1000;
+    const end = job.endedAt / 1000;
     const started = job.startedAt === undefined ? end : job.startedAt / 1000;
     logs.jobs.push({
       end,
@@ -199,13 +196,27 @@ export function parseJobs(text: string, file: string, logs: Logs = emptyLogs()):
             : `remote-${job.where}`,
       waited: Math.round(started - job.submittedAt / 1000),
       ran: Math.round(end - started),
-      exit: job.exit!,
+      exit: job.exit,
       worktree: job.worktree,
       cwd: job.cwd,
       command: job.argv.join(" "),
     });
   });
   return logs;
+}
+
+/** A job of this schema that ended. Another schema's lines count as unparsed. */
+function isFinalJob(value: unknown): value is Job & { endedAt: number; exit: number } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "schema" in value &&
+    value.schema === JOB_SCHEMA &&
+    "endedAt" in value &&
+    typeof value.endedAt === "number" &&
+    "exit" in value &&
+    typeof value.exit === "number"
+  );
 }
 
 /** The logs fleetjobs and the bash heavy write, wherever they exist on this machine. */
