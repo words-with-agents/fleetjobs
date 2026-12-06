@@ -26,7 +26,20 @@ const config: UserConfig = defineConfig({
     // On shared CI runners a test that races a timeout or a killed process can lose to a slow
     // machine now and then. A retry runs it again in a fresh temporary folder.
     retry: process.env.CI ? 2 : 0,
-    include: ["test/**/*.test.ts"],
+    projects: [
+      { extends: true, test: { name: "unit", include: ["test/**/*.test.ts"] } },
+      // Drives a real heavy binary on this machine and on servarica: `pnpm test:live`, never in CI.
+      {
+        extends: true,
+        test: {
+          name: "live",
+          include: ["test/live/**/*.live.ts"],
+          fileParallelism: false,
+          testTimeout: 120_000,
+          hookTimeout: 60_000,
+        },
+      },
+    ],
   },
   staged: {
     "*": "vp check --fix",
