@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { cancel, status, submit, wait } from "../src/index.ts";
 import { readJob } from "../src/store.ts";
 import {
-  LOCAL_ONLY_SECONDS,
   localOnly,
   readTrust,
   recordConfirmation,
@@ -28,6 +27,7 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+const DAY = 24 * 3600;
 const clean = { remotePass: 0, remoteFail: 0, disagreements: 0 };
 const fail = { exit: 1, environment: false, roll: 0.5, idle: true };
 
@@ -69,10 +69,10 @@ describe("the table", () => {
       remotePass: 0,
       remoteFail: 1,
       disagreements: 1,
-      localOnlyUntil: 1000 + LOCAL_ONLY_SECONDS,
+      localOnlyUntil: 1000 + DAY,
     });
-    expect(localOnly(entry, 1000 + LOCAL_ONLY_SECONDS - 1)).toBe(true);
-    expect(localOnly(entry, 1000 + LOCAL_ONLY_SECONDS)).toBe(false);
+    expect(localOnly(entry, 1000 + DAY - 1)).toBe(true);
+    expect(localOnly(entry, 1000 + DAY)).toBe(false);
   });
 
   it("records no disagreement when the local rerun fails too", async () => {

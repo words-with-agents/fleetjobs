@@ -11,7 +11,7 @@ const SAMPLE_RATE = 0.02;
  * How long a command that disagreed stays on this machine. The bash heavy used a day, and a
  * disagreement is usually a missing tool or file on the host, which nobody fixes within hours.
  */
-export const LOCAL_ONLY_SECONDS = 24 * 3600;
+const LOCAL_ONLY_SECONDS = 24 * 3600;
 
 const trustFile = (): string => join(storeDir(), "trust.json");
 
