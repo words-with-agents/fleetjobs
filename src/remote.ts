@@ -57,7 +57,7 @@ const REMOTE_WORDS =
 const VALUE_FLAGS = new Set(["-t", "--testNamePattern", "-g", "--grep", "-m", "--message"]);
 
 /** The command's words, `sh -c` strings split too, without test names and messages. */
-function words(argv: readonly string[]): string[] {
+export function words(argv: readonly string[]): string[] {
   const all = argv.flatMap((arg) => arg.split(/\s+/)).filter((word) => word !== "");
   return all
     .filter((word, i) => !VALUE_FLAGS.has(word) && !(i > 0 && VALUE_FLAGS.has(all[i - 1]!)))

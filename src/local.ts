@@ -9,6 +9,7 @@ import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Job, QueueState } from "./schema.ts";
+import { words } from "./remote.ts";
 import { addNight } from "./night.ts";
 import { readConfig } from "./store.ts";
 
@@ -223,6 +224,19 @@ export function isServer(argv: readonly string[]): boolean {
       !VALUE_FLAGS.has(word) &&
       SERVER_WORDS.test(word.slice(word.lastIndexOf("/") + 1)),
   );
+}
+
+// --- commands heavy refuses ---
+
+/** `pnpm store prune` walks the whole store and held a slot for hours; the disk timer runs it. */
+export function refusal(argv: readonly string[], env: NodeJS.ProcessEnv): string | undefined {
+  const list = words(argv);
+  if (
+    env.HEAVY_MAINTENANCE === undefined &&
+    list.some((w, i) => w === "store" && list[i + 1] === "prune")
+  )
+    return "pnpm store prune is not a queued job. slimbook-ttl2.timer prunes both stores daily at 04:30 (and slimbook-disk-guard2 at 92% disk); see the fleet skill's references/slimbook-disk.md.";
+  return undefined;
 }
 
 // --- running one job here ---

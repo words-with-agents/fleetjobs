@@ -1,4 +1,5 @@
-import { expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
+import { refusal } from "../src/local.ts";
 import { main } from "../src/main.ts";
 
 it("fails a command that is not built yet", async () => {
@@ -40,4 +41,25 @@ it("replays a log as JSON", async () => {
     process.stdout.write = stdout;
   }
   expect(JSON.parse(text)).toMatchObject({ schema: "fleetjobs/replay@1", parsed: { jobs: 7 } });
+});
+
+describe("refused commands", () => {
+  it.each([
+    ["run", ["pnpm", "store", "prune"]],
+    ["submit", ["pnpm", "store", "prune"]],
+    ["run", ["sh", "-c", "pnpm store prune"]],
+  ])("exits 64 for pnpm store prune (%s)", async (name, argv) => {
+    const stderr = process.stderr.write.bind(process.stderr);
+    process.stderr.write = (() => true) as typeof process.stderr.write;
+    try {
+      expect(await main(name === "submit" ? ["submit", ...argv] : argv)).toBe(64);
+    } finally {
+      process.stderr.write = stderr;
+    }
+  });
+
+  it("lets the maintenance timer through", () => {
+    expect(refusal(["pnpm", "store", "prune"], { HEAVY_MAINTENANCE: "1" })).toBeUndefined();
+    expect(refusal(["pnpm", "store", "status"], {})).toBeUndefined();
+  });
 });
