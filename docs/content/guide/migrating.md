@@ -33,7 +33,7 @@ heavy replay --policy bash
 heavy replay --policy default --host build-box:2
 ```
 
-The first run checks that the replay reproduces your logged waits. The second shows waits under the new scheduler with a host of two slots. See [replay](/reference/cli#replay).
+The first run checks that the replay reproduces your logged waits. The second shows waits under the new scheduler with a host of two slots. See [replay](/reference/cli#heavy-replay).
 
 ## Switch
 

@@ -45,7 +45,7 @@ The `default` policy lets each job, in score order, take the place where it fini
 
 Hosts are probed over ssh at most every 15 seconds, and every 2 minutes while one is down. A host that refuses a job rests for a minute, and the job goes back to the queue here.
 
-The `bash` policy follows the rules the old bash `heavy` logged, and exists so `heavy replay` can compare the two. See [replay](/reference/cli#replay).
+The `bash` policy follows the rules the old bash `heavy` logged, and exists so `heavy replay` can compare the two. See [replay](/reference/cli#heavy-replay).
 
 ## Dev servers and watchers
 
