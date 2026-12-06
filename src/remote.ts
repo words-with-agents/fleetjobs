@@ -189,6 +189,7 @@ async function probeHost(
   const file = probeFile(store, h.name);
   // No probe yet.
   const cached = await readFile(file, "utf8").then(
+    // SAFETY: only this module writes the probe files, always as a Probe.
     (text) => JSON.parse(text) as Probe,
     () => undefined,
   );
