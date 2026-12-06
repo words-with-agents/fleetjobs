@@ -1,6 +1,6 @@
 # fleetjobs
 
-fleetjobs runs coding agents' builds and tests on whichever machine finishes them first. It ships a library and the `heavy` and `fleetjobs` bins. So far the repository holds the shared types (`src/schema.ts`), a first-in-first-out `schedule()` (`src/schedule.ts`), detached local jobs (`src/store.ts`, `src/supervisor.ts`, `src/jobs.ts`) behind `submit`, `wait`, `status` and `cancel` (`src/index.ts`), and the CLI (`src/cli.ts`, `src/main.ts`), where `night` and `replay` still print "not implemented". The docs site (fleetjobs.loadsheet.dev) is added by a later unit; there is no `docs/` yet.
+fleetjobs runs coding agents' builds and tests on whichever machine finishes them first. It ships a library and the `heavy` and `fleetjobs` bins. So far the repository holds the shared types (`src/schema.ts`), a first-in-first-out `schedule()` (`src/schedule.ts`), detached local jobs (`src/store.ts`, `src/supervisor.ts`, `src/jobs.ts`) behind `submit`, `wait`, `status` and `cancel` (`src/index.ts`), and the CLI (`src/cli.ts`, `src/main.ts`), where `night` and `replay` still print "not implemented". The docs site (fleetjobs.loadsheet.dev) lives in `docs/`.
 
 ## Rules
 
@@ -14,8 +14,7 @@ fleetjobs runs coding agents' builds and tests on whichever machine finishes the
 - The public API is the entries in `vite.config.ts` (`pack.entry`). A new subpath needs an entry there, an `exports` entry in `package.json`, and an entry in `knip.jsonc`.
 - `src/supervisor.ts` runs as its own process, started by path from `src/jobs.ts` (`supervisor.ts` under the tests, `supervisor.mjs` in `dist/`). It is a `pack.entry` and a knip entry without being an export; renaming it breaks every job.
 - A test that starts jobs sets `HEAVY_DIR` to a temporary folder, or its jobs land in the real store at `~/.local/state/fleetjobs`.
-- `lint:words` reads only `README.md` because `docs/content` does not exist yet; the docs unit adds it back to the script.
-- `pnpm-workspace.yaml` lists only `.`; the docs unit adds `docs`.
+- `docs/` is a Nuxt app and a workspace package. Its build and `pnpm check:doctor` check it; the root lint and format skip it. Deploy settings are in `docs/README.md`.
 
 ## Quick checks
 
