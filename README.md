@@ -31,8 +31,8 @@ fj pnpm test
 
 `fj <cmd>` queues the command, streams its output and returns its exit code. A job outlives the `fj` that started it: Ctrl-C cancels it, but a killed `fj` leaves it running.
 
-| Command                                         | What it does                                        |
-| ----------------------------------------------- | --------------------------------------------------- |
+| Command                                      | What it does                                        |
+| -------------------------------------------- | --------------------------------------------------- |
 | `fj [--light] <cmd>`                         | Run a command and wait. `--light` is for quick ones |
 | `fj submit [--light] <cmd>`                  | Queue a command and print its job id                |
 | `fj wait <id>`                               | Wait for a job and return its exit code             |
@@ -66,17 +66,17 @@ const exit = await wait(id);
 
 ## Environment
 
-| Variable            | Effect                                                     |
-| ------------------- | ---------------------------------------------------------- |
-| `FLEETJOBS_MAX`         | Seconds a job may run: 1200, light 300, `0` for no limit   |
-| `FLEETJOBS_LOCAL=1`     | Keep the job on this machine                               |
-| `FLEETJOBS_REMOTE=1`    | Let any command, not only builds and tests, leave          |
-| `FLEETJOBS_DIR`         | The store, `~/.local/state/fleetjobs` by default           |
-| `FLEETJOBS_SLICE`       | The systemd slice for job scopes                           |
-| `FLEETJOBS_OOM_WAIT`    | Seconds to wait for memory before the retry, 180           |
-| `FLEETJOBS_NO_SCOPE`    | Run jobs without a systemd scope                           |
+| Variable                | Effect                                                         |
+| ----------------------- | -------------------------------------------------------------- |
+| `FLEETJOBS_MAX`         | Seconds a job may run: 1200, light 300, `0` for no limit       |
+| `FLEETJOBS_LOCAL=1`     | Keep the job on this machine                                   |
+| `FLEETJOBS_REMOTE=1`    | Let any command, not only builds and tests, leave              |
+| `FLEETJOBS_DIR`         | The store, `~/.local/state/fleetjobs` by default               |
+| `FLEETJOBS_SLICE`       | The systemd slice for job scopes                               |
+| `FLEETJOBS_OOM_WAIT`    | Seconds to wait for memory before the retry, 180               |
+| `FLEETJOBS_NO_SCOPE`    | Run jobs without a systemd scope                               |
 | `FLEETJOBS_MAINTENANCE` | Lets `pnpm store prune` run; else `fleetjobs` refuses, exit 64 |
-| `FLEETJOBS_NIGHT_RUN`   | Set on the night run, so a killed job is not queued again  |
+| `FLEETJOBS_NIGHT_RUN`   | Set on the night run, so a killed job is not queued again      |
 
 ## Remote hosts
 
