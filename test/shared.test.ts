@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { settle } from "./settle.ts";
 import { cancel, status, submit, wait } from "../src/index.ts";
 import { isServer, readLocalConfig, runLocal, type Machine } from "../src/local.ts";
 import { readRemoteConfig } from "../src/remote.ts";
@@ -18,6 +19,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   delete process.env.HEAVY_DIR;
+  await settle(join(dir, "store"));
   await rm(dir, { recursive: true, force: true });
 });
 

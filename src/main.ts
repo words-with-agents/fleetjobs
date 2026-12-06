@@ -2,6 +2,7 @@
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { createOut, failure, FailureError, readerFlags, type Out, type Renderer } from "readerly";
+import { refusal } from "./local.ts";
 import { cancelJob, follow, listJobs, submitJob } from "./jobs.ts";
 import { defaultLogFiles, readLogs } from "./log.ts";
 import { REPLAY_SCHEMA, replay, replayText } from "./replay.ts";
@@ -98,6 +99,12 @@ export async function main(argv: readonly string[]): Promise<number> {
     if (values.help) {
       process.stdout.write(usage);
       return 0;
+    }
+    const refused = name === "run" || name === "submit" ? refusal(cmd, process.env) : undefined;
+    if (refused !== undefined) {
+      out.error(refused);
+      out.end();
+      return 64;
     }
     const lane = values.light ? "light" : "heavy";
     switch (name) {
