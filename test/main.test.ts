@@ -24,7 +24,7 @@ it("prints usage for --help", async () => {
   } finally {
     process.stdout.write = stdout;
   }
-  expect(text).toContain("heavy submit");
+  expect(text).toContain("fj submit");
 });
 
 it("replays a log as JSON", async () => {
@@ -59,7 +59,7 @@ describe("refused commands", () => {
   });
 
   it("lets the maintenance timer through", () => {
-    expect(refusal(["pnpm", "store", "prune"], { HEAVY_MAINTENANCE: "1" })).toBeUndefined();
+    expect(refusal(["pnpm", "store", "prune"], { FLEETJOBS_MAINTENANCE: "1" })).toBeUndefined();
     expect(refusal(["pnpm", "store", "status"], {})).toBeUndefined();
   });
 });

@@ -18,7 +18,7 @@ A job waits in one of two lanes. The heavy lane is the default. The light lane, 
 
 The machine counts as idle for the third heavy slot while tasks wait for a CPU under 10% of the time, wait for disk under 25% of the time, and 8 GB are free. The second light slot opens while CPU pressure is under 20% and 4 GB are free. fleetjobs reads pressure stall information from `/proc/pressure`, because the load average counts processes that wait on disk. Without it, the extra slots stay closed.
 
-The slot counts come from the `local` block of [the config file](/reference/config). A job over its time limit gets `TERM`, then `KILL` 30 seconds later. Raise the limit with `HEAVY_MAX`.
+The slot counts come from the `local` block of [the config file](/reference/config). A job over its time limit gets `TERM`, then `KILL` 30 seconds later. Raise the limit with `FLEETJOBS_MAX`.
 
 ## Order
 
@@ -29,18 +29,18 @@ Light jobs are placed before heavy ones. Within a lane the scheduler ranks each 
 A job may run on a host only when all of these hold:
 
 - It is in the heavy lane.
-- `HEAVY_LOCAL` is not `1`.
+- `FLEETJOBS_LOCAL` is not `1`.
 - The config lists at least one host.
-- Its command is a build, test, typecheck or lint, such as `pnpm test`, `vitest`, `tsc` or `pnpm build`. `HEAVY_REMOTE=1` lifts this for any command. A command with a word that installs, deploys, serves or drives a browser, such as `install`, `dev`, `docker` or `wrangler`, stays here unless `HEAVY_REMOTE=1` is set.
+- Its command is a build, test, typecheck or lint, such as `pnpm test`, `vitest`, `tsc` or `pnpm build`. `FLEETJOBS_REMOTE=1` lifts this for any command. A command with a word that installs, deploys, serves or drives a browser, such as `install`, `dev`, `docker` or `wrangler`, stays here unless `FLEETJOBS_REMOTE=1` is set.
 - It runs inside a git checkout whose `origin` is not matched by a `never` pattern in the config.
 - No argument names a path outside the checkout or under `/tmp`.
 - The caller set no variable whose name holds `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `KEY`, `AUTH`, `CREDENTIAL`, `COOKIE` or `SESSION`, in any case, other than the session's own described below.
 - No `.env`, `.env.*`, `.dev.vars` or `.pem` file is within four levels of the checkout's root, other than `.example`, `.sample` and `.template` files, and `.npmrc` holds no `_auth` line.
-- The checkout has a `pnpm-lock.yaml` or `package-lock.json` to install from. With `HEAVY_REMOTE=1`, a checkout with neither is also allowed.
+- The checkout has a `pnpm-lock.yaml` or `package-lock.json` to install from. With `FLEETJOBS_REMOTE=1`, a checkout with neither is also allowed.
 
 A job that fails any of these runs here. While it waits for a slot here, its waiting line on stderr says why it stays.
 
-A job on a host gets the variables its caller set, such as `VITEHUB_HOST=cloudflare heavy pnpm build`, over the host's own environment. It does not get the ones the login, desktop, terminal, systemd, package manager or agent session set, such as `HOME`, `PATH`, `SHELL`, `SSH_*`, `XDG_*`, `LC_*`, `TERM`, `npm_*`, `CLAUDE_*` or `HEAVY_*`: those describe this machine, and the host keeps its own. The job's record keeps the variables it forwards and only the names of secret-looking ones.
+A job on a host gets the variables its caller set, such as `VITEHUB_HOST=cloudflare fj pnpm build`, over the host's own environment. It does not get the ones the login, desktop, terminal, systemd, package manager or agent session set, such as `HOME`, `PATH`, `SHELL`, `SSH_*`, `XDG_*`, `LC_*`, `TERM`, `npm_*`, `CLAUDE_*` or `FLEETJOBS_*`: those describe this machine, and the host keeps its own. The job's record keeps the variables it forwards and only the names of secret-looking ones.
 
 ## Where it runs
 
@@ -48,7 +48,7 @@ The `default` policy lets each job, in score order, take the place where it fini
 
 Hosts are probed over ssh at most every 15 seconds, and every 2 minutes while one is down. A host that refuses a job rests for a minute, and the job goes back to the queue here.
 
-The `bash` policy follows the rules the old bash `heavy` logged, and exists so `heavy replay` can compare the two. See [replay](/reference/cli#heavy-replay).
+The `bash` policy follows the rules the old bash heavy script logged, and exists so `fj replay` can compare the two. See [replay](/reference/cli#fj-replay).
 
 ## Dev servers and watchers
 
@@ -56,4 +56,4 @@ A command with `dev`, `serve`, `preview`, `start` or `watch` in it holds memory,
 
 ## When memory runs out
 
-Each job runs in its own systemd scope under the slice `HEAVY_SLICE`, so the kernel's out-of-memory killer picks the job and not your session. A job that the kernel kills exits with 137. fleetjobs waits up to `HEAVY_OOM_WAIT` seconds for the job's peak memory plus 2 GB to be free, then retries it once. A second kill queues the job for the [night queue](/guide/night).
+Each job runs in its own systemd scope under the slice `FLEETJOBS_SLICE`, so the kernel's out-of-memory killer picks the job and not your session. A job that the kernel kills exits with 137. fleetjobs waits up to `FLEETJOBS_OOM_WAIT` seconds for the job's peak memory plus 2 GB to be free, then retries it once. A second kill queues the job for the [night queue](/guide/night).

@@ -276,15 +276,15 @@ describe("the scheduler's inputs", () => {
 describe("one systemd scope per job", () => {
   const logOf = (m: Machine): Promise<string> => readFile(m.env.FAKE_LOG!, "utf8");
 
-  it("runs the job in a scope under the slice, named heavy-<pid>-<time>.scope", async () => {
-    const m = await fakeMachine(dir, {}, { HEAVY_SLICE: "app-test-heavy.slice" });
+  it("runs the job in a scope under the slice, named fleetjobs-<pid>-<time>.scope", async () => {
+    const m = await fakeMachine(dir, {}, { FLEETJOBS_SLICE: "app-test-fleetjobs.slice" });
     const { exit } = await run(m, { argv: ["sh", "-c", "exit 3"] }).done;
     expect(exit).toBe(3);
     const log = await logOf(m);
-    expect(log).toContain("--user --scope --quiet --slice=app-test-heavy.slice --collect true");
+    expect(log).toContain("--user --scope --quiet --slice=app-test-fleetjobs.slice --collect true");
     expect(log).toMatch(
       new RegExp(
-        `--user --scope --quiet --slice=app-test-heavy.slice --unit=heavy-${process.pid}-\\d+\\.scope -- .* sh -c exit 3`,
+        `--user --scope --quiet --slice=app-test-fleetjobs.slice --unit=fleetjobs-${process.pid}-\\d+\\.scope -- .* sh -c exit 3`,
       ),
     );
   });
@@ -298,8 +298,8 @@ describe("one systemd scope per job", () => {
     );
   });
 
-  it("runs the job plain with HEAVY_NO_SCOPE or without a user manager", async () => {
-    const off = await fakeMachine(dir, {}, { HEAVY_NO_SCOPE: "1" });
+  it("runs the job plain with FLEETJOBS_NO_SCOPE or without a user manager", async () => {
+    const off = await fakeMachine(dir, {}, { FLEETJOBS_NO_SCOPE: "1" });
     expect((await run(off, { argv: ["sh", "-c", "exit 4"] }).done).exit).toBe(4);
     await expect(readFile(off.env.FAKE_LOG!)).rejects.toThrow();
     const none = await fakeMachine(join(dir, "b"), {}, { FAKE_NO_MANAGER: "1" });
@@ -309,22 +309,22 @@ describe("one systemd scope per job", () => {
 });
 
 describe("the time limit", () => {
-  it("stops a job after HEAVY_MAX with TERM and exits 124 with a message", async () => {
-    const m = await fakeMachine(dir, {}, { HEAVY_NO_SCOPE: "1" });
+  it("stops a job after FLEETJOBS_MAX with TERM and exits 124 with a message", async () => {
+    const m = await fakeMachine(dir, {}, { FLEETJOBS_NO_SCOPE: "1" });
     const lines: string[] = [];
     const { exit } = await run(m, { argv: ["sleep", "30"], max: 0.2 }, lines).done;
     expect(exit).toBe(124);
-    expect(lines.join("\n")).toContain("because HEAVY_MAX is 0.2s");
+    expect(lines.join("\n")).toContain("because FLEETJOBS_MAX is 0.2s");
   });
 
   it("kills with KILL a job that ignores TERM", async () => {
-    const m = await fakeMachine(dir, {}, { HEAVY_NO_SCOPE: "1" });
+    const m = await fakeMachine(dir, {}, { FLEETJOBS_NO_SCOPE: "1" });
     const stubborn = 'trap "" TERM; while true; do sleep 0.05; done';
     expect((await run(m, { argv: ["sh", "-c", stubborn], max: 0.2 }).done).exit).toBe(137);
   });
 
   it("stops a job for good when asked, with the exit of a command stopped by Ctrl-C", async () => {
-    const m = await fakeMachine(dir, {}, { HEAVY_NO_SCOPE: "1" });
+    const m = await fakeMachine(dir, {}, { FLEETJOBS_NO_SCOPE: "1" });
     const running = run(m, { argv: ["sleep", "30"] });
     await sleep(50);
     running.stop();
@@ -339,7 +339,7 @@ describe("a job killed for memory", () => {
     writeFile(join(m.env.FAKE_STATE!, file), text);
 
   it("is retried once when memory frees up, and the retry's scope is named -retry", async () => {
-    const m = await fakeMachine(dir, {}, { HEAVY_OOM_WAIT: "5" });
+    const m = await fakeMachine(dir, {}, { FLEETJOBS_OOM_WAIT: "5" });
     await state(m, "Result", "oom-kill\n");
     await state(m, "MemoryPeak", String(1024 * 1024 * 1024));
     const lines: string[] = [];
@@ -355,12 +355,18 @@ describe("a job killed for memory", () => {
     );
     expect(text).toContain("retrying it once, as soon as 4 GB are free");
     expect(text).toContain("retrying now.");
-    expect(await readFile(m.env.FAKE_LOG!, "utf8")).toMatch(/--unit=heavy-\d+-\d+-retry\.scope/);
+    expect(await readFile(m.env.FAKE_LOG!, "utf8")).toMatch(
+      /--unit=fleetjobs-\d+-\d+-retry\.scope/,
+    );
     expect(await readdir(join(m.storeDir, "night")).catch(() => [])).toEqual([]);
   });
 
   it("exits 137 when the retry is killed too, and waits in the night queue", async () => {
-    const m = await fakeMachine(dir, {}, { HEAVY_OOM_WAIT: "5", HEAVY_FOO: "1", SECRET: "no" });
+    const m = await fakeMachine(
+      dir,
+      {},
+      { FLEETJOBS_OOM_WAIT: "5", FLEETJOBS_FOO: "1", SECRET: "no" },
+    );
     await state(m, "Result", "oom-kill\n");
     await state(m, "Result-retry", "oom-kill\n");
     const lines: string[] = [];
@@ -371,12 +377,12 @@ describe("a job killed for memory", () => {
     expect(lines.join("\n")).toContain("was killed for memory twice");
     const entry = JSON.parse(await readFile(join(m.storeDir, "night", id!, "entry.json"), "utf8"));
     expect(entry).toMatchObject({ state: "queued", lane: "light", argv: ["sh", "-c", "exit 1"] });
-    expect(entry.env).toMatchObject({ HEAVY_FOO: "1" });
+    expect(entry.env).toMatchObject({ FLEETJOBS_FOO: "1" });
     expect(entry.env).not.toHaveProperty("SECRET");
   });
 
   it("queues it for the night when memory does not free up for a retry", async () => {
-    const m = await fakeMachine(dir, { mem: 1 }, { HEAVY_OOM_WAIT: "0" });
+    const m = await fakeMachine(dir, { mem: 1 }, { FLEETJOBS_OOM_WAIT: "0" });
     await state(m, "Result", "oom-kill\n");
     const lines: string[] = [];
     expect((await run(m, { argv: ["sh", "-c", "exit 1"] }, lines).done).exit).toBe(137);
@@ -386,7 +392,7 @@ describe("a job killed for memory", () => {
   });
 
   it("waits while the host stalls on memory, then retries", async () => {
-    const m = await fakeMachine(dir, { memFull: 9 }, { HEAVY_OOM_WAIT: "5" });
+    const m = await fakeMachine(dir, { memFull: 9 }, { FLEETJOBS_OOM_WAIT: "5" });
     await state(m, "Result", "oom-kill\n");
     const lines: string[] = [];
     const result = run(m, { argv: ["sh", "-c", counted] }, lines).done;
@@ -397,7 +403,7 @@ describe("a job killed for memory", () => {
   });
 
   it("recognises t3-oom-guard's marker, removes it, and does not queue a night run again", async () => {
-    const m = await fakeMachine(dir, {}, { HEAVY_NIGHT_RUN: "1" });
+    const m = await fakeMachine(dir, {}, { FLEETJOBS_NIGHT_RUN: "1" });
     const mark = `mkdir -p "${m.storeDir}/oom"; echo 2097152 > "${m.storeDir}/oom/$FAKE_UNIT"; exit 1`;
     const lines: string[] = [];
     const { exit } = await run(m, { argv: ["sh", "-c", mark] }, lines).done;
@@ -418,8 +424,8 @@ describe("the night queue", () => {
   const night = (): string => join(dir, "night");
   const base = (env: NodeJS.ProcessEnv = {}) => ({
     env: { HOME: dir, ...env },
-    // A stand-in for the heavy CLI: prints what a night run sees.
-    cli: ["sh", "-c", 'echo "ran $HEAVY_NIGHT_RUN $FOO $HEAVY_FOO $PWD $@"', "heavy"],
+    // A stand-in for the fj CLI: prints what a night run sees.
+    cli: ["sh", "-c", 'echo "ran $FLEETJOBS_NIGHT_RUN $FOO $FLEETJOBS_FOO $PWD $@"', "heavy"],
   });
 
   it("lists, accepts, rejects and shows jobs", async () => {
@@ -437,8 +443,13 @@ describe("the night queue", () => {
     await expect(decideNight(night(), "nope", "accept")).rejects.toThrow("No night job nope");
   });
 
-  it("runs queued and accepted jobs with HEAVY_NIGHT_RUN and the kept environment, and skips the rest", async () => {
-    const env = { PATH: process.env.PATH, HEAVY_FOO: "bar", FOO: "dropped", HEAVY_NIGHT_RUN: "0" };
+  it("runs queued and accepted jobs with FLEETJOBS_NIGHT_RUN and the kept environment, and skips the rest", async () => {
+    const env = {
+      PATH: process.env.PATH,
+      FLEETJOBS_FOO: "bar",
+      FOO: "dropped",
+      FLEETJOBS_NIGHT_RUN: "0",
+    };
     const queued = await addNight(night(), job({ argv: ["pnpm", "build"] }), env);
     await sleep(1100); // ids carry the second
     const rejected = await addNight(night(), job({ argv: ["pnpm", "test"] }), env);
@@ -466,8 +477,8 @@ describe("the detached supervisor", () => {
   const home = (): string => join(dir, "home");
 
   beforeEach(async () => {
-    process.env.HEAVY_DIR = join(dir, "store");
-    process.env.HEAVY_NO_SCOPE = "1";
+    process.env.FLEETJOBS_DIR = join(dir, "store");
+    process.env.FLEETJOBS_NO_SCOPE = "1";
     // The supervisors read their config from $HOME.
     process.env.HOME_BEFORE_LOCAL_TEST = process.env.HOME;
     process.env.HOME = home();
@@ -479,8 +490,8 @@ describe("the detached supervisor", () => {
     await Promise.all(live.map((j) => cancel(j.id)));
     process.env.HOME = process.env.HOME_BEFORE_LOCAL_TEST;
     delete process.env.HOME_BEFORE_LOCAL_TEST;
-    delete process.env.HEAVY_DIR;
-    delete process.env.HEAVY_NO_SCOPE;
+    delete process.env.FLEETJOBS_DIR;
+    delete process.env.FLEETJOBS_NO_SCOPE;
   });
 
   const config = (local: object): Promise<void> =>

@@ -1,6 +1,6 @@
 ---
 title: fleetjobs
-description: Runs your agents' builds and tests on whichever machine finishes them first, from a library or the heavy command.
+description: Runs your agents' builds and tests on whichever machine finishes them first, from a library or the fj command.
 layout: home
 seo.title: fleetjobs · Builds on the machine that finishes first
 ---
@@ -13,7 +13,7 @@ Queue a command, and fleetjobs runs it on the first machine with room. Your agen
 #agents
 ```text
 Install fleetjobs as a dependency.
-Read https://fleetjobs.loadsheet.dev/guide/agents, then run every build and test through `heavy <command>`.
+Read https://fleetjobs.loadsheet.dev/guide/agents, then run every build and test through `fj <command>`.
 ```
 
 #humans
@@ -23,8 +23,8 @@ pnpm add -g fleetjobs
 
 #code
 ```sh
-heavy submit --light sleep 2
-heavy status
+fj submit --light sleep 2
+fj status
 ```
 
 #output
@@ -38,7 +38,7 @@ b24d675b31  running       0s  light  /tmp/app  sleep 2
 
 Heavy jobs take a slot each and wait their turn. Light jobs run beside them.
 
-An agent that needs the result calls `heavy <command>` and gets the command's exit code. One that wants to carry on calls `heavy submit`, then `heavy wait <id>` later. A job outlives the call that started it.
+An agent that needs the result calls `fj <command>` and gets the command's exit code. One that wants to carry on calls `fj submit`, then `fj wait <id>` later. A job outlives the call that started it.
 
 ## The machine that finishes first
 

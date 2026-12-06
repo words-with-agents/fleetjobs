@@ -222,7 +222,7 @@ function isFinalJob(value: unknown): value is Job & { endedAt: number; exit: num
 /** The logs fleetjobs and the bash heavy write, wherever they exist on this machine. */
 export function defaultLogFiles(): string[] {
   const cache = join(homedir(), ".cache");
-  const store = process.env.HEAVY_DIR ?? join(homedir(), ".local/state/fleetjobs");
+  const store = process.env.FLEETJOBS_DIR ?? join(homedir(), ".local/state/fleetjobs");
   return [
     ...list(cache, /^heavy\.log(\..+)?$|^heavy-remote\.log$/),
     ...list(join(store, "log"), /^jobs\.jsonl/),

@@ -56,7 +56,7 @@ const LOG_READ_SECONDS = 10;
 
 const now = (): number => Date.now() / 1000;
 const machine = systemMachine(storeDir());
-const say = (line: string): void => void process.stderr.write(`heavy: ${line}\n`);
+const say = (line: string): void => void process.stderr.write(`fleetjobs: ${line}\n`);
 /** The config files' parse errors, rendered once when the job ends. */
 const out = createOut({ tool: "fleetjobs", stderrOnly: true });
 let warned = false;
@@ -183,7 +183,7 @@ async function takeSlot(): Promise<boolean> {
   // Dev servers and watchers hold memory, not CPU: they run at once, outside the queue.
   if (isServer(job.argv)) {
     say(
-      `dev servers and watchers run outside the queue (limit ${job.max}s, HEAVY_MAX=0 for none).`,
+      `dev servers and watchers run outside the queue (limit ${job.max}s, FLEETJOBS_MAX=0 for none).`,
     );
     job = { ...job, state: "running", startedAt: now(), where: "local" };
     await writeJob(job);
@@ -262,7 +262,7 @@ async function takeSlot(): Promise<boolean> {
     if (reason === undefined) return true;
     if (!announced)
       say(
-        `job ${job.id} is waiting because ${reason}${stays === undefined ? "" : `, and it stays on this machine because ${stays}`}. If your shell gives up, \`heavy wait ${job.id}\` picks it up again; \`heavy status\` lists the queue.`,
+        `job ${job.id} is waiting because ${reason}${stays === undefined ? "" : `, and it stays on this machine because ${stays}`}. If your shell gives up, \`fj wait ${job.id}\` picks it up again; \`fj status\` lists the queue.`,
       );
     announced = true;
     await sleep(TICK_MS);

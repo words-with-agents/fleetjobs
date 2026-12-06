@@ -18,12 +18,12 @@ let dir: string;
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "fleetjobs-trust-"));
-  process.env.HEAVY_DIR = join(dir, "store");
-  await mkdir(process.env.HEAVY_DIR, { recursive: true });
+  process.env.FLEETJOBS_DIR = join(dir, "store");
+  await mkdir(process.env.FLEETJOBS_DIR, { recursive: true });
 });
 
 afterEach(async () => {
-  delete process.env.HEAVY_DIR;
+  delete process.env.FLEETJOBS_DIR;
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -92,10 +92,10 @@ describe("a job with a host", () => {
   let before: string | undefined;
 
   beforeEach(async () => {
-    process.env.HEAVY_HOST_MIN_DISK_GB = "0";
-    process.env.HEAVY_HOST_MIN_MEM_GB = "0";
-    process.env.HEAVY_HOST_MAX_OTHERS = "101";
-    process.env.HEAVY_NO_SCOPE = "1";
+    process.env.FLEETJOBS_HOST_MIN_DISK_GB = "0";
+    process.env.FLEETJOBS_HOST_MIN_MEM_GB = "0";
+    process.env.FLEETJOBS_HOST_MAX_OTHERS = "101";
+    process.env.FLEETJOBS_NO_SCOPE = "1";
     before = process.env.HOME;
     process.env.HOME = home();
     await mkdir(join(repo(), "src"), { recursive: true });
@@ -121,7 +121,7 @@ describe("a job with a host", () => {
     await Promise.all((await status()).filter((j) => j.state !== "done").map((j) => cancel(j.id)));
     process.env.HOME = before;
     for (const name of ["HOST_MIN_DISK_GB", "HOST_MIN_MEM_GB", "HOST_MAX_OTHERS", "NO_SCOPE"])
-      delete process.env[`HEAVY_${name}`];
+      delete process.env[`FLEETJOBS_${name}`];
   });
 
   const rootCommit = (): string =>

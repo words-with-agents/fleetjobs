@@ -1,6 +1,6 @@
 ---
 title: Installation
-description: Install fleetjobs with your package manager, then run a first command through the heavy queue and check its job.
+description: Install fleetjobs with your package manager, then run a first command through the queue and check its job.
 navigation.order: 2
 icon: i-lucide-download
 ---
@@ -17,25 +17,25 @@ Requires Node 22.20 or later, on Linux. The local machine rules use `/proc` and 
 ### Run a command
 
 ```sh
-heavy pnpm test
+fj pnpm test
 ```
 
-The command's exit code is heavy's exit code.
+The command's exit code is fj's exit code.
 
 ### Use the light lane
 
 ```sh
-heavy --light pnpm lint
+fj --light pnpm lint
 ```
 
 ### Queue and check
 
 ```sh
-heavy submit pnpm build
-heavy status
+fj submit pnpm build
+fj status
 ```
 
-`submit` prints a job id. `heavy wait <id>` waits for the job and returns its exit code.
+`submit` prints a job id. `fj wait <id>` waits for the job and returns its exit code.
 ::
 
 ## Next
@@ -44,4 +44,4 @@ Add a machine that can take jobs in [Remote hosts](/guide/hosts), or tune the sl
 
 ## What you get
 
-The package installs two commands, `heavy` and `fleetjobs`, that run the same program. Use `heavy` in scripts and agent instructions, because it is shorter to type and matches the lane names.
+The package installs two commands, `fleetjobs` and `fj`, that run the same program. Use `fj` in scripts and agent instructions, because it is shorter to type.

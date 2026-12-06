@@ -13,18 +13,18 @@ let dir: string;
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "fleetjobs-"));
-  process.env.HEAVY_DIR = join(dir, "store");
+  process.env.FLEETJOBS_DIR = join(dir, "store");
 });
 
 afterEach(async () => {
   const live = (await status()).filter((job) => job.state !== "done");
   await Promise.all(live.map((job) => cancel(job.id)));
-  delete process.env.HEAVY_DIR;
+  delete process.env.FLEETJOBS_DIR;
   await settle(join(dir, "store"));
   await rm(dir, { recursive: true, force: true });
 });
 
-function heavy(args: string[]): {
+function fj(args: string[]): {
   child: ChildProcess;
   done: Promise<{ code: number; stdout: string; stderr: string }>;
 } {
@@ -50,12 +50,12 @@ async function until(check: () => Promise<boolean>): Promise<void> {
 }
 
 it("runs a command and returns its exit code, stdout and stderr apart", async () => {
-  const { code, stdout, stderr } = await heavy(["sh", "-c", "echo out; echo err >&2; exit 3"]).done;
+  const { code, stdout, stderr } = await fj(["sh", "-c", "echo out; echo err >&2; exit 3"]).done;
   expect({ code, stdout, stderr }).toEqual({ code: 3, stdout: "out\n", stderr: "err\n" });
 });
 
 it("returns the exit code to wait after the submitting client was killed with TERM", async () => {
-  const client = heavy(["sh", "-c", "sleep 1; exit 7"]);
+  const client = fj(["sh", "-c", "sleep 1; exit 7"]);
   await until(async () => (await status()).length === 1);
   client.child.kill("SIGTERM");
   expect((await client.done).code).toBe(143);
@@ -67,8 +67,8 @@ it("returns the exit code to wait after the submitting client was killed with TE
 
 it("makes one record for two equal concurrent calls", async () => {
   const [a, b] = await Promise.all([
-    heavy(["submit", "sleep", "2"]).done,
-    heavy(["submit", "sleep", "2"]).done,
+    fj(["submit", "sleep", "2"]).done,
+    fj(["submit", "sleep", "2"]).done,
   ]);
   expect(a.code).toBe(0);
   expect(a.stdout).toBe(b.stdout);
@@ -78,14 +78,14 @@ it("makes one record for two equal concurrent calls", async () => {
 
 it("returns from submit in under a second", async () => {
   const started = performance.now();
-  const { code, stdout } = await heavy(["submit", "sleep", "5"]).done;
+  const { code, stdout } = await fj(["submit", "sleep", "5"]).done;
   expect(code).toBe(0);
   expect(performance.now() - started).toBeLessThan(1000);
   expect(stdout).toMatch(/^[0-9a-f]{10}\n$/);
 });
 
 it("cancels the job when the client gets Ctrl-C", async () => {
-  const client = heavy(["sh", "-c", "sleep 30"]);
+  const client = fj(["sh", "-c", "sleep 30"]);
   await until(async () => (await status()).some((job) => job.state === "running"));
   client.child.kill("SIGINT");
   expect((await client.done).code).toBe(130);

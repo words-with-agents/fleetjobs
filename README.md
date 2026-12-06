@@ -21,25 +21,25 @@ Runs your agents' builds and tests on whichever machine finishes them first. Man
 npm install -g fleetjobs
 ```
 
-Node.js 22.20 or later, on Linux. The package installs `heavy` and `fleetjobs`, the same program.
+Node.js 22.20 or later, on Linux. The package installs `fleetjobs` and `fj`, the same program.
 
 ## Use
 
 ```sh
-heavy pnpm test
+fj pnpm test
 ```
 
-`heavy <cmd>` queues the command, streams its output and returns its exit code. A job outlives the `heavy` that started it: Ctrl-C cancels it, but a killed `heavy` leaves it running.
+`fj <cmd>` queues the command, streams its output and returns its exit code. A job outlives the `fj` that started it: Ctrl-C cancels it, but a killed `fj` leaves it running.
 
 | Command                                         | What it does                                        |
 | ----------------------------------------------- | --------------------------------------------------- |
-| `heavy [--light] <cmd>`                         | Run a command and wait. `--light` is for quick ones |
-| `heavy submit [--light] <cmd>`                  | Queue a command and print its job id                |
-| `heavy wait <id>`                               | Wait for a job and return its exit code             |
-| `heavy status [--json]`                         | List queued, running and recent jobs                |
-| `heavy cancel <id>`                             | Stop a job                                          |
-| `heavy night [list\|accept\|reject\|show\|run]` | Handle jobs queued for the night                    |
-| `heavy replay`                                  | Run the scheduler over a log of past jobs           |
+| `fj [--light] <cmd>`                         | Run a command and wait. `--light` is for quick ones |
+| `fj submit [--light] <cmd>`                  | Queue a command and print its job id                |
+| `fj wait <id>`                               | Wait for a job and return its exit code             |
+| `fj status [--json]`                         | List queued, running and recent jobs                |
+| `fj cancel <id>`                             | Stop a job                                          |
+| `fj night [list\|accept\|reject\|show\|run]` | Handle jobs queued for the night                    |
+| `fj replay`                                  | Run the scheduler over a log of past jobs           |
 
 A program can do the same:
 
@@ -68,15 +68,15 @@ const exit = await wait(id);
 
 | Variable            | Effect                                                     |
 | ------------------- | ---------------------------------------------------------- |
-| `HEAVY_MAX`         | Seconds a job may run: 1200, light 300, `0` for no limit   |
-| `HEAVY_LOCAL=1`     | Keep the job on this machine                               |
-| `HEAVY_REMOTE=1`    | Let any command, not only builds and tests, leave          |
-| `HEAVY_DIR`         | The store, `~/.local/state/fleetjobs` by default           |
-| `HEAVY_SLICE`       | The systemd slice for job scopes                           |
-| `HEAVY_OOM_WAIT`    | Seconds to wait for memory before the retry, 180           |
-| `HEAVY_NO_SCOPE`    | Run jobs without a systemd scope                           |
-| `HEAVY_MAINTENANCE` | Lets `pnpm store prune` run; else `heavy` refuses, exit 64 |
-| `HEAVY_NIGHT_RUN`   | Set on the night run, so a killed job is not queued again  |
+| `FLEETJOBS_MAX`         | Seconds a job may run: 1200, light 300, `0` for no limit   |
+| `FLEETJOBS_LOCAL=1`     | Keep the job on this machine                               |
+| `FLEETJOBS_REMOTE=1`    | Let any command, not only builds and tests, leave          |
+| `FLEETJOBS_DIR`         | The store, `~/.local/state/fleetjobs` by default           |
+| `FLEETJOBS_SLICE`       | The systemd slice for job scopes                           |
+| `FLEETJOBS_OOM_WAIT`    | Seconds to wait for memory before the retry, 180           |
+| `FLEETJOBS_NO_SCOPE`    | Run jobs without a systemd scope                           |
+| `FLEETJOBS_MAINTENANCE` | Lets `pnpm store prune` run; else `fleetjobs` refuses, exit 64 |
+| `FLEETJOBS_NIGHT_RUN`   | Set on the night run, so a killed job is not queued again  |
 
 ## Remote hosts
 
@@ -86,7 +86,7 @@ A failure on a host stands, unless its output shows what the copy lacked or the 
 
 ## For agents
 
-Run every build and test through `heavy <cmd>`. The skill in [`skills/fleetjobs/SKILL.md`](skills/fleetjobs/SKILL.md) says when and how, and the [For agents page](https://fleetjobs.loadsheet.dev/guide/agents) has a prompt to paste into `AGENTS.md`.
+Run every build and test through `fj <cmd>`. The skill in [`skills/fleetjobs/SKILL.md`](skills/fleetjobs/SKILL.md) says when and how, and the [For agents page](https://fleetjobs.loadsheet.dev/guide/agents) has a prompt to paste into `AGENTS.md`.
 
 ## License
 

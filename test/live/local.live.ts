@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { sandbox, until, type Sandbox } from "./heavy.ts";
+import { sandbox, until, type Sandbox } from "./fj.ts";
 
 let box: Sandbox;
 afterEach(() => box.dispose());

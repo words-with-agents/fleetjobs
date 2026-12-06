@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { sandbox, type Sandbox } from "./heavy.ts";
+import { sandbox, type Sandbox } from "./fj.ts";
 
 const address = process.env.FLEETJOBS_LIVE_HOST ?? "servarica";
 const ssh = (command: string) =>

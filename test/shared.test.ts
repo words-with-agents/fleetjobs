@@ -14,11 +14,11 @@ let dir: string;
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "fleetjobs-shared-"));
-  process.env.HEAVY_DIR = join(dir, "store");
+  process.env.FLEETJOBS_DIR = join(dir, "store");
 });
 
 afterEach(async () => {
-  delete process.env.HEAVY_DIR;
+  delete process.env.FLEETJOBS_DIR;
   await settle(join(dir, "store"));
   await rm(dir, { recursive: true, force: true });
 });
@@ -165,7 +165,7 @@ describe("queued jobs", () => {
   const before = { HOME: process.env.HOME };
 
   beforeEach(async () => {
-    process.env.HEAVY_NO_SCOPE = "1";
+    process.env.FLEETJOBS_NO_SCOPE = "1";
     process.env.HOME = home();
     await mkdir(join(home(), ".config/fleetjobs"), { recursive: true });
     await config({ heavy: 0, idle: 0 });
@@ -175,8 +175,8 @@ describe("queued jobs", () => {
     const live = (await status()).filter((j) => j.state !== "done");
     await Promise.all(live.map((j) => cancel(j.id)));
     process.env.HOME = before.HOME;
-    delete process.env.HEAVY_NO_SCOPE;
-    delete process.env.HEAVY_ABANDON;
+    delete process.env.FLEETJOBS_NO_SCOPE;
+    delete process.env.FLEETJOBS_ABANDON;
   });
 
   it("names the job in the line it prints while it waits", async () => {
@@ -184,11 +184,11 @@ describe("queued jobs", () => {
     await sleep(1500);
     const stderr = await readFile(join(dir, "store/jobs", id, "stderr"), "utf8");
     expect(stderr).toContain(`job ${id} is waiting`);
-    expect(stderr).toContain(`heavy wait ${id}`);
+    expect(stderr).toContain(`fj wait ${id}`);
   }, 10_000);
 
   it("leaves the queue with exit 75 when nobody waits for it, and not while someone does", async () => {
-    process.env.HEAVY_ABANDON = "1";
+    process.env.FLEETJOBS_ABANDON = "1";
     const watched = await submit(["sh", "-c", "exit 0", "a"], { cwd: dir, blocking: true });
     const dropped = await submit(["sh", "-c", "exit 0", "b"], { cwd: dir, blocking: true });
     const submitted = await submit(["sh", "-c", "exit 0", "c"], { cwd: dir });

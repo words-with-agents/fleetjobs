@@ -32,9 +32,9 @@ function git(...args: string[]): void {
 }
 
 // A CI runner has under 15 GB of disk, and the other test files load its CPUs.
-process.env.HEAVY_HOST_MIN_DISK_GB = "0";
-process.env.HEAVY_HOST_MIN_MEM_GB = "0";
-process.env.HEAVY_HOST_MAX_OTHERS = "101";
+process.env.FLEETJOBS_HOST_MIN_DISK_GB = "0";
+process.env.FLEETJOBS_HOST_MIN_MEM_GB = "0";
+process.env.FLEETJOBS_HOST_MAX_OTHERS = "101";
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "fleetjobs-remote-"));
@@ -94,7 +94,7 @@ async function runOn(argv: string[], fields: Partial<Job> = {}) {
       stdout: (chunk) => void (stdout += Buffer.from(chunk).toString()),
       stderr: (chunk) => void (stderr += Buffer.from(chunk).toString()),
     },
-    say: (line) => void (stderr += `heavy: ${line}\n`),
+    say: (line) => void (stderr += `fleetjobs: ${line}\n`),
   }).done;
   return { ...result, stdout, stderr };
 }
@@ -115,7 +115,7 @@ describe("a run on a host", () => {
     expect(await readFile(join(repo(), "out", "b.txt"), "utf8")).toBe("source\n");
     expect(result.attempt).toMatchObject({ where: "h1", exit: 0 });
     const mirrored = join(hosts(), "h1", "overflow", `mirror${repo()}`);
-    expect(await readFile(join(mirrored, ".heavy-changed"), "utf8")).toMatch(
+    expect(await readFile(join(mirrored, ".fleetjobs-changed"), "utf8")).toMatch(
       /^[0-9a-f]{64} {2}out\/b\.txt\n$/,
     );
   });
@@ -177,7 +177,7 @@ describe("a run on a host", () => {
   it("stops the job at its time limit", async () => {
     const result = await runOn(["sleep", "30"], { max: 1 });
     expect(result.exit).toBe(124);
-    expect(result.stderr).toContain("HEAVY_MAX");
+    expect(result.stderr).toContain("FLEETJOBS_MAX");
   }, 15_000);
 });
 
@@ -187,15 +187,15 @@ describe("which jobs may leave", () => {
     return "local" in m ? m.local : undefined;
   };
 
-  it("keeps light jobs, HEAVY_LOCAL and repositories the config names here", async () => {
+  it("keeps light jobs, FLEETJOBS_LOCAL and repositories the config names here", async () => {
     expect(why(job({ lane: "light" }))).toBe("light jobs run here");
-    expect(why(job({ remote: "never" }))).toBe("HEAVY_LOCAL=1 keeps it here");
+    expect(why(job({ remote: "never" }))).toBe("FLEETJOBS_LOCAL=1 keeps it here");
     git("remote", "add", "origin", "git@github.com:acme/portal.git");
     expect(why(job())).toBe("the config keeps acme/* here");
     expect(why(job(), config({ never: [] }))).toBeUndefined();
   });
 
-  it("sends only builds, tests, typechecks and lint unless HEAVY_REMOTE=1", async () => {
+  it("sends only builds, tests, typechecks and lint unless FLEETJOBS_REMOTE=1", async () => {
     await writeFile(join(repo(), "pnpm-lock.yaml"), "");
     expect(why(job({ remote: "auto", argv: ["pnpm", "build"] }))).toBeUndefined();
     expect(why(job({ remote: "auto", argv: ["sh", "-c", "pnpm vitest run"] }))).toBeUndefined();
@@ -225,7 +225,7 @@ describe("which jobs may leave", () => {
       SSH_AUTH_SOCK: "/run/agent",
       ANTHROPIC_AUTH_TOKEN: "session",
       CLAUDE_CODE_SESSION_ID: "session",
-      HEAVY_REMOTE: "1",
+      FLEETJOBS_REMOTE: "1",
       VITEHUB_HOST: "cloudflare",
       NPM_TOKEN: "s3cret",
       api_key: "s3cret",
@@ -290,8 +290,8 @@ describe("the supervisor with hosts", () => {
   const home = (): string => join(dir, "home");
 
   beforeEach(async () => {
-    process.env.HEAVY_DIR = join(dir, "store");
-    process.env.HEAVY_NO_SCOPE = "1";
+    process.env.FLEETJOBS_DIR = join(dir, "store");
+    process.env.FLEETJOBS_NO_SCOPE = "1";
     // The supervisors read their config from $HOME.
     process.env.HOME_BEFORE_REMOTE_TEST = process.env.HOME;
     process.env.HOME = home();
@@ -303,8 +303,8 @@ describe("the supervisor with hosts", () => {
     await Promise.all(live.map((j) => cancel(j.id)));
     process.env.HOME = process.env.HOME_BEFORE_REMOTE_TEST;
     delete process.env.HOME_BEFORE_REMOTE_TEST;
-    delete process.env.HEAVY_DIR;
-    delete process.env.HEAVY_NO_SCOPE;
+    delete process.env.FLEETJOBS_DIR;
+    delete process.env.FLEETJOBS_NO_SCOPE;
   });
 
   /** With speed 1000 the host finishes any job first, so the policy sends there all it may. */

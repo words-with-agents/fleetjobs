@@ -1,4 +1,4 @@
-// Helpers for the live project: a real heavy binary in a temporary store and config.
+// Helpers for the live project: a real fleetjobs binary in a temporary store and config.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,9 +20,9 @@ export interface Sandbox {
   store: string;
   config: string;
   env: NodeJS.ProcessEnv;
-  /** Runs heavy to the end. */
+  /** Runs fj to the end. */
   run(args: string[], options?: { cwd?: string }): Promise<Result>;
-  /** Starts heavy and returns it without waiting. */
+  /** Starts fj and returns it without waiting. */
   start(args: string[], options?: { cwd?: string }): ChildProcess;
   /** The jobs in this sandbox's store. */
   jobs(): { id: string; state: string; where?: string; exit?: number; argv: string[] }[];
@@ -30,14 +30,14 @@ export interface Sandbox {
   dispose(): void;
 }
 
-/** A temporary `HEAVY_DIR` and config file; `config` is the JSON the config file holds. */
+/** A temporary `FLEETJOBS_DIR` and config file; `config` is the JSON the config file holds. */
 export function sandbox(config: object = {}): Sandbox {
   const dir = mkdtempSync(join(tmpdir(), "fleetjobs-live-"));
   const store = join(dir, "store");
   mkdirSync(store);
   const file = join(dir, "config.json");
   writeFileSync(file, JSON.stringify(config));
-  const env = { ...process.env, HEAVY_DIR: store, FLEETJOBS_CONFIG: file };
+  const env = { ...process.env, FLEETJOBS_DIR: store, FLEETJOBS_CONFIG: file };
   const start = (args: string[], options: { cwd?: string } = {}): ChildProcess =>
     spawn(bin, args, { env, cwd: options.cwd ?? dir, stdio: ["ignore", "pipe", "pipe"] });
   const box: Sandbox = {

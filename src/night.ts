@@ -1,4 +1,4 @@
-// The night queue: jobs killed for memory twice wait here for `heavy night run` (a timer starts it
+// The night queue: jobs killed for memory twice wait here for `fj night run` (a timer starts it
 // at 02:30). Each is a folder `night/<id>/` with `entry.json` (its command, a few environment
 // variables and its state) and `out`, the output of its run.
 import { spawn } from "node:child_process";
@@ -23,9 +23,9 @@ interface NightEntry {
 }
 
 const KEEP_SECONDS = 14 * 24 * 3600;
-/** What a night run needs from the caller's environment; HEAVY_NIGHT_RUN is set again for the run. */
+/** What a night run needs from the caller's environment; FLEETJOBS_NIGHT_RUN is set again for the run. */
 const KEPT_ENV =
-  /^(PATH|LANG|LC_[A-Z]+|NODE_OPTIONS|NODE_ENV|CI|VITEST_MAX_WORKERS|COREPACK_[A-Z_]+|PNPM_HOME|HEAVY_(?!NIGHT_RUN$)[A-Z_]+)$/;
+  /^(PATH|LANG|LC_[A-Z]+|NODE_OPTIONS|NODE_ENV|CI|VITEST_MAX_WORKERS|COREPACK_[A-Z_]+|PNPM_HOME|FLEETJOBS_(?!NIGHT_RUN$)[A-Z_]+)$/;
 
 // The CLI sits next to this module: cli.ts beside the source, cli.mjs in dist.
 const here = fileURLToPath(import.meta.url);
@@ -52,7 +52,7 @@ function isEntry(value: unknown): value is NightEntry {
 async function readEntry(dir: string, id: string): Promise<NightEntry> {
   // No entry file: the id names no queued job.
   const text = await readFile(entryFile(dir, id), "utf8").catch(() => undefined);
-  if (text === undefined) throw new Error(`No night job ${id}; heavy night list shows them.`);
+  if (text === undefined) throw new Error(`No night job ${id}; fj night list shows them.`);
   const value: unknown = JSON.parse(text);
   if (!isEntry(value)) throw new Error(`Night job ${id} has a damaged entry.json.`);
   return value;
@@ -116,8 +116,8 @@ export async function showNight(dir: string, id: string): Promise<string[]> {
 }
 
 /**
- * Runs the queued and accepted jobs one after another, each as a `heavy` of its own with
- * HEAVY_NIGHT_RUN set so that a job killed again is not queued again, and forgets the ones older
+ * Runs the queued and accepted jobs one after another, each as a `fleetjobs` of its own with
+ * FLEETJOBS_NIGHT_RUN set so that a job killed again is not queued again, and forgets the ones older
  * than 14 days. Returns how many ran.
  */
 export async function runNight(
@@ -144,7 +144,7 @@ export async function runNight(
           USER: base.env.USER,
           XDG_RUNTIME_DIR: base.env.XDG_RUNTIME_DIR,
           ...entry.env,
-          HEAVY_NIGHT_RUN: "1",
+          FLEETJOBS_NIGHT_RUN: "1",
         },
         stdio: ["ignore", out, out],
       });
