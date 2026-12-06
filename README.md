@@ -11,7 +11,7 @@
 
 [![docs](https://comark-ui.onmax.me/badge.svg?label=docs&value=fleetjobs.loadsheet.dev)](https://fleetjobs.loadsheet.dev)
 
-Runs your agents' builds and tests on whichever machine finishes them first. Many agents on one machine start the same heavy commands at once, and all of them slow down. fleetjobs queues each command, runs it where there is room, and gives the agent the exit code.
+Runs your agents' builds and tests on whichever machine finishes them first. Many agents on one machine start heavy commands at once, and all slow down. fleetjobs queues each command, runs it where there is room, and gives the agent the exit code.
 
 [Docs](https://fleetjobs.loadsheet.dev) · [Installation](https://fleetjobs.loadsheet.dev/guide/installation) · [How jobs are placed](https://fleetjobs.loadsheet.dev/guide/placement) · [Remote hosts](https://fleetjobs.loadsheet.dev/guide/hosts) · [For agents](https://fleetjobs.loadsheet.dev/guide/agents)
 
@@ -80,9 +80,9 @@ const exit = await wait(id);
 
 ## Remote hosts
 
-A heavy build, test, typecheck or lint job may run on a host from `hosts` when the scheduler finds that it finishes there first. fleetjobs copies the checkout with rsync, runs the job under `bwrap` over ssh, and copies back the files it wrote, each checked by checksum. A job with a `.env` file, a `.npmrc` token or a path outside the checkout stays here.
+A heavy build, test, typecheck or lint job may run on a host from `hosts` when the scheduler finds that it finishes there first. fleetjobs copies the checkout with rsync, runs the job under `bwrap` over ssh with your variables, and copies back the files it wrote, each checked by checksum. A job with a `.env` file, a `.npmrc` token, a secret-looking variable or a path outside the checkout stays here.
 
-A failure on a host stands, unless its output shows what the copy lacked or the same command has disagreed with this machine before. Then it also runs here. A trust table in the store tracks this and spot-checks 2% of passes.
+A failure on a host stands, unless its output shows what the copy lacked or the same command has disagreed with this machine before. Then it also runs here. A trust table tracks this and spot-checks 2% of passes.
 
 ## For agents
 

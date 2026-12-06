@@ -4,10 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { cancel, status, submit, wait } from "../src/index.ts";
-import { eligibility, hostStates, runRemote, type RemoteConfig } from "../src/remote.ts";
+import { callerEnv, eligibility, hostStates, runRemote, type RemoteConfig } from "../src/remote.ts";
 import { JOB_SCHEMA, type Host, type Job, type Mirror, type Transport } from "../src/schema.ts";
 import { readJob } from "../src/store.ts";
 import { localTransport } from "../src/transport.ts";
+import { settle } from "./settle.ts";
 
 let dir: string;
 const repo = (): string => join(dir, "repo");
@@ -127,6 +128,13 @@ describe("a run on a host", () => {
     expect(result.stdout).toContain("no out");
   });
 
+  it("runs the job with the caller's variables over the host's own", async () => {
+    const result = await runOn(["sh", "-c", 'echo "$VITEHUB_HOST $HOME"'], {
+      env: { VITEHUB_HOST: "cloudflare" },
+    });
+    expect(result.stdout).toBe(`cloudflare ${join(hosts(), "h1")}\n`);
+  });
+
   it("returns a failing job's exit code", async () => {
     const result = await runOn(["sh", "-c", "echo broken >&2; exit 3"]);
     expect(result.exit).toBe(3);
@@ -208,6 +216,26 @@ describe("which jobs may leave", () => {
     expect(why(job())).toBeUndefined();
     await writeFile(join(repo(), "src", ".env"), "TOKEN=1\n");
     expect(why(job())).toBe(`${join(repo(), "src", ".env")} holds secrets`);
+  });
+
+  it("forwards what the caller set and keeps jobs with secret-looking variables here", () => {
+    const set = callerEnv({
+      HOME: "/home/me",
+      PATH: "/usr/bin",
+      SSH_AUTH_SOCK: "/run/agent",
+      ANTHROPIC_AUTH_TOKEN: "session",
+      CLAUDE_CODE_SESSION_ID: "session",
+      HEAVY_REMOTE: "1",
+      VITEHUB_HOST: "cloudflare",
+      NPM_TOKEN: "s3cret",
+      api_key: "s3cret",
+    });
+    expect(set).toEqual({
+      env: { VITEHUB_HOST: "cloudflare" },
+      secretEnv: ["NPM_TOKEN", "api_key"],
+    });
+    expect(why(job(set))).toBe("it sets variables that look like secrets: NPM_TOKEN, api_key");
+    expect(why(job({ env: set.env }))).toBeUndefined();
   });
 });
 
@@ -296,6 +324,33 @@ describe("the supervisor with hosts", () => {
     expect(record).toMatchObject({ where: "h1", exit: 0, attempts: [{ where: "h1", exit: 0 }] });
     const failing = await submit(["sh", "-c", "exit 5"], { cwd: repo(), remote: "any" });
     expect(await wait(failing)).toBe(5);
+  }, 20_000);
+
+  it("keeps a job whose caller set a secret here and stores only its name", async () => {
+    await fastHost();
+    process.env.FLEETJOBS_TEST_TOKEN = "s3cret";
+    process.env.FLEETJOBS_TEST_TARGET = "cloudflare";
+    const id = await submit(["sh", "-c", "echo $FLEETJOBS_TEST_TARGET"], {
+      cwd: repo(),
+      remote: "any",
+    }).finally(() => {
+      delete process.env.FLEETJOBS_TEST_TOKEN;
+      delete process.env.FLEETJOBS_TEST_TARGET;
+    });
+    expect(await wait(id)).toBe(0);
+    await settle(join(dir, "store"));
+    expect(await readJob(id)).toMatchObject({
+      where: "local",
+      remote: "never",
+      env: { FLEETJOBS_TEST_TARGET: "cloudflare" },
+      secretEnv: ["FLEETJOBS_TEST_TOKEN"],
+    });
+    const stored = await Promise.all(
+      [join("jobs", id, "job.json"), join("log", "jobs.jsonl")].map((file) =>
+        readFile(join(dir, "store", file), "utf8"),
+      ),
+    );
+    for (const text of stored) expect(text).not.toContain("s3cret");
   }, 20_000);
 
   it("reruns a job here when the host lacked something the job needs", async () => {

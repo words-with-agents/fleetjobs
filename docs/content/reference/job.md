@@ -44,6 +44,8 @@ icon: i-lucide-file-json
 | `estimate` | number, optional | Seconds the last runs of this command took |
 | `max` | number | The time limit in seconds, `0` for none |
 | `remote` | `"auto"`, `"any"` or `"never"` | Whether the job may leave this machine |
+| `env` | object, optional | The variables the caller set beyond its session's own, with their values. A run on a host gets them |
+| `secretEnv` | string[], optional | The names of the variables the caller set that look like secrets. Their values are not stored, and the job stays on this machine |
 | `blocking` | boolean, optional | A waiting `heavy <cmd>` started it |
 | `state` | `"queued"`, `"running"` or `"done"` | Where the job is |
 | `submittedAt` | number | When it was queued |

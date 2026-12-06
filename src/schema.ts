@@ -15,6 +15,10 @@ export interface Job {
   estimate?: number;
   max: number;
   remote: "auto" | "any" | "never";
+  /** The variables the caller set beyond its session's own, which a run on a host gets too. */
+  env?: Record<string, string>;
+  /** The names of the variables the caller set that look like secrets; their values stay here. */
+  secretEnv?: string[];
   /** Started by a blocking `heavy <cmd>`, so it leaves the queue sooner when nobody waits. */
   blocking?: boolean;
   state: "queued" | "running" | "done";
@@ -91,6 +95,8 @@ export interface Transport {
     argv: string[],
     out: Sinks,
     signal: AbortSignal,
+    /** The job's own variables, set over the host's environment. */
+    env?: Record<string, string>,
   ): Promise<{ started: boolean; exit: number }>;
   fetch(h: Host, m: Mirror): Promise<{ ok: boolean; files: number }>;
 }

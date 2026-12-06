@@ -34,10 +34,13 @@ A job may run on a host only when all of these hold:
 - Its command is a build, test, typecheck or lint, such as `pnpm test`, `vitest`, `tsc` or `pnpm build`. `HEAVY_REMOTE=1` lifts this for any command. A command with a word that installs, deploys, serves or drives a browser, such as `install`, `dev`, `docker` or `wrangler`, stays here unless `HEAVY_REMOTE=1` is set.
 - It runs inside a git checkout whose `origin` is not matched by a `never` pattern in the config.
 - No argument names a path outside the checkout or under `/tmp`.
+- The caller set no variable whose name holds `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `KEY`, `AUTH`, `CREDENTIAL`, `COOKIE` or `SESSION`, in any case, other than the session's own described below.
 - No `.env`, `.env.*`, `.dev.vars` or `.pem` file is within four levels of the checkout's root, other than `.example`, `.sample` and `.template` files, and `.npmrc` holds no `_auth` line.
 - The checkout has a `pnpm-lock.yaml` or `package-lock.json` to install from. With `HEAVY_REMOTE=1`, a checkout with neither is also allowed.
 
-A job that fails any of these runs here, and `heavy` says why on stderr.
+A job that fails any of these runs here. While it waits for a slot here, its waiting line on stderr says why it stays.
+
+A job on a host gets the variables its caller set, such as `VITEHUB_HOST=cloudflare heavy pnpm build`, over the host's own environment. It does not get the ones the login, desktop, terminal, systemd, package manager or agent session set, such as `HOME`, `PATH`, `SHELL`, `SSH_*`, `XDG_*`, `LC_*`, `TERM`, `npm_*`, `CLAUDE_*` or `HEAVY_*`: those describe this machine, and the host keeps its own. The job's record keeps the variables it forwards and only the names of secret-looking ones.
 
 ## Where it runs
 

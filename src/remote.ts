@@ -100,6 +100,30 @@ function secretFile(root: string, depth = 0): string | undefined {
   return undefined;
 }
 
+/**
+ * Names a login, a desktop, a terminal, systemd, a package manager or an agent session sets, or
+ * heavy's own settings. They describe this machine and session, not the job, so a host keeps its own.
+ */
+const SESSION_ENV =
+  /^(HOME|USER|LOGNAME|PATH|SHELL|PWD|OLDPWD|SHLVL|_|HOSTNAME|HOSTTYPE|OSTYPE|MACHTYPE|MAIL|MOTD_SHOWN|TMPDIR|TMP|TEMP|LANG|LANGUAGE|LC_.*|SSH_.*|XDG_.*|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_.*|SESSION_MANAGER|DESKTOP_SESSION|GNOME_.*|GDM.*|KDE_.*|GTK_.*|QT_.*|GPG_.*|GIO_.*|TERM|TERM_.*|COLORTERM|COLUMNS|LINES|VTE_.*|KONSOLE_.*|TMUX.*|STY|WINDOW|LS_COLORS|LESS.*|PAGER|GIT_PAGER|EDITOR|VISUAL|GIT_EDITOR|HIST.*|PS[1-4]|PROMPT_COMMAND|INVOCATION_ID|JOURNAL_STREAM|MANAGERPID.*|SYSTEMD_.*|MEMORY_PRESSURE_.*|NOTIFY_SOCKET|LISTEN_.*|DOCKER_HOST|npm_.*|INIT_CWD|PNPM_HOME|NVM_.*|VOLTA_.*|FNM_.*|CLAUDECODE|CLAUDE_.*|ANTHROPIC_.*|CODEX_.*|AI_AGENT|MCP_.*|T3_.*|T3CODE_.*|VSCODE_.*|CURSOR_.*|HEAVY_.*|FLEETJOBS_CONFIG)$/;
+const SECRET_ENV = /TOKEN|SECRET|PASSWORD|PASSWD|KEY|AUTH|CREDENTIAL|COOKIE|SESSION/i;
+
+/**
+ * What the caller set for this job: the variables outside the session's own, with their values,
+ * and the names of the ones that look like secrets, whose values never leave this process.
+ */
+export function callerEnv(env: NodeJS.ProcessEnv): Pick<Job, "env" | "secretEnv"> {
+  const set = Object.entries(env).filter(
+    (pair): pair is [string, string] => !SESSION_ENV.test(pair[0]) && pair[1] !== undefined,
+  );
+  const secret = set.filter(([name]) => SECRET_ENV.test(name)).map(([name]) => name);
+  const forwarded = set.filter(([name]) => !SECRET_ENV.test(name));
+  return {
+    ...(forwarded.length === 0 ? {} : { env: Object.fromEntries(forwarded) }),
+    ...(secret.length === 0 ? {} : { secretEnv: secret }),
+  };
+}
+
 const read = (file: string): string => (existsSync(file) ? readFileSync(file, "utf8") : "");
 
 /** The lockfiles and every source manifest; generated ones under dist change on every build. */
@@ -146,6 +170,8 @@ export function eligibility(job: Job, config: RemoteConfig): Mirror | { local: s
   if (job.argv.some((arg) => (arg.includes(home) && !arg.includes(root)) || arg.includes("/tmp/")))
     return { local: "it names files outside the checkout" };
   // Secrets stay here, and a job that needs them would fail on the mirror.
+  if (job.secretEnv !== undefined)
+    return { local: `it sets variables that look like secrets: ${job.secretEnv.join(", ")}` };
   const secret = secretFile(root);
   if (secret !== undefined) return { local: `${secret} holds secrets` };
   if (read(join(root, ".npmrc")).includes("_auth")) return { local: ".npmrc holds a token" };
@@ -370,7 +396,7 @@ export function runRemote(run: {
             controller.abort();
           }, job.max * 1000)
         : undefined;
-    const result = await transport.run(h, mirror, job.argv, out, controller.signal);
+    const result = await transport.run(h, mirror, job.argv, out, controller.signal, job.env);
     clearTimeout(limit);
     const rerun = stopped ? undefined : rerunFor(result.started, result.exit);
     if (rerun !== undefined)

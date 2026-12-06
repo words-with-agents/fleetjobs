@@ -6,6 +6,7 @@ import { dirname, extname, join } from "node:path";
 import type { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { callerEnv } from "./remote.ts";
 import { JOB_SCHEMA, type Job, type Sinks } from "./schema.ts";
 import {
   addWaiter,
@@ -66,6 +67,7 @@ export async function submitJob(
     remote:
       options.remote ??
       (env.HEAVY_LOCAL === "1" ? "never" : env.HEAVY_REMOTE === "1" ? "any" : "auto"),
+    ...callerEnv(env),
     state: "queued",
     submittedAt: Date.now() / 1000,
     attempts: [],
