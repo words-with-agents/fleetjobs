@@ -22,6 +22,7 @@ export const trustKey = (rootCommit: string, argv: readonly string[]): string =>
 export async function readTrust(): Promise<Record<string, TrustEntry>> {
   // No file until the first remote result.
   const text = await readFile(trustFile(), "utf8").catch(() => "{}");
+  // SAFETY: only this module writes trust.json, always as a table of entries.
   return JSON.parse(text) as Record<string, TrustEntry>;
 }
 
