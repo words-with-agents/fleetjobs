@@ -328,22 +328,22 @@ describe("the supervisor with hosts", () => {
 
   it("keeps a job whose caller set a secret here and stores only its name", async () => {
     await fastHost();
-    process.env.VITEHUB_TEST_TOKEN = "s3cret";
-    process.env.VITEHUB_TEST_TARGET = "cloudflare";
-    const id = await submit(["sh", "-c", "echo $VITEHUB_TEST_TARGET"], {
+    process.env.JOB_TEST_TOKEN = "s3cret";
+    process.env.JOB_TEST_TARGET = "cloudflare";
+    const id = await submit(["sh", "-c", "echo $JOB_TEST_TARGET"], {
       cwd: repo(),
       remote: "any",
     }).finally(() => {
-      delete process.env.VITEHUB_TEST_TOKEN;
-      delete process.env.VITEHUB_TEST_TARGET;
+      delete process.env.JOB_TEST_TOKEN;
+      delete process.env.JOB_TEST_TARGET;
     });
     expect(await wait(id)).toBe(0);
     await settle(join(dir, "store"));
     expect(await readJob(id)).toMatchObject({
       where: "local",
       remote: "never",
-      env: { VITEHUB_TEST_TARGET: "cloudflare" },
-      secretEnv: ["VITEHUB_TEST_TOKEN"],
+      env: { JOB_TEST_TARGET: "cloudflare" },
+      secretEnv: ["JOB_TEST_TOKEN"],
     });
     const stored = await Promise.all(
       [join("jobs", id, "job.json"), join("log", "jobs.jsonl")].map((file) =>
