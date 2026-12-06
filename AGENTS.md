@@ -12,7 +12,7 @@ fleetjobs runs coding agents' builds and tests on whichever machine finishes the
 ## Easy to break
 
 - The public API is the entries in `vite.config.ts` (`pack.entry`). A new subpath needs an entry there, an `exports` entry in `package.json`, and an entry in `knip.jsonc`.
-- `pnpm lint:words` and the docs steps need `docs/`, which does not exist yet; `lint:words` only reads `README.md` until it does.
+- `lint:words` reads only `README.md` because `docs/content` does not exist yet; the docs unit adds it back to the script.
 - `pnpm-workspace.yaml` lists only `.`; the docs unit adds `docs`.
 
 ## Quick checks

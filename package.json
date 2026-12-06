@@ -53,7 +53,7 @@
     "test": "vp test",
     "publint": "publint",
     "knip": "knip && knip --production --include exports,types,files --workspace .",
-    "lint:words": "glosslint check README.md docs/content",
+    "lint:words": "glosslint check README.md",
     "check": "vp check && pnpm typecheck && pnpm lint:words",
     "check:doctor": "vite-doctor . --strict --max-warnings 0 --config doctor.config.json",
     "ready": "vp fmt && pnpm build && pnpm check && pnpm check:doctor && pnpm knip && pnpm test",
