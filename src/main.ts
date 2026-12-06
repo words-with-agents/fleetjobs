@@ -1,6 +1,8 @@
 // The command line behind `src/cli.ts`, loaded only when the run needs more than `--version`.
 import { parseArgs } from "node:util";
-import { createOut, failure, FailureError, readerFlags } from "readerly";
+import { createOut, failure, FailureError, readerFlags, type Out, type Renderer } from "readerly";
+import { cancelJob, follow, listJobs, submitJob } from "./jobs.ts";
+import type { Job } from "./schema.ts";
 import { version } from "./version.ts";
 
 const usage = `fleetjobs: runs your agents' builds and tests on whichever machine finishes them first.
@@ -13,6 +15,9 @@ Usage:
   heavy status [--json]      list queued, running and recent jobs
   heavy night [list|accept|reject|show|run]   manage the night queue
   heavy replay [--log <file>] [--policy <name>] [--json]   run the scheduler over a log
+
+A job outlives the heavy that started it: Ctrl-C cancels it, a killed heavy leaves it
+running, and heavy wait <id> picks it up again. Stdin is not passed to the job.
 
 Options:
   --light          use the light lane
@@ -29,54 +34,138 @@ const options = {
   help: { type: "boolean", short: "h" },
 } as const;
 
+/** Commands whose arguments are heavy's own; any other first word starts a command to run. */
 const commands = ["submit", "wait", "cancel", "status", "night", "replay"];
+
+const STATUS_SCHEMA = "fleetjobs/status@1";
 
 function usageError(message: string, fix = "Run heavy --help for the options."): FailureError {
   return new FailureError(failure("usage", message, { fix }));
 }
 
-/** Runs one invocation and returns its exit code. */
-export async function main(argv: readonly string[]): Promise<number> {
-  const { rest } = readerFlags(argv);
-  let parsed: ReturnType<typeof parseArgs<{ options: typeof options; allowPositionals: true }>>;
-  try {
-    // A command's own flags follow the command, so parsing stops at the first positional.
-    parsed = parseArgs({ args: rest, options, allowPositionals: true, strict: true });
-  } catch (error) {
-    return failed(argv, undefined, error);
-  }
-  const [command] = parsed.positionals;
-  if (parsed.values.help) {
-    process.stdout.write(usage);
-    return 0;
-  }
-  if (command === undefined) {
-    process.stdout.write(usage);
-    return 2;
-  }
-  const name = commands.includes(command) ? command : "run";
-  return failed(
-    argv,
-    name,
-    new FailureError(
-      failure("runtime", `heavy ${name} is not implemented yet.`, {
-        fix: "This is the scaffold; the commands arrive in later releases.",
-      }),
-    ),
-  );
+/** Splits before the first word that is not a flag, so the command's own flags stay its own. */
+function splitAtCommand(args: readonly string[]): [string[], string[]] {
+  const at = args.findIndex((arg) => !arg.startsWith("-"));
+  return at === -1 ? [[...args], []] : [args.slice(0, at), args.slice(at)];
 }
 
-function failed(argv: readonly string[], command: string | undefined, error: unknown): number {
+/** Runs one invocation and returns its exit code. */
+export async function main(argv: readonly string[]): Promise<number> {
+  const [lead, rest] = splitAtCommand(argv);
+  const word = rest[0];
+  const name = word === undefined ? undefined : commands.includes(word) ? word : "run";
+  let ownArgs = lead;
+  let cmd: string[] = [];
+  if (name === "run") cmd = rest;
+  else if (name === "submit") {
+    const [own, after] = splitAtCommand(rest.slice(1));
+    ownArgs = [...lead, ...own];
+    cmd = after;
+  } else ownArgs = [...lead, ...rest.slice(1)];
+
+  const flags = readerFlags(ownArgs);
   const out = createOut<object>({
     tool: "fleetjobs",
-    ...(command === undefined ? {} : { command }),
+    ...(name === undefined ? {} : { command: name }),
     version: version(),
-    schema: "fleetjobs/result@1",
+    schema: name === "status" ? STATUS_SCHEMA : "fleetjobs/result@1",
     argv,
+    renderers: { json },
+    // run, submit and wait print the job's output or id on stdout; heavy's own lines go to stderr.
+    stderrOnly: name !== "status",
   });
-  return out.fail(
-    error instanceof FailureError
-      ? error
-      : usageError(error instanceof Error ? error.message : String(error)),
-  );
+  try {
+    let parsed;
+    try {
+      parsed = parseArgs({ args: flags.rest, options, allowPositionals: true, strict: true });
+    } catch (error) {
+      throw usageError(error instanceof Error ? error.message : String(error));
+    }
+    const { values, positionals } = parsed;
+    if (values.help) {
+      process.stdout.write(usage);
+      return 0;
+    }
+    const lane = values.light ? "light" : "heavy";
+    switch (name) {
+      case undefined:
+        process.stdout.write(usage);
+        return 2;
+      case "run":
+        return await run(out, cmd, lane);
+      case "submit": {
+        if (cmd.length === 0) throw usageError("heavy submit needs a command.");
+        const { job } = await submitJob(cmd, { lane });
+        process.stdout.write(`${job.id}\n`);
+        return 0;
+      }
+      case "wait":
+        return await follow(onlyId(positionals, "wait"), output);
+      case "cancel":
+        await cancelJob(onlyId(positionals, "cancel"));
+        return 0;
+      case "status":
+        return showStatus(out, await listJobs());
+      default:
+        throw new FailureError(
+          failure("runtime", `heavy ${name} is not implemented yet.`, {
+            fix: "It arrives in a later release.",
+          }),
+        );
+    }
+  } catch (error) {
+    return out.fail(error);
+  }
 }
+
+function onlyId(positionals: string[], command: string): string {
+  if (positionals.length !== 1) throw usageError(`heavy ${command} takes one job id.`);
+  return positionals[0]!;
+}
+
+const output = {
+  stdout: (chunk: Uint8Array) => process.stdout.write(chunk),
+  stderr: (chunk: Uint8Array) => process.stderr.write(chunk),
+};
+
+async function run(out: Out, cmd: string[], lane: Job["lane"]): Promise<number> {
+  const { job, followed } = await submitJob(cmd, { lane });
+  if (followed)
+    out.info(
+      `The same command already runs or waits here as job ${job.id}; following its output instead of running it twice. Files changed after it started are not in its result.`,
+    );
+  // Ctrl-C cancels a job this call started. TERM and HUP keep Node's default, so the client
+  // exits and the job runs on.
+  else
+    process.once("SIGINT", () => {
+      void cancelJob(job.id).finally(() => process.exit(130));
+    });
+  const exit = await follow(job.id, output);
+  if (followed) out.end({ summary: `job ${job.id} exited ${exit}` });
+  return exit;
+}
+
+function showStatus(out: Out, jobs: Job[]): number {
+  out.set({ schema: STATUS_SCHEMA, jobs });
+  const now = Date.now() / 1000;
+  const lines = jobs.map((job) => {
+    const since = job.endedAt ?? job.startedAt ?? job.submittedAt;
+    const state = job.state === "done" ? `exit ${job.exit}` : job.state;
+    return `${job.id}  ${state.padEnd(9)} ${duration(now - since).padStart(6)}  ${job.lane.padEnd(5)}  ${job.cwd}  ${job.argv.join(" ")}`;
+  });
+  out.write(lines.length === 0 ? "No jobs.\n" : `${lines.join("\n")}\n`);
+  const live = jobs.filter((job) => job.state !== "done").length;
+  return out.end({ summary: `${live} live, ${jobs.length - live} done in the last 10 minutes` });
+}
+
+function duration(seconds: number): string {
+  const s = Math.round(seconds);
+  return s >= 60 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s` : `${s}s`;
+}
+
+/** `--json` prints fleetjobs' own document, or readerly's failure document. */
+const json: Renderer = {
+  render: ({ failure: failed, result, schema }) => ({
+    stdout: `${JSON.stringify(failed ? { schema, status: failed.status, error: failed.error } : result, null, 2)}\n`,
+  }),
+};

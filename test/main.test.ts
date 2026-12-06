@@ -5,7 +5,7 @@ it("fails a command that is not built yet", async () => {
   const stderr = process.stderr.write.bind(process.stderr);
   process.stderr.write = (() => true) as typeof process.stderr.write;
   try {
-    expect(await main(["status"])).not.toBe(0);
+    expect(await main(["night"])).not.toBe(0);
   } finally {
     process.stderr.write = stderr;
   }
