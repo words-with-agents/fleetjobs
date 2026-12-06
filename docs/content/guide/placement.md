@@ -40,7 +40,7 @@ A job may run on a host only when all of these hold:
 
 A job that fails any of these runs here. While it waits for a slot here, its waiting line on stderr says why it stays.
 
-A job on a host gets the variables its caller set, such as `VITEHUB_HOST=cloudflare fj pnpm build`, over the host's own environment. It does not get the ones the login, desktop, terminal, systemd, package manager or agent session set, such as `HOME`, `PATH`, `SHELL`, `SSH_*`, `XDG_*`, `LC_*`, `TERM`, `npm_*`, `CLAUDE_*` or `FLEETJOBS_*`: those describe this machine, and the host keeps its own. The job's record keeps the variables it forwards and only the names of secret-looking ones.
+A job on a host gets the variables its caller set, such as `VITEHUB_HOST=cloudflare fj pnpm build`, over the host's own environment. It does not get the ones the login, desktop, terminal, systemd, package manager or agent session set, such as `HOME`, `PATH`, `SHELL`, `SSH_*`, `XDG_*`, `LC_*`, `TERM`, `npm_*`, `CLAUDE_*` or fleetjobs's own settings such as `FLEETJOBS_MAX`: those describe this machine, and the host keeps its own. The job's record keeps the variables it forwards and only the names of secret-looking ones.
 
 ## Where it runs
 

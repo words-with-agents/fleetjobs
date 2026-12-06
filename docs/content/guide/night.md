@@ -28,4 +28,4 @@ fj night reject <id>
 
 `list` prints one line for each job: its id, state, when it was queued, its folder and its command. `show` prints its state line and the last 60 lines of its output. A queued job runs unless you reject it; `accept` marks it as seen, and a rejected job stays out of the run. Neither changes a job that already ran.
 
-The jobs are folders in the store, `night/<id>/`, with `entry.json` and `out`. The entry keeps the job's command and a few variables from its environment: `PATH`, `LANG`, `LC_*`, `NODE_OPTIONS`, `NODE_ENV`, `CI`, `VITEST_MAX_WORKERS`, `COREPACK_*`, `PNPM_HOME` and `FLEETJOBS_*`.
+The jobs are folders in the store, `night/<id>/`, with `entry.json` and `out`. The entry keeps the job's command and a few variables from its environment: `PATH`, `LANG`, `LC_*`, `NODE_OPTIONS`, `NODE_ENV`, `CI`, `VITEST_MAX_WORKERS`, `COREPACK_*`, `PNPM_HOME`, and the `FLEETJOBS_` settings that shape a run: `CONFIG`, `DIR`, `MAX`, `LOCAL`, `REMOTE`, `SLICE`, `NO_SCOPE`, `OOM_WAIT` and `ABANDON`.
