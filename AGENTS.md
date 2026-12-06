@@ -1,6 +1,21 @@
 # fleetjobs
 
-fleetjobs runs coding agents' builds and tests on whichever machine finishes them first. It ships a library and the `heavy` and `fleetjobs` bins. So far the repository holds the shared types (`src/schema.ts`), `schedule()` with the `bash` and `default` policies (`src/policy.ts`), the log parsers (`src/log.ts`) and the replay over past logs (`src/replay.ts`), all exported from the `./schedule` entry (`src/schedule.ts`), detached local jobs (`src/store.ts`, `src/supervisor.ts`, `src/jobs.ts`) behind `submit`, `wait`, `status` and `cancel` (`src/index.ts`), the local machine rules (`src/local.ts`: pressure and memory gates, slot counts from the config file, one systemd scope per job, `HEAVY_MAX`, the retry after an out-of-memory kill), the night queue (`src/night.ts`), jobs on other machines (`src/remote.ts`: which jobs may leave, host probes, one run on a host; `src/transport.ts`: ssh and rsync, or a folder for tests; `src/host.ts`: the host side), and the CLI (`src/cli.ts`, `src/main.ts`). The docs site (fleetjobs.loadsheet.dev) lives in `docs/`.
+fleetjobs runs coding agents' builds and tests on whichever machine finishes them first. It ships a library and the `heavy` and `fleetjobs` bins, and an agent skill at `skills/fleetjobs/SKILL.md`. `docs/` is the docs site (fleetjobs.loadsheet.dev), a separate Nuxt app on ViteHub Docs.
+
+Entries: `src/index.ts` (`submit`, `wait`, `status`, `cancel`), `src/schedule.ts` (the `./schedule` subpath), `src/schema.ts` (types and `JOB_SCHEMA`, the `./schema` subpath), `src/cli.ts` (the bins, which answer `--version` before loading `src/main.ts`).
+
+Modules:
+
+- `src/main.ts`: argument parsing, usage text and every command's output, through readerly.
+- `src/jobs.ts`: the client side. `submitJob` starts a supervisor, `follow` streams a job's output, `listJobs`, `cancelJob`.
+- `src/supervisor.ts`: a detached process per job. It takes a slot, runs the job here or on a host, and writes the job record. It is the only writer of `job.json`.
+- `src/store.ts`: the store on disk (`jobs/`, `keys/`, `queue.lock`, `log/jobs.jsonl`), the lock, the shared config file reader and the abandon rule.
+- `src/policy.ts`: `schedule()`, the pure scheduler with the `bash` and `default` policies.
+- `src/local.ts`: this machine's rules: pressure and memory gates, slot counts, one systemd scope per job, `HEAVY_MAX`, the retry after an out-of-memory kill.
+- `src/night.ts`: the night queue for jobs killed for memory twice.
+- `src/remote.ts`: which jobs may leave, host probes, one run on a host. `src/transport.ts` is ssh and rsync, or a folder for tests. `src/host.ts` is the host side.
+- `src/trust.ts`: the trust table that decides which remote results run here again.
+- `src/log.ts` and `src/replay.ts`: the parsers for the bash heavy's logs and the job log, and the replay of a policy over them.
 
 ## Rules
 
@@ -17,7 +32,11 @@ fleetjobs runs coding agents' builds and tests on whichever machine finishes the
 - A host whose `address` in the config is an absolute folder runs on this machine with that folder as its home (`localTransport`); the tests rely on it. They also lower the busy rule's limits (`HEAVY_HOST_MIN_DISK_GB`, `HEAVY_HOST_MIN_MEM_GB`, `HEAVY_HOST_MAX_OTHERS`), because a CI runner has under 15 GB of disk.
 - `FLEETJOBS_CONFIG` replaces `~/.config/fleetjobs/config.json`. The `live` vitest project (`test/live/*.live.ts`, `pnpm test:live`, never in CI) drives the heavy at `FLEETJOBS_BIN` (default `dist/cli.mjs`) on this machine, on servarica and through the skills repo's `oom-test.sh` scenario D; `local.heavy: 0` also needs `idle: 0`, or an idle machine still runs jobs.
 - A test that starts jobs sets `HEAVY_DIR` to a temporary folder, or its jobs land in the real store at `~/.local/state/fleetjobs`.
+- The README stays at 600 words or fewer, and its commands and output come from a run.
 - `docs/` is a Nuxt app and a workspace package. Its build and `pnpm check:doctor` check it; the root lint and format skip it. Deploy settings are in `docs/README.md`.
+
+- `skills/fleetjobs/SKILL.md` and the docs page `docs/content/guide/agents.md` tell agents what `heavy` does. Change them with the command line, the exit codes or the limits.
+- The job record (`fleetjobs/job@1`) is documented in `docs/content/reference/job.md` from `src/schema.ts`; a field added there needs a row there.
 
 ## Quick checks
 
@@ -28,6 +47,7 @@ fleetjobs runs coding agents' builds and tests on whichever machine finishes the
 | Lint, format, types and words | `pnpm check`                          |
 | Unused files and exports      | `pnpm knip`                           |
 | Everything before a PR        | `pnpm ready`                          |
+| README and docs wording       | `pnpm lint:words`                     |
 | Vite Doctor, strict           | `pnpm check:doctor`                   |
 
 ## Conventions
