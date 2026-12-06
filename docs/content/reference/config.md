@@ -11,7 +11,7 @@ The config file is `~/.config/fleetjobs/config.json`. Every field is optional, a
 {
   "local": { "heavy": 2, "idle": 1, "light": 1, "lightExtra": 1 },
   "hosts": [{ "name": "build-box", "address": "me@build-box", "slots": 2, "speed": 0.5 }],
-  "never": ["quiverdk/*"]
+  "never": ["acme/*"]
 }
 ```
 
@@ -41,4 +41,4 @@ A list of machines that may run jobs. A host without a `name` or an `address` is
 
 ## `never`
 
-A list of `owner/repo` patterns, with `*` for any part. A job in a checkout whose `origin` matches never leaves this machine. The default is `["quiverdk/*"]`, and a file that sets `never` replaces it.
+A list of `owner/repo` patterns, with `*` for any part. A job in a checkout whose `origin` matches never leaves this machine. The default is an empty list.

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { sandbox, type Sandbox } from "./heavy.ts";
 
-const address = "maxi@100.105.98.81";
+const address = process.env.FLEETJOBS_LIVE_HOST ?? "servarica";
 const ssh = (command: string) =>
   spawnSync("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", address, command], {
     encoding: "utf8",

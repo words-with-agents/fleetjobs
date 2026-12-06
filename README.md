@@ -58,7 +58,7 @@ const exit = await wait(id);
 {
   "local": { "heavy": 2, "idle": 1, "light": 1, "lightExtra": 1 },
   "hosts": [{ "name": "servarica", "address": "me@build-box", "slots": 2, "speed": 0.5 }],
-  "never": ["quiverdk/*"]
+  "never": ["acme/*"]
 }
 ```
 
