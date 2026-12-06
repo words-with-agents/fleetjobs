@@ -180,7 +180,7 @@ const output = {
 };
 
 async function run(out: Out, cmd: string[], lane: Job["lane"]): Promise<number> {
-  const { job, followed } = await submitJob(cmd, { lane });
+  const { job, followed } = await submitJob(cmd, { lane, blocking: true });
   if (followed)
     out.info(
       `The same command already runs or waits here as job ${job.id}; following its output instead of running it twice. Files changed after it started are not in its result.`,

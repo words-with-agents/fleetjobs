@@ -133,8 +133,7 @@ export async function withLock<T>(fn: () => Promise<T>): Promise<T> {
       const held = await readFile(lock, "utf8").catch(() => undefined);
       const [pid = 0, start = 0] = held?.split(" ").map(Number) ?? [];
       if (held !== undefined && !alive({ pid, start })) {
-        // Another caller may clear the same dead holder first; then this unlink finds nothing.
-        await unlink(lock).catch(() => {});
+        await clearDead(lock, tmp, held);
         continue;
       }
       await sleep(5 + Math.random() * 10);
@@ -146,6 +145,27 @@ export async function withLock<T>(fn: () => Promise<T>): Promise<T> {
     return await fn();
   } finally {
     await unlink(lock);
+  }
+}
+
+/**
+ * Removes the lock of a dead holder. Waiters that saw the same holder race for a marker named
+ * after it, and only the winner unlinks, after reading the lock again: a plain unlink by the
+ * loser would remove the live lock the winner's caller has linked in the meantime.
+ */
+async function clearDead(lock: string, tmp: string, held: string): Promise<void> {
+  const marker = `${lock}.clearing-${held.replace(" ", "-")}`;
+  try {
+    await link(tmp, marker);
+  } catch (error) {
+    if (errorCode(error) === "EEXIST") return; // another waiter is clearing this holder
+    throw error;
+  }
+  try {
+    // The winner of an earlier round may have cleared it, and someone else may hold it now.
+    if ((await readFile(lock, "utf8").catch(() => undefined)) === held) await unlink(lock);
+  } finally {
+    await unlink(marker);
   }
 }
 
@@ -208,9 +228,74 @@ export async function loggedSince(since: number): Promise<Job[]> {
   const text = await readFile(logFile(), "utf8").catch(() => "");
   return text
     .split("\n")
-    .filter((line) => line !== "")
-    .map(parseJob)
+    .flatMap((line) => {
+      try {
+        return [parseJob(line)];
+      } catch {
+        return []; // a torn line from a crashed append; the other lines still count
+      }
+    })
     .filter((job) => (job.endedAt ?? 0) >= since);
+}
+
+const waiterDir = (id: string): string => join(jobDir(id), "waiters");
+
+/** Records this process as waiting for the job until the returned function is called. */
+export async function addWaiter(id: string): Promise<() => Promise<void>> {
+  const me = self();
+  const file = join(waiterDir(id), `${me.pid}-${me.start}`);
+  await mkdir(waiterDir(id), { recursive: true });
+  await writeFile(file, "");
+  return () => rm(file, { force: true });
+}
+
+/** Whether a live process waits for the job. */
+export async function watched(id: string): Promise<boolean> {
+  // No folder: nobody ever waited.
+  const names = await readdir(waiterDir(id)).catch(() => []);
+  return names.some((name) => {
+    const [pid = 0, start = 0] = name.split("-").map(Number);
+    return alive({ pid, start });
+  });
+}
+
+/**
+ * Whether a queued job nobody has waited for in `idle` seconds is given up. A job from a blocking
+ * `heavy <cmd>` loses its client when the shell times out; one from `heavy submit` is meant to be
+ * picked up later, so it keeps its place six times as long. HEAVY_ABANDON replaces the 10 minutes.
+ */
+export function abandoned(job: Job, idle: number, env: NodeJS.ProcessEnv): boolean {
+  const base = Number(env.HEAVY_ABANDON ?? 600);
+  return idle >= (job.blocking === true ? base : base * 6);
+}
+
+const lastGood = new Map<string, unknown>();
+const reported = new Map<string, string>();
+
+/**
+ * The config file as parsed: `{}` without a file. A file that does not parse (it may be half
+ * written) gives the last good parse, or `{}` if there was none, and `warn` hears of each distinct
+ * parse error once, not on every tick.
+ */
+export async function readConfig(file: string, warn?: (message: string) => void): Promise<unknown> {
+  // No file: the defaults.
+  const text = await readFile(file, "utf8").catch(() => undefined);
+  if (text === undefined) return {};
+  try {
+    const parsed: unknown = JSON.parse(text);
+    lastGood.set(file, parsed);
+    reported.delete(file);
+    return parsed;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    if (reported.get(file) !== reason) {
+      reported.set(file, reason);
+      warn?.(
+        `${file} does not parse (${reason}); using ${lastGood.has(file) ? "its last good copy" : "the defaults"}.`,
+      );
+    }
+    return lastGood.get(file) ?? {};
+  }
 }
 
 /**

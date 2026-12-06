@@ -3,6 +3,7 @@
 // stderr are the job's files, opened by the client that started it; fd 3 tells that client the
 // record exists.
 import { closeSync, writeSync } from "node:fs";
+import { createOut } from "readerly";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   admit,
@@ -27,6 +28,7 @@ import {
 import { schedule } from "./schedule.ts";
 import type { Host, Job, Mirror, QueueState } from "./schema.ts";
 import {
+  abandoned,
   appendLog,
   clearKey,
   liveJobs,
@@ -35,6 +37,7 @@ import {
   pruneJobs,
   self,
   storeDir,
+  watched,
   withLock,
   writeJob,
 } from "./store.ts";
@@ -46,6 +49,15 @@ const LOG_READ_SECONDS = 10;
 const now = (): number => Date.now() / 1000;
 const machine = systemMachine(storeDir());
 const say = (line: string): void => void process.stderr.write(`heavy: ${line}\n`);
+/** The config files' parse errors, rendered once when the job ends. */
+const out = createOut({ tool: "fleetjobs", stderrOnly: true });
+let warned = false;
+const warn = (message: string): void => {
+  warned = true;
+  out.warn(message);
+};
+/** Exit 75 as the bash script gave it: the job left the queue because nobody waited for it. */
+const ABANDONED = 75;
 
 // The client passes the job without an owner; this process becomes it.
 let job: Job = { ...parseJob(process.argv[2]!), owner: self() };
@@ -70,7 +82,7 @@ async function history(): Promise<Job[]> {
 }
 
 job = { ...job, ...classify(job, await history()) };
-const remote = eligibility(job, await readRemoteConfig(machine.configFile));
+const remote = eligibility(job, await readRemoteConfig(machine.configFile, warn));
 // The scheduler places a job on a host only while its record allows it.
 const mirror: Mirror | undefined = "local" in remote ? undefined : remote;
 if (mirror === undefined) job = { ...job, remote: "never" };
@@ -141,10 +153,19 @@ async function takeSlot(): Promise<boolean> {
     return true;
   }
   let announced = false;
+  let watchedAt = now();
   for (;;) {
     if (cancelled) return false;
+    if (await watched(job.id)) watchedAt = now();
+    else if (abandoned(job, now() - watchedAt, process.env)) {
+      say(
+        `nobody waited for this job in ${Math.round((now() - watchedAt) / 60)} minutes, so it left the queue (exit ${ABANDONED}). Run it again if you still need it.`,
+      );
+      exit = ABANDONED;
+      return false;
+    }
     // Probing a host may take seconds, so it happens before the lock.
-    const config = await readRemoteConfig(machine.configFile);
+    const config = await readRemoteConfig(machine.configFile, warn);
     const probed =
       job.remote === "never"
         ? []
@@ -168,7 +189,7 @@ async function takeSlot(): Promise<boolean> {
         hosts: withOurs(probed, running),
       };
       // The config is read on every tick, so a change of slot counts applies to the next one.
-      const slots = await readLocalConfig(machine.configFile);
+      const slots = await readLocalConfig(machine.configFile, warn);
       let decision = schedule(state, "default").find((d) => d.id === job.id);
       if (decision === undefined) return "the scheduler skipped it";
       if ("wait" in decision) return decision.wait;
@@ -202,7 +223,10 @@ async function takeSlot(): Promise<boolean> {
       return undefined;
     });
     if (reason === undefined) return true;
-    if (!announced) say(`waiting because ${reason}. See \`heavy status\`.`);
+    if (!announced)
+      say(
+        `job ${job.id} is waiting because ${reason}. If your shell gives up, \`heavy wait ${job.id}\` picks it up again; \`heavy status\` lists the queue.`,
+      );
     announced = true;
     await sleep(TICK_MS);
   }
@@ -217,6 +241,7 @@ async function finish(exit: number, attempts: Job["attempts"]): Promise<void> {
     await appendLog(job);
   });
   await pruneJobs(endedAt);
+  if (warned) out.end();
 }
 
 /** The record of a job that goes back to the queue after an attempt elsewhere. */

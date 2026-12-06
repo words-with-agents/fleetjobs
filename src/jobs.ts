@@ -8,6 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { JOB_SCHEMA, type Job, type Sinks } from "./schema.ts";
 import {
+  addWaiter,
   alive,
   ensureStore,
   jobDir,
@@ -24,6 +25,8 @@ import {
 
 export interface SubmitOptions {
   cwd?: string;
+  /** The caller waits for the job; it leaves the queue after 10 minutes without a waiter, not 60. */
+  blocking?: boolean;
   lane?: Job["lane"];
   remote?: Job["remote"];
 }
@@ -59,6 +62,7 @@ export async function submitJob(
     class: "normal",
     worktree: worktreeOf(cwd),
     max: env.HEAVY_MAX === undefined ? (lane === "light" ? 300 : 1200) : Number(env.HEAVY_MAX),
+    ...(options.blocking === true ? { blocking: true } : {}),
     remote:
       options.remote ??
       (env.HEAVY_LOCAL === "1" ? "never" : env.HEAVY_REMOTE === "1" ? "any" : "auto"),
@@ -125,6 +129,7 @@ export async function follow(id: string, output?: Sinks): Promise<number> {
           sink: output[name],
         })),
   );
+  const unwatch = await addWaiter(id);
   const buffer = Buffer.alloc(65536);
   const pump = async (): Promise<void> => {
     for (const { file, sink } of streams)
@@ -151,6 +156,7 @@ export async function follow(id: string, output?: Sinks): Promise<number> {
       await sleep(FOLLOW_MS);
     }
   } finally {
+    await unwatch();
     await Promise.all(streams.map(({ file }) => file.close()));
   }
 }
