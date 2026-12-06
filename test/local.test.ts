@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { settle } from "./settle.ts";
 import { cancel, status, submit, wait } from "../src/index.ts";
 import {
   admit,
@@ -25,6 +26,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  await settle(join(dir, "store"));
   await rm(dir, { recursive: true, force: true });
 });
 

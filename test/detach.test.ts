@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
+import { settle } from "./settle.ts";
 import { cancel, status, submit, wait } from "../src/index.ts";
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
@@ -19,6 +20,7 @@ afterEach(async () => {
   const live = (await status()).filter((job) => job.state !== "done");
   await Promise.all(live.map((job) => cancel(job.id)));
   delete process.env.HEAVY_DIR;
+  await settle(join(dir, "store"));
   await rm(dir, { recursive: true, force: true });
 });
 
