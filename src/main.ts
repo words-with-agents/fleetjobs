@@ -66,7 +66,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     argv,
     name,
     new FailureError(
-      failure("not-implemented", `heavy ${name} is not implemented yet.`, {
+      failure("runtime", `heavy ${name} is not implemented yet.`, {
         fix: "This is the scaffold; the commands arrive in later releases.",
       }),
     ),

@@ -7,15 +7,12 @@ export interface SubmitOptions {
 }
 
 /** Queues a command and returns the job id. */
-export function submit(argv: string[], options?: SubmitOptions): Promise<string> {
-  argv;
-  options;
+export function submit(_argv: string[], _options?: SubmitOptions): Promise<string> {
   return Promise.reject(new Error("submit is not implemented"));
 }
 
 /** Resolves with the job's exit code once it is done. */
-export function wait(id: string): Promise<number> {
-  id;
+export function wait(_id: string): Promise<number> {
   return Promise.reject(new Error("wait is not implemented"));
 }
 
@@ -25,7 +22,6 @@ export function status(): Promise<Job[]> {
 }
 
 /** Stops a job and frees its slot. */
-export function cancel(id: string): Promise<void> {
-  id;
+export function cancel(_id: string): Promise<void> {
   return Promise.reject(new Error("cancel is not implemented"));
 }
