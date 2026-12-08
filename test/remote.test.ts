@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { cancel, status, submit, wait } from "../src/index.ts";
 import { callerEnv, eligibility, hostStates, runRemote, type RemoteConfig } from "../src/remote.ts";
@@ -35,6 +37,7 @@ function git(...args: string[]): void {
 process.env.FLEETJOBS_HOST_MIN_DISK_GB = "0";
 process.env.FLEETJOBS_HOST_MIN_MEM_GB = "0";
 process.env.FLEETJOBS_HOST_MAX_OTHERS = "101";
+process.env.FLEETJOBS_HOST_KEEP_FREE_GB = "0";
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "fleetjobs-remote-"));
@@ -47,7 +50,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
+  // A host's eviction runs detached and may still be writing its lock and log.
+  await rm(dir, { recursive: true, force: true, maxRetries: 5 });
 });
 
 const job = (fields: Partial<Job> = {}): Job => ({
@@ -386,4 +390,83 @@ describe("the supervisor with hosts", () => {
     expect(await wait(never)).toBe(0);
     expect(await readJob(never)).toMatchObject({ where: "local", remote: "never" });
   }, 20_000);
+});
+
+describe("mirror eviction on a host", () => {
+  const HOUR = 3_600_000;
+  const overflow = (): string => join(hosts(), "h1", "overflow");
+  const log = (): Promise<string> => readFile(join(overflow(), "evicted.log"), "utf8");
+
+  /** A mirror of /work/<name> last used `ago` ms back, by its marker or, with none, its folder. */
+  async function mirrorAt(name: string, ago: number, marker = true): Promise<string> {
+    const path = join(overflow(), "mirror", "work", name);
+    await mkdir(path, { recursive: true });
+    await writeFile(join(path, "package.json"), "{}");
+    const at = new Date(Date.now() - ago);
+    if (marker) await writeFile(join(path, ".fleetjobs-mirror-used"), "");
+    if (marker) await utimes(join(path, ".fleetjobs-mirror-used"), at, at);
+    await utimes(path, at, at);
+    return path;
+  }
+
+  const evict = (): void => {
+    execFileSync(process.execPath, [join(import.meta.dirname, "../src/host.ts"), "evict"], {
+      env: { ...process.env, HOME: join(hosts(), "h1") },
+    });
+  };
+
+  beforeEach(() => mkdir(join(dir, "store", "hosts"), { recursive: true }));
+  afterEach(() => {
+    process.env.FLEETJOBS_HOST_KEEP_FREE_GB = "0";
+  });
+
+  it("drops a mirror unused for three days whatever marker it has", async () => {
+    const marked = await mirrorAt("marked", 4 * 24 * HOUR);
+    const unmarked = await mirrorAt("unmarked", 4 * 24 * HOUR, false);
+    const recent = await mirrorAt("recent", 24 * HOUR, false);
+    evict();
+    expect([existsSync(marked), existsSync(unmarked), existsSync(recent)]).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    expect(await log()).toContain(`${unmarked}: unused for 3 days`);
+  });
+
+  it("drops a synced mirror no job ran in", async () => {
+    await rm(join(overflow(), "ENABLED"));
+    expect(await runOn(["sh", "-c", "true"])).toMatchObject({ exit: 200 });
+    const mirror = join(overflow(), `mirror${repo()}`);
+    const old = new Date(Date.now() - 4 * 24 * HOUR);
+    await utimes(join(mirror, ".fleetjobs-mirror-used"), old, old);
+    evict();
+    expect(existsSync(mirror)).toBe(false);
+    // Folders left empty above it go too.
+    expect(existsSync(dirname(mirror))).toBe(false);
+  });
+
+  it("frees the least recently used mirrors under the keep-free line, then takes the job", async () => {
+    const older = await mirrorAt("older", 5 * HOUR);
+    const old = await mirrorAt("old", 2 * HOUR);
+    const recent = await mirrorAt("recent", HOUR / 2);
+    process.env.FLEETJOBS_HOST_KEEP_FREE_GB = "1000000";
+    expect((await runOn(["sh", "-c", "echo ran"])).stdout).toBe("ran\n");
+    for (let i = 0; i < 100 && existsSync(old); i++) await sleep(50);
+    const lines = (await log()).trim().split("\n");
+    expect(lines.map((line) => line.split(" ")[1])).toEqual([`${older}:`, `${old}:`]);
+    expect(lines[0]).toContain("under 1000000 GB free");
+    // Used in the last hour: a job may be about to start in it.
+    expect(existsSync(recent)).toBe(true);
+    expect(existsSync(join(overflow(), `mirror${repo()}`))).toBe(true);
+  });
+
+  it("keeps the mirror a slot runs in", async () => {
+    const running = await mirrorAt("running", 5 * 24 * HOUR);
+    const idle = await mirrorAt("idle", 4 * 24 * HOUR);
+    await mkdir(join(overflow(), "heavy-slot-1"));
+    await writeFile(join(overflow(), "heavy-slot-1", "pid"), String(process.pid));
+    await writeFile(join(overflow(), "heavy-slot-1", "mirror"), running);
+    evict();
+    expect([existsSync(running), existsSync(idle)]).toEqual([true, false]);
+  });
 });

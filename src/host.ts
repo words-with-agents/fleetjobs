@@ -4,6 +4,7 @@
 //   run <slots> <root> <rel> <lockHash> <install> <wrap> -- <argv...>
 //                                                         reads the job's variables from stdin
 //   changed <root>                                        prints the files the last run wrote
+//   evict                                                 deletes old mirrors, started by busy()
 // The mirror of a checkout at <root> is ~/overflow/mirror<root>. Exit codes 200-205 mean the job
 // did not start; 206 means it failed for something the mirror lacks, not for the code.
 import { spawn, spawnSync } from "node:child_process";
@@ -15,6 +16,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  rmdirSync,
   rmSync,
   statfsSync,
   statSync,
@@ -22,7 +24,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { availableParallelism, homedir, hostname } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const base = join(homedir(), "overflow");
@@ -35,6 +37,12 @@ const limit = (name: string, fallback: number): number => Number(process.env[nam
 const MIN_MEM_GB = limit("FLEETJOBS_HOST_MIN_MEM_GB", 3);
 const MIN_DISK_GB = limit("FLEETJOBS_HOST_MIN_DISK_GB", 15);
 const MAX_OTHERS = limit("FLEETJOBS_HOST_MAX_OTHERS", 25);
+/** Under this much free disk, mirrors go from the least recently used. */
+const KEEP_FREE_GB = limit("FLEETJOBS_HOST_KEEP_FREE_GB", 30);
+const HOUR = 3_600_000;
+const mirrors = join(base, "mirror");
+/** Touched when a mirror is synced and when a job starts in it. */
+const USED = ".fleetjobs-mirror-used";
 /** Matches what a mirror lacks: .git, and the caller's own /tmp files. */
 const ENVIRONMENT_ERROR = /not a git repository|\/tmp\/claude-\d+\//;
 const KILL_AFTER_MS = 30_000;
@@ -90,15 +98,18 @@ function ourJiffies(): Map<number, number> {
  * Why this host takes no job now, or undefined. Tasks waiting for a CPU 40% of the last 10 s
  * (pressure stall info) make it busy only while processes other than our jobs use a quarter of
  * its CPUs: our own jobs competing for the CPUs is what a slot count is for. Under 3 GB of free
- * memory or 15 GB of free disk it is busy too.
+ * memory or 15 GB of free disk it is busy too. Under 30 GB of free disk, and once an hour, it
+ * starts evicting mirrors first.
  */
 async function busy(): Promise<string | undefined> {
+  // Before any refusal: a host too full to take jobs must still free its disk.
+  const disk = freeDisk();
+  if (disk < KEEP_FREE_GB * GB || due(join(base, ".fleetjobs-evicted"), HOUR)) startEvicting();
   if (!existsSync(join(base, "ENABLED"))) return `overflow is off (no ~/overflow/ENABLED)`;
   const meminfo = readFileSync("/proc/meminfo", "utf8");
   if (Number(/^MemAvailable:\s+(\d+)/m.exec(meminfo)?.[1]) * 1024 < MIN_MEM_GB * GB)
     return `under ${MIN_MEM_GB} GB free`;
-  const disk = statfsSync(homedir());
-  if (disk.bavail * disk.bsize < MIN_DISK_GB * GB) return `under ${MIN_DISK_GB} GB disk`;
+  if (disk < MIN_DISK_GB * GB) return `under ${MIN_DISK_GB} GB disk`;
   // A kernel without pressure stall info leaves the call to what other processes use.
   const psi = existsSync("/proc/pressure/cpu")
     ? /^some avg10=([\d.]+)/m.exec(readFileSync("/proc/pressure/cpu", "utf8"))?.[1]
@@ -118,21 +129,93 @@ async function busy(): Promise<string | undefined> {
     : undefined;
 }
 
-/** Mirrors no job used for three days go. */
-function dropOldMirrors(): void {
-  spawn(
-    "sh",
-    [
-      "-c",
-      'find "$1" -name node_modules -prune -o -name .fleetjobs-mirror-used -mtime +3 -print | while read -r f; do rm -rf "${f%/.fleetjobs-mirror-used}"; done',
-      "sh",
-      join(base, "mirror"),
-    ],
-    { detached: true, stdio: "ignore" },
-  ).unref();
+function freeDisk(): number {
+  const disk = statfsSync(homedir());
+  return disk.bavail * disk.bsize;
 }
 
-// --- slots: ~/overflow/heavy-slot-<i>/pid, as the bash heavy kept them ---
+/** Whether `stamp` is older than `ms`; touches it when it is, so one caller per period acts. */
+function due(stamp: string, ms: number): boolean {
+  const at = statSync(stamp, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+  if (Date.now() - at < ms) return false;
+  mkdirSync(base, { recursive: true });
+  touch(stamp);
+  return true;
+}
+
+// --- mirrors: ~/overflow/mirror<checkout path> ---
+
+/**
+ * Each mirror with its last use, oldest first. A mirror is the first folder on a path under
+ * ~/overflow/mirror that holds a file, so finding one reads only the folders above it. Its last
+ * use is its marker's time, or the folder's own for a mirror that has none.
+ */
+function listMirrors(): { path: string; used: number }[] {
+  const found: { path: string; used: number }[] = [];
+  const visit = (dir: string): void => {
+    const entries = readdirSync(dir, { withFileTypes: true });
+    if (entries.some((entry) => !entry.isDirectory())) {
+      const used = statSync(join(dir, USED), { throwIfNoEntry: false }) ?? statSync(dir);
+      found.push({ path: dir, used: used.mtimeMs });
+    } else for (const entry of entries) visit(join(dir, entry.name));
+  };
+  if (existsSync(mirrors)) visit(mirrors);
+  return found.sort((a, b) => a.used - b.used);
+}
+
+/**
+ * Runs `evict` in a detached copy of this script, so the probe answers now and a deletion that
+ * takes minutes finishes. `process.execArgv` and `argv[1]` start it the way this process started,
+ * from a file or from `node -e`.
+ */
+function startEvicting(): void {
+  spawn(process.execPath, [...process.execArgv, process.argv[1]!, "evict"], {
+    detached: true,
+    stdio: "ignore",
+  }).unref();
+}
+
+/**
+ * Deletes mirrors unused for three days, then the least recently used ones while free disk is
+ * under FLEETJOBS_HOST_KEEP_FREE_GB. It keeps the mirrors a slot runs in and those used in the
+ * last hour, which a job may be about to start in. Each deletion is a line in ~/overflow/evicted.log.
+ */
+function evict(): void {
+  const lock = join(base, "evicting");
+  if (existsSync(lock) && !stale(lock)) return;
+  rmSync(lock, { recursive: true, force: true });
+  try {
+    mkdirSync(lock);
+  } catch {
+    return; // another eviction took the lock first
+  }
+  writeFileSync(join(lock, "pid"), String(process.pid));
+  const inUse = new Set(slotMirrors());
+  const now = Date.now();
+  for (const { path, used } of listMirrors()) {
+    const why =
+      now - used > 3 * 24 * HOUR
+        ? "unused for 3 days"
+        : freeDisk() < KEEP_FREE_GB * GB
+          ? `under ${KEEP_FREE_GB} GB free`
+          : undefined;
+    if (why === undefined) break;
+    if (inUse.has(path) || now - used < HOUR) continue;
+    rmSync(path, { recursive: true, force: true });
+    writeFileSync(join(base, "evicted.log"), `${new Date().toISOString()} ${path}: ${why}\n`, {
+      flag: "a",
+    });
+    for (let dir = dirname(path); dir !== mirrors; dir = dirname(dir))
+      try {
+        rmdirSync(dir);
+      } catch {
+        break; // another mirror lives under it
+      }
+  }
+  rmSync(lock, { recursive: true, force: true });
+}
+
+// --- slots: ~/overflow/heavy-slot-<i>/pid, as the bash heavy kept them, and the mirror in mirror ---
 
 const slotDir = (i: number): string => join(base, `heavy-slot-${i}`);
 
@@ -168,13 +251,21 @@ function slotPids(): number[] {
     .filter((pid): pid is number => pid !== undefined && running(pid));
 }
 
+/** The mirrors live slots run in. */
+function slotMirrors(): string[] {
+  return readdirSync(base)
+    .filter((entry) => /^heavy-slot-\d+$/.test(entry) && !stale(join(base, entry)))
+    .map((entry) => read(join(base, entry, "mirror")))
+    .filter((mirror): mirror is string => mirror !== undefined);
+}
+
 function freeSlots(slots: number): number {
   let free = 0;
   for (let i = 1; i <= slots; i++) if (!existsSync(slotDir(i)) || stale(slotDir(i))) free++;
   return free;
 }
 
-function claim(slots: number): string | undefined {
+function claim(slots: number, mirror: string): string | undefined {
   for (let i = 1; i <= slots; i++) {
     const dir = slotDir(i);
     if (existsSync(dir) && stale(dir)) rmSync(dir, { recursive: true, force: true });
@@ -184,6 +275,7 @@ function claim(slots: number): string | undefined {
       continue; // another job holds it
     }
     writeFileSync(join(dir, "pid"), String(process.pid));
+    writeFileSync(join(dir, "mirror"), mirror);
     return dir;
   }
   return undefined;
@@ -238,12 +330,12 @@ function command(
 async function run(a: RunArgs): Promise<number> {
   const mirror = join(base, `mirror${a.root}`);
   if (!existsSync(mirror)) exit(202, `no mirror at ${mirror}`);
+  touch(join(mirror, USED));
   const reason = await busy();
   if (reason !== undefined) exit(200, `${name} is busy: ${reason}`);
-  const slot = claim(a.slots);
+  const slot = claim(a.slots, mirror);
   if (slot === undefined) exit(200, `all ${a.slots} slots on ${name} are busy`);
   process.on("exit", () => rmSync(slot, { recursive: true, force: true }));
-  touch(join(mirror, ".fleetjobs-mirror-used"));
 
   const tmp = `/tmp/fleetjobs-${process.getuid!()}`;
   mkdirSync(tmp, { recursive: true, mode: 0o700 });
@@ -399,7 +491,8 @@ if (mode === "probe") {
   process.stdout.write(
     `${JSON.stringify(reason === undefined ? { free: freeSlots(Number(args[0])) } : { free: 0, busy: reason })}\n`,
   );
-  if (Math.random() < 1 / 30) dropOldMirrors();
+} else if (mode === "evict") {
+  evict();
 } else if (mode === "run") {
   const [slots, root, rel, lockHash, install, wrap, dashes, ...argv] = args;
   if (dashes !== "--" || argv.length === 0) exit(2, `bad run arguments: ${args.join(" ")}`);
