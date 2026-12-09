@@ -335,6 +335,8 @@ interface RemoteResult {
   attempt: Job["attempts"][number];
   /** Why the job should run here instead; then `exit` is not the job's answer. */
   rerun?: "not started" | "environment";
+  /** Seconds the command ran, the span the time limit covers; unset when it never started. */
+  ran?: number;
 }
 
 export interface RemoteRun {
@@ -364,8 +366,10 @@ export function runRemote(run: {
   transport: Transport;
   out: Sinks;
   say: (line: string) => void;
+  /** Called when the command starts, after the copy in. */
+  onRun?: () => void;
 }): RemoteRun {
-  const { store, job, host: h, mirror, transport, out, say } = run;
+  const { store, job, host: h, mirror, transport, out, say, onRun } = run;
   const controller = new AbortController();
   let stopped = false;
   const done = (async (): Promise<RemoteResult> => {
@@ -388,6 +392,8 @@ export function runRemote(run: {
       return { exit: 208, attempt: attempt(208, "copy failed"), rerun: "not started" };
     }
     await writeAtomic(syncFile(store, h.name), String((Date.now() - started) / 1000));
+    onRun?.();
+    const ranAt = Date.now();
     let timedOut = false;
     const limit =
       job.max > 0
@@ -398,15 +404,16 @@ export function runRemote(run: {
         : undefined;
     const result = await transport.run(h, mirror, job.argv, out, controller.signal, job.env);
     clearTimeout(limit);
+    const ran = (Date.now() - ranAt) / 1000;
     const rerun = stopped ? undefined : rerunFor(result.started, result.exit);
     if (rerun !== undefined)
-      return { exit: result.exit, attempt: attempt(result.exit, rerun), rerun };
-    if (stopped) return { exit: 130, attempt: attempt(130, "cancelled") };
+      return { exit: result.exit, attempt: attempt(result.exit, rerun), rerun, ran };
+    if (stopped) return { exit: 130, attempt: attempt(130, "cancelled"), ran };
     if (timedOut) {
       say(
         `stopped after ${job.max}s because FLEETJOBS_MAX is ${job.max}s. If it needs longer, rerun with a higher FLEETJOBS_MAX; if it hung, find out why.`,
       );
-      return { exit: TIMEOUT_EXIT, attempt: attempt(TIMEOUT_EXIT, "timeout") };
+      return { exit: TIMEOUT_EXIT, attempt: attempt(TIMEOUT_EXIT, "timeout"), ran };
     }
     const fetched = await transport.fetch(h, mirror).catch((error: Error) => {
       say(`reading what the job wrote on ${h.name} failed: ${error.message}`);
@@ -417,10 +424,10 @@ export function runRemote(run: {
         `the files the job wrote on ${h.name} did not come back intact, so fleetjobs returns ${result.exit === 0 ? COPY_BACK_EXIT : result.exit}.`,
       );
       const exit = result.exit === 0 ? COPY_BACK_EXIT : result.exit;
-      return { exit, attempt: attempt(exit, "copy-back failed") };
+      return { exit, attempt: attempt(exit, "copy-back failed"), ran };
     }
     if (fetched.files > 0) say(`copied back ${fetched.files} file(s) the job wrote on ${h.name}.`);
-    return { exit: result.exit, attempt: attempt(result.exit) };
+    return { exit: result.exit, attempt: attempt(result.exit), ran };
   })();
   return {
     done,

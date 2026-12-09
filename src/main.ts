@@ -213,8 +213,12 @@ function showStatus(out: Out, jobs: Job[]): number {
   const lines = jobs.map((job) => {
     const since = job.endedAt ?? job.startedAt ?? job.submittedAt;
     const state = job.state === "done" ? `exit ${job.exit}` : job.state;
-    const limit = job.state === "running" && job.max > 0 ? ` of ${limitText(job.max)}` : "";
-    return `${job.id}  ${state.padEnd(9)} ${(duration(now - since) + limit).padStart(6)}  ${job.lane.padEnd(5)}  ${job.cwd}  ${job.argv.join(" ")}`;
+    // The limit counts from the command's start, so a job still copying to a host shows no share.
+    const against =
+      job.state === "running" && job.max > 0 && job.commandStartedAt !== undefined
+        ? `${duration(now - job.commandStartedAt)} of ${limitText(job.max)}`
+        : duration(now - since);
+    return `${job.id}  ${state.padEnd(9)} ${against.padStart(6)}  ${job.lane.padEnd(5)}  ${job.cwd}  ${job.argv.join(" ")}`;
   });
   out.write(lines.length === 0 ? "No jobs.\n" : `${lines.join("\n")}\n`);
   const live = jobs.filter((job) => job.state !== "done").length;

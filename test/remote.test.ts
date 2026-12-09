@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { setTimeout as sleep } from "node:timers/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { cancel, status, submit, wait } from "../src/index.ts";
@@ -80,7 +81,18 @@ function mirrorOf(j: Job): Mirror {
   return m;
 }
 
-async function runOn(argv: string[], fields: Partial<Job> = {}) {
+/** A transport whose copy in and copy back take `ms` each, as over a slow link. */
+function slowTransport(inner: Transport, ms: number): Transport {
+  const later = <T>(work: Promise<T>): Promise<T> =>
+    work.then((value) => sleep(ms).then(() => value));
+  return {
+    ...inner,
+    sync: (h, m) => later(inner.sync(h, m)),
+    fetch: (h, m) => later(inner.fetch(h, m)),
+  };
+}
+
+async function runOn(argv: string[], fields: Partial<Job> = {}, slow = 0) {
   const j = job({ argv, ...fields });
   let stdout = "";
   let stderr = "";
@@ -89,7 +101,7 @@ async function runOn(argv: string[], fields: Partial<Job> = {}) {
     job: j,
     host: host(),
     mirror: mirrorOf(j),
-    transport: localTransport(hosts()),
+    transport: slowTransport(localTransport(hosts()), slow),
     out: {
       stdout: (chunk) => void (stdout += Buffer.from(chunk).toString()),
       stderr: (chunk) => void (stderr += Buffer.from(chunk).toString()),
@@ -133,6 +145,13 @@ describe("a run on a host", () => {
       env: { VITEHUB_HOST: "cloudflare" },
     });
     expect(result.stdout).toBe(`cloudflare ${join(hosts(), "h1")}\n`);
+  });
+
+  it("times the command alone, so copy in and copy back stay out of its share of the limit", async () => {
+    const result = await runOn(["sh", "-c", "true"], { max: 1 }, 700);
+    expect(result.exit).toBe(0);
+    expect(result.attempt.seconds).toBeGreaterThan(1.3);
+    expect(result.ran).toBeLessThan(0.5);
   });
 
   it("returns a failing job's exit code", async () => {

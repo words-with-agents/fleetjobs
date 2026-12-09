@@ -123,6 +123,8 @@ try {
 }
 
 let exit = CANCELLED;
+/** Seconds the last command ran, the span `FLEETJOBS_MAX` limits. */
+let ran: number | undefined;
 const attempts: Job["attempts"] = [];
 /** The remote exit that a local rerun is checked against. */
 let remoteExit: number | undefined;
@@ -137,6 +139,7 @@ while (await takeSlot()) {
     const result = await local.done;
     exit = result.exit;
     attempts.push(...result.attempts);
+    ran = result.attempts.at(-1)?.seconds;
     if (remoteExit !== undefined && exit !== CANCELLED) {
       const disagreed = await recordConfirmation(trustId, remoteExit, exit, now());
       if (disagreed)
@@ -156,12 +159,17 @@ while (await takeSlot()) {
       stderr: (chunk) => void process.stderr.write(chunk),
     },
     say,
+    onRun: () => {
+      job = { ...job, commandStartedAt: now() };
+      void writeJob(job);
+    },
   });
   run = far;
   if (cancelled) far.stop();
   const result = await far.done;
   exit = result.exit;
   attempts.push(result.attempt);
+  ran = result.ran;
   if (cancelled) break;
   if (result.rerun === "not started") {
     await rest(storeDir(), host, `it did not start a job (exit ${result.exit})`, now());
@@ -196,7 +204,7 @@ async function takeSlot(): Promise<boolean> {
     say(
       `dev servers and watchers run outside the queue (limit ${job.max}s, FLEETJOBS_MAX=0 for none).`,
     );
-    job = { ...job, state: "running", startedAt: now(), where: "local" };
+    job = { ...job, state: "running", startedAt: now(), commandStartedAt: now(), where: "local" };
     await writeJob(job);
     return true;
   }
@@ -264,6 +272,7 @@ async function takeSlot(): Promise<boolean> {
         ...job,
         state: "running",
         startedAt: now(),
+        ...(decision.start === "local" ? { commandStartedAt: now() } : {}),
         where: decision.start,
         ...(decision.slot === undefined ? {} : { slot: decision.slot }),
       };
@@ -284,8 +293,8 @@ async function takeSlot(): Promise<boolean> {
 async function finish(exit: number, attempts: Job["attempts"]): Promise<void> {
   const endedAt = now();
   // A quick job prints nothing of its own, so a test run's stderr stays the command's stderr.
-  if (job.startedAt !== undefined && (endedAt - job.startedAt >= QUIET_SECONDS || exit === TIMEOUT))
-    say(`done in ${elapsedText(endedAt - job.startedAt, job.max)}`);
+  if (ran !== undefined && (ran >= QUIET_SECONDS || exit === TIMEOUT))
+    say(`done in ${elapsedText(ran, job.max)}`);
   job = { ...job, state: "done", endedAt, exit, attempts: [...job.attempts, ...attempts] };
   await writeJob(job);
   await withLock(async () => {
@@ -298,6 +307,6 @@ async function finish(exit: number, attempts: Job["attempts"]): Promise<void> {
 
 /** The record of a job that goes back to the queue after an attempt elsewhere. */
 function requeued(from: Job): Job {
-  const { startedAt: _started, where: _where, slot: _slot, ...rest } = from;
+  const { startedAt: _started, commandStartedAt: _ran, where: _where, slot: _slot, ...rest } = from;
   return { ...rest, state: "queued" };
 }
