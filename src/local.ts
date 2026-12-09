@@ -241,9 +241,22 @@ export function refusal(argv: readonly string[], env: NodeJS.ProcessEnv): string
 
 // --- running one job here ---
 
-function duration(seconds: number): string {
+export function duration(seconds: number): string {
   const s = Math.round(seconds);
   return s >= 60 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s` : `${s}s`;
+}
+
+/** A time limit as people write it: `20m`, `1m30s`, `45s`, or `no limit` for 0. */
+export function limitText(max: number): string {
+  if (max === 0) return "no limit";
+  return max >= 60 && max % 60 === 0 ? `${max / 60}m` : max < 60 ? `${max}s` : duration(max);
+}
+
+/** How far into its limit a job is: `3m10s of 20m (16%)`, or just the time when it has none. */
+export function elapsedText(seconds: number, max: number): string {
+  return max === 0
+    ? duration(seconds)
+    : `${duration(seconds)} of ${limitText(max)} (${Math.round((seconds / max) * 100)}%)`;
 }
 
 const sliceOf = (env: NodeJS.ProcessEnv): string =>

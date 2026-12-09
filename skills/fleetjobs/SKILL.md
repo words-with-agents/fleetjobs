@@ -18,6 +18,6 @@ Do not:
 
 - Run the same command twice at once to speed it up. A second identical call from the same directory follows the first job. Files you changed after it started are not in its result.
 - Start a dev server or watcher through `fj` expecting it to queue. It runs at once, outside the queue, under a time limit.
-- Raise `FLEETJOBS_MAX` for a job that hangs. The limit is 1200 seconds, 300 for `--light`, and `FLEETJOBS_MAX=0` removes it.
+- Raise `FLEETJOBS_MAX` for a job that hangs, or before you have read the `done in … of … (n%)` line it prints: a job well under its limit needs another fix. The limit is 1200 seconds, 300 for `--light`, and `FLEETJOBS_MAX=0` removes it.
 
 A job may run on another machine and its files come back when it ends. It gets the variables you set for it; one whose name looks like a secret, such as `NPM_TOKEN` or `API_KEY`, keeps the job here. Set `FLEETJOBS_LOCAL=1` to keep a job here. If a job was killed twice for memory, it is queued for the night: `fj night list` shows it, and `fj night reject <id>` cancels it.

@@ -9,7 +9,10 @@ import {
   admit,
   CANCELLED,
   classify,
+  duration,
+  elapsedText,
   isServer,
+  limitText,
   localState,
   readLocalConfig,
   runLocal,
@@ -54,6 +57,8 @@ const TICK_MS = 500;
 /** How long finished jobs in the log stay the basis of usage and classes before it is read again. */
 const LOG_READ_SECONDS = 10;
 
+/** Set once the waiting line was printed, so only a job that queued says when it started. */
+let waited = false;
 const now = (): number => Date.now() / 1000;
 const machine = systemMachine(storeDir());
 const say = (line: string): void => void process.stderr.write(`fleetjobs: ${line}\n`);
@@ -66,6 +71,9 @@ const warn = (message: string): void => {
 };
 /** Exit 75 as the bash script gave it: the job left the queue because nobody waited for it. */
 const ABANDONED = 75;
+const TIMEOUT = 124;
+/** Jobs shorter than this end without a line about their time. */
+const QUIET_SECONDS = 10;
 
 // The client passes the job without an owner; this process becomes it.
 let job: Job = { ...parseJob(process.argv[2]!), owner: self() };
@@ -119,6 +127,9 @@ const attempts: Job["attempts"] = [];
 /** The remote exit that a local rerun is checked against. */
 let remoteExit: number | undefined;
 while (await takeSlot()) {
+  if (waited)
+    say(`started after ${duration(now() - job.submittedAt)} in queue, limit ${limitText(job.max)}`);
+  waited = false;
   if (job.where === "local") {
     const local = runLocal(job, machine, say);
     run = local;
@@ -265,12 +276,16 @@ async function takeSlot(): Promise<boolean> {
         `job ${job.id} is waiting because ${reason}${stays === undefined ? "" : `, and it stays on this machine because ${stays}`}. If your shell gives up, \`fj wait ${job.id}\` picks it up again; \`fj status\` lists the queue.`,
       );
     announced = true;
+    waited = true;
     await sleep(TICK_MS);
   }
 }
 
 async function finish(exit: number, attempts: Job["attempts"]): Promise<void> {
   const endedAt = now();
+  // A quick job prints nothing of its own, so a test run's stderr stays the command's stderr.
+  if (job.startedAt !== undefined && (endedAt - job.startedAt >= QUIET_SECONDS || exit === TIMEOUT))
+    say(`done in ${elapsedText(endedAt - job.startedAt, job.max)}`);
   job = { ...job, state: "done", endedAt, exit, attempts: [...job.attempts, ...attempts] };
   await writeJob(job);
   await withLock(async () => {

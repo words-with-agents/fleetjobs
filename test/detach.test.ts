@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -92,3 +92,23 @@ it("cancels the job when the client gets Ctrl-C", async () => {
   const [id] = await jobIds();
   expect(await wait(id!)).toBe(130);
 });
+
+it("says how long a queued job waited, and how much of its limit a job that timed out used", async () => {
+  const home = join(dir, "home");
+  const config = join(home, ".config/fleetjobs/config.json");
+  await mkdir(join(home, ".config/fleetjobs"), { recursive: true });
+  await writeFile(config, JSON.stringify({ local: { heavy: 0, idle: 0 } }));
+  Object.assign(process.env, { HOME: home, FLEETJOBS_NO_SCOPE: "1", FLEETJOBS_MAX: "2" });
+  try {
+    const client = fj(["sh", "-c", "sleep 30"]);
+    await sleep(1200);
+    await writeFile(config, JSON.stringify({ local: { heavy: 2 } }));
+    const { code, stderr } = await client.done;
+    expect(code).toBe(124);
+    expect(stderr).toMatch(/started after [1-9]s in queue, limit 2s/);
+    expect(stderr).toMatch(/done in \ds of 2s \(\d+%\)/);
+  } finally {
+    delete process.env.FLEETJOBS_NO_SCOPE;
+    delete process.env.FLEETJOBS_MAX;
+  }
+}, 20_000);
