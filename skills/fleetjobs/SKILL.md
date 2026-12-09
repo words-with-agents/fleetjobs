@@ -5,6 +5,8 @@ description: Use when you run a build, test, typecheck or lint that takes more t
 
 # Run builds and tests through fj
 
+`fj` is fleetjobs, not Forgejo's CLI: `fj version`, `fj auth` and `fj help` are not Forgejo commands here, and a command that isn't on PATH exits 127 at once.
+
 Many agents share one machine. `fj` puts your command in a queue and runs it where there is room, so you don't slow the others and they don't slow you. It returns the command's own exit code.
 
 1. Run the command as `fj <cmd>`, for example `fj pnpm test` or `fj pnpm build`. Output streams as the job runs. Add `--light` for a quick command such as lint or a single test file: `fj --light pnpm lint`.
