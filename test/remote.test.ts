@@ -412,6 +412,7 @@ describe("mirror eviction on a host", () => {
   const evict = (): void => {
     execFileSync(process.execPath, [join(import.meta.dirname, "../src/host.ts"), "evict"], {
       env: { ...process.env, HOME: join(hosts(), "h1") },
+      stdio: "inherit",
     });
   };
 
@@ -469,4 +470,65 @@ describe("mirror eviction on a host", () => {
     evict();
     expect([existsSync(running), existsSync(idle)]).toEqual([true, false]);
   });
+
+  it("keeps an old parent of a live nested mirror but not a similarly named neighbor", async () => {
+    const parent = await mirrorAt("app", 5 * 24 * HOUR);
+    const running = await mirrorAt("app/examples/demo", 4 * 24 * HOUR);
+    const neighbor = await mirrorAt("app-old", 4 * 24 * HOUR);
+    await mkdir(join(overflow(), "heavy-slot-1"));
+    await writeFile(join(overflow(), "heavy-slot-1", "pid"), String(process.pid));
+    await writeFile(join(overflow(), "heavy-slot-1", "mirror"), running);
+    evict();
+    expect([existsSync(parent), existsSync(running), existsSync(neighbor)]).toEqual([
+      true,
+      true,
+      false,
+    ]);
+  });
+
+  it("counts nested last use toward age, recency, and eviction order", async () => {
+    const parent = await mirrorAt("app", 5 * 24 * HOUR);
+    const fresh = await mirrorAt("app/examples/fresh", HOUR / 2);
+    const secondParent = await mirrorAt("other", 4 * 24 * HOUR);
+    const newer = await mirrorAt("other/example", 2 * HOUR);
+    const older = await mirrorAt("older", 5 * HOUR);
+
+    evict();
+    expect([existsSync(fresh), existsSync(newer), existsSync(older)]).toEqual([true, true, true]);
+
+    process.env.FLEETJOBS_HOST_KEEP_FREE_GB = "1000000";
+    evict();
+    expect([existsSync(parent), existsSync(fresh), existsSync(secondParent)]).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect(
+      (await log())
+        .trim()
+        .split("\n")
+        .map((line) => line.split(" ")[1]),
+    ).toEqual([`${older}:`, `${secondParent}:`]);
+  });
+
+  it.skipIf(process.getuid?.() === 0)(
+    "logs a failed deletion and evicts the next mirror",
+    async () => {
+      const blocked = await mirrorAt("blocked", 5 * 24 * HOUR);
+      const idle = await mirrorAt("idle", 4 * 24 * HOUR);
+      const readOnly = join(blocked, "read-only");
+      await mkdir(readOnly);
+      await writeFile(join(readOnly, "file"), "not removable by the worker");
+      await chmod(readOnly, 0o555);
+      try {
+        evict();
+        expect(existsSync(idle)).toBe(false);
+        const lines = await log();
+        expect(lines).toContain(`${blocked}: could not evict`);
+        expect(lines).toContain(`${idle}: unused for 3 days`);
+      } finally {
+        await chmod(readOnly, 0o755);
+      }
+    },
+  );
 });

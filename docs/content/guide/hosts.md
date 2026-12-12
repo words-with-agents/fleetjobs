@@ -51,7 +51,7 @@ A mirror keeps its `node_modules` between runs, so a host's disk fills with them
 - Under 30 GB of free disk, the least recently used mirrors go until there is 30 GB free again. A host may change the line with `FLEETJOBS_HOST_KEEP_FREE_GB`.
 - A mirror a slot runs in, and one used in the last hour, stays.
 
-A mirror is the first folder under `~/overflow/mirror` that holds a file. Each deletion is a line in `~/overflow/evicted.log`.
+Eviction starts with the first folder on each path under `~/overflow/mirror` that holds a file. If it contains nested mirrors, their last-use markers count too, and a live slot in any of them keeps the whole folder. Deletions and failures are logged in `~/overflow/evicted.log`.
 
 ## Exit codes of a host
 

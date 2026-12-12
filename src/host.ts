@@ -24,7 +24,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { availableParallelism, homedir, hostname } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const base = join(homedir(), "overflow");
@@ -146,7 +146,7 @@ function due(stamp: string, ms: number): boolean {
 // --- mirrors: ~/overflow/mirror<checkout path> ---
 
 /**
- * Each mirror with its last use, oldest first. A mirror is the first folder on a path under
+ * Each mirror with its last use, oldest last. A mirror is the first folder on a path under
  * ~/overflow/mirror that holds a file, so finding one reads only the folders above it. Its last
  * use is its marker's time, or the folder's own for a mirror that has none.
  */
@@ -154,13 +154,34 @@ function listMirrors(): { path: string; used: number }[] {
   const found: { path: string; used: number }[] = [];
   const visit = (dir: string): void => {
     const entries = readdirSync(dir, { withFileTypes: true });
-    if (entries.some((entry) => !entry.isDirectory())) {
+    if (dir !== mirrors && entries.some((entry) => !entry.isDirectory())) {
       const used = statSync(join(dir, USED), { throwIfNoEntry: false }) ?? statSync(dir);
       found.push({ path: dir, used: used.mtimeMs });
-    } else for (const entry of entries) visit(join(dir, entry.name));
+    } else for (const entry of entries) if (entry.isDirectory()) visit(join(dir, entry.name));
   };
   if (existsSync(mirrors)) visit(mirrors);
-  return found.sort((a, b) => a.used - b.used);
+  return found.sort((a, b) => b.used - a.used);
+}
+
+/** Only walk inside a candidate before deletion: it may contain another checkout's marker. */
+function latestMirrorUse(path: string): number {
+  let latest = 0;
+  const dirs = [path];
+  for (let dir = dirs.pop(); dir !== undefined; dir = dirs.pop()) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const child = join(dir, entry.name);
+      if (entry.isDirectory()) dirs.push(child);
+      else if (entry.name === USED && dir !== path && entry.isFile())
+        latest = Math.max(latest, statSync(child, { throwIfNoEntry: false })?.mtimeMs ?? 0);
+    }
+  }
+  const own = statSync(join(path, USED), { throwIfNoEntry: false }) ?? statSync(path);
+  return Math.max(latest, own.mtimeMs);
+}
+
+/** A recursive deletion must not include a live slot's checkout, even under a parent mirror. */
+function hasLiveMirror(path: string): boolean {
+  return slotMirrors().some((mirror) => mirror === path || mirror.startsWith(path + sep));
 }
 
 /**
@@ -189,30 +210,49 @@ function evict(): void {
   } catch {
     return; // another eviction took the lock first
   }
-  writeFileSync(join(lock, "pid"), String(process.pid));
-  const inUse = new Set(slotMirrors());
-  const now = Date.now();
-  for (const { path, used } of listMirrors()) {
-    const why =
-      now - used > 3 * 24 * HOUR
-        ? "unused for 3 days"
-        : freeDisk() < KEEP_FREE_GB * GB
-          ? `under ${KEEP_FREE_GB} GB free`
-          : undefined;
-    if (why === undefined) break;
-    if (inUse.has(path) || now - used < HOUR) continue;
-    rmSync(path, { recursive: true, force: true });
-    writeFileSync(join(base, "evicted.log"), `${new Date().toISOString()} ${path}: ${why}\n`, {
+  const log = (path: string, message: string): void =>
+    writeFileSync(join(base, "evicted.log"), `${new Date().toISOString()} ${path}: ${message}\n`, {
       flag: "a",
     });
-    for (let dir = dirname(path); dir !== mirrors; dir = dirname(dir))
+  try {
+    writeFileSync(join(lock, "pid"), String(process.pid));
+    const candidates = listMirrors();
+    for (let candidate = candidates.pop(); candidate !== undefined; candidate = candidates.pop()) {
+      const { path, used } = candidate;
+      const age = Date.now() - used;
+      if (age < HOUR) break;
+      const why =
+        age > 3 * 24 * HOUR
+          ? "unused for 3 days"
+          : freeDisk() < KEEP_FREE_GB * GB
+            ? `under ${KEEP_FREE_GB} GB free`
+            : undefined;
+      if (why === undefined) break;
       try {
-        rmdirSync(dir);
-      } catch {
-        break; // another mirror lives under it
+        if (hasLiveMirror(path)) continue;
+        const latest = latestMirrorUse(path);
+        if (latest > used) {
+          const index = candidates.findLastIndex((other) => other.used >= latest) + 1;
+          candidates.splice(index, 0, { path, used: latest });
+          continue;
+        }
+        if (hasLiveMirror(path)) continue;
+        rmSync(path, { recursive: true, force: true });
+      } catch (error) {
+        log(path, `could not evict: ${String(error)}`);
+        continue;
       }
+      log(path, why);
+      for (let dir = dirname(path); dir !== mirrors; dir = dirname(dir))
+        try {
+          rmdirSync(dir);
+        } catch {
+          break; // another mirror lives under it
+        }
+    }
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
   }
-  rmSync(lock, { recursive: true, force: true });
 }
 
 // --- slots: ~/overflow/heavy-slot-<i>/pid, as the bash heavy kept them, and the mirror in mirror ---
@@ -240,7 +280,8 @@ function running(pid: number): boolean {
 function stale(dir: string): boolean {
   const pid = holder(dir);
   if (pid !== undefined) return !running(pid);
-  return Date.now() - statSync(dir).mtimeMs > 60_000;
+  const stat = statSync(dir, { throwIfNoEntry: false });
+  return stat === undefined || Date.now() - stat.mtimeMs > 60_000;
 }
 
 function slotPids(): number[] {
