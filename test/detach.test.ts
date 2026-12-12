@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -45,6 +45,11 @@ async function jobIds(): Promise<string[]> {
   return readdir(join(dir, "store", "jobs")).catch(() => []);
 }
 
+async function jobStderr(): Promise<string> {
+  const [job] = await status();
+  return job === undefined ? "" : readFile(join(dir, "store", "jobs", job.id, "stderr"), "utf8");
+}
+
 async function until(check: () => Promise<boolean>): Promise<void> {
   for (let i = 0; i < 100 && !(await check()); i++) await sleep(50);
 }
@@ -52,6 +57,11 @@ async function until(check: () => Promise<boolean>): Promise<void> {
 it("runs a command and returns its exit code, stdout and stderr apart", async () => {
   const { code, stdout, stderr } = await fj(["sh", "-c", "echo out; echo err >&2; exit 3"]).done;
   expect({ code, stdout, stderr }).toEqual({ code: 3, stdout: "out\n", stderr: "err\n" });
+});
+
+it("keeps stderr quiet when a short command exits with 124 on its own", async () => {
+  expect((await fj(["sh", "-c", "exit 124"]).done).code).toBe(124);
+  expect(await jobStderr()).toBe("");
 });
 
 it("returns the exit code to wait after the submitting client was killed with TERM", async () => {
@@ -98,16 +108,21 @@ it("says how long a queued job waited, and how much of its limit a job that time
   const config = join(home, ".config/fleetjobs/config.json");
   await mkdir(join(home, ".config/fleetjobs"), { recursive: true });
   await writeFile(config, JSON.stringify({ local: { heavy: 0, idle: 0 } }));
+  const previousHome = process.env.HOME;
   Object.assign(process.env, { HOME: home, FLEETJOBS_NO_SCOPE: "1", FLEETJOBS_MAX: "2" });
   try {
     const client = fj(["sh", "-c", "sleep 30"]);
-    await sleep(1200);
+    await until(async () => (await jobStderr()).includes("is waiting because"));
+    expect(await jobStderr()).toContain("is waiting because");
     await writeFile(config, JSON.stringify({ local: { heavy: 2 } }));
-    const { code, stderr } = await client.done;
+    const { code } = await client.done;
     expect(code).toBe(124);
-    expect(stderr).toMatch(/started after [1-9]s in queue, limit 2s/);
-    expect(stderr).toMatch(/done in \ds of 2s \(\d+%\)/);
+    const stderr = await jobStderr();
+    expect(stderr).toMatch(/started after (?:\d+m)?\d+s in queue, limit 2s/);
+    expect(stderr).toMatch(/done in (?:\d+m)?\d+s of 2s \(\d+%\)/);
   } finally {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
     delete process.env.FLEETJOBS_NO_SCOPE;
     delete process.env.FLEETJOBS_MAX;
   }

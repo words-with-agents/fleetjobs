@@ -50,7 +50,7 @@ icon: i-lucide-file-json
 | `state` | `"queued"`, `"running"` or `"done"` | Where the job is |
 | `submittedAt` | number | When it was queued |
 | `startedAt`, `endedAt` | number, optional | When it started and ended |
-| `commandStartedAt` | number, optional | When the command began, after the copy to a host; the time limit counts from here |
+| `commandStartedAt` | number, optional | When the active command attempt began; absent during transfers and between attempts |
 | `where` | string, optional | `"local"` or a host name |
 | `slot` | string, optional | The local slot, such as `heavy-1` or `light-1` |
 | `exit` | number, optional | The exit code, once done |

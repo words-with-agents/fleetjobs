@@ -90,9 +90,9 @@ describe("time against the limit", () => {
     )) as typeof process.stdout.write;
     try {
       const id = await submit(["sleep", "30"], { cwd: dir });
-      await until(async () => (await status()).some((job) => job.state === "running"));
+      await until(async () => (await status()).some((job) => job.commandStartedAt !== undefined));
       expect(await main(["status"])).toBe(0);
-      expect(text).toMatch(new RegExp(`${id}  running\\s+\\ds of 20m`));
+      expect(text).toMatch(new RegExp(`${id}  running\\s+\\d+s of 20m`));
       await cancel(id);
     } finally {
       process.stdout.write = stdout;

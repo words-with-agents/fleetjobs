@@ -2,7 +2,7 @@
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { createOut, failure, FailureError, readerFlags, type Out, type Renderer } from "readerly";
-import { limitText, refusal } from "./local.ts";
+import { duration, limitText, refusal } from "./local.ts";
 import { cancelJob, follow, listJobs, submitJob } from "./jobs.ts";
 import { defaultLogFiles, readLogs } from "./log.ts";
 import { REPLAY_SCHEMA, replay, replayText } from "./replay.ts";
@@ -213,7 +213,6 @@ function showStatus(out: Out, jobs: Job[]): number {
   const lines = jobs.map((job) => {
     const since = job.endedAt ?? job.startedAt ?? job.submittedAt;
     const state = job.state === "done" ? `exit ${job.exit}` : job.state;
-    // The limit counts from the command's start, so a job still copying to a host shows no share.
     const against =
       job.state === "running" && job.max > 0 && job.commandStartedAt !== undefined
         ? `${duration(now - job.commandStartedAt)} of ${limitText(job.max)}`
@@ -248,11 +247,6 @@ function replayCommand(
   out.set(report);
   out.write(replayText(report));
   return out.end({ summary: `in ${report.parsed.jobs} jobs under ${policy}` });
-}
-
-function duration(seconds: number): string {
-  const s = Math.round(seconds);
-  return s >= 60 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s` : `${s}s`;
 }
 
 /** `--json` prints fleetjobs' own document, or readerly's failure document. */

@@ -71,7 +71,6 @@ const warn = (message: string): void => {
 };
 /** Exit 75 as the bash script gave it: the job left the queue because nobody waited for it. */
 const ABANDONED = 75;
-const TIMEOUT = 124;
 /** Jobs shorter than this end without a line about their time. */
 const QUIET_SECONDS = 10;
 
@@ -125,21 +124,35 @@ try {
 let exit = CANCELLED;
 /** Seconds the last command ran, the span `FLEETJOBS_MAX` limits. */
 let ran: number | undefined;
+let timedOut = false;
+let queuedAt = job.submittedAt;
+let timingWrite = Promise.resolve();
+function commandTiming(startedAt: number | undefined): Promise<void> {
+  const { commandStartedAt: _previous, ...rest } = job;
+  const record = startedAt === undefined ? rest : { ...rest, commandStartedAt: startedAt };
+  job = record;
+  timingWrite = timingWrite.then(() => writeJob(record));
+  void timingWrite.catch(() => {});
+  return timingWrite;
+}
 const attempts: Job["attempts"] = [];
 /** The remote exit that a local rerun is checked against. */
 let remoteExit: number | undefined;
 while (await takeSlot()) {
   if (waited)
-    say(`started after ${duration(now() - job.submittedAt)} in queue, limit ${limitText(job.max)}`);
+    say(
+      `started after ${duration(job.startedAt! - queuedAt)} in queue, limit ${limitText(job.max)}`,
+    );
   waited = false;
   if (job.where === "local") {
-    const local = runLocal(job, machine, say);
+    const local = runLocal(job, machine, say, commandTiming);
     run = local;
     if (cancelled) local.stop();
     const result = await local.done;
     exit = result.exit;
     attempts.push(...result.attempts);
     ran = result.attempts.at(-1)?.seconds;
+    timedOut = result.timedOut;
     if (remoteExit !== undefined && exit !== CANCELLED) {
       const disagreed = await recordConfirmation(trustId, remoteExit, exit, now());
       if (disagreed)
@@ -159,10 +172,7 @@ while (await takeSlot()) {
       stderr: (chunk) => void process.stderr.write(chunk),
     },
     say,
-    onRun: () => {
-      job = { ...job, commandStartedAt: now() };
-      void writeJob(job);
-    },
+    onRun: commandTiming,
   });
   run = far;
   if (cancelled) far.stop();
@@ -170,6 +180,7 @@ while (await takeSlot()) {
   exit = result.exit;
   attempts.push(result.attempt);
   ran = result.ran;
+  timedOut = result.attempt.why === "timeout";
   if (cancelled) break;
   if (result.rerun === "not started") {
     await rest(storeDir(), host, `it did not start a job (exit ${result.exit})`, now());
@@ -192,6 +203,7 @@ while (await takeSlot()) {
     );
     job = { ...requeued(job), remote: "never", class: again };
   }
+  queuedAt = now();
   await writeJob(job);
 }
 await finish(exit, attempts);
@@ -204,7 +216,7 @@ async function takeSlot(): Promise<boolean> {
     say(
       `dev servers and watchers run outside the queue (limit ${job.max}s, FLEETJOBS_MAX=0 for none).`,
     );
-    job = { ...job, state: "running", startedAt: now(), commandStartedAt: now(), where: "local" };
+    job = { ...job, state: "running", startedAt: now(), where: "local" };
     await writeJob(job);
     return true;
   }
@@ -272,7 +284,6 @@ async function takeSlot(): Promise<boolean> {
         ...job,
         state: "running",
         startedAt: now(),
-        ...(decision.start === "local" ? { commandStartedAt: now() } : {}),
         where: decision.start,
         ...(decision.slot === undefined ? {} : { slot: decision.slot }),
       };
@@ -293,7 +304,7 @@ async function takeSlot(): Promise<boolean> {
 async function finish(exit: number, attempts: Job["attempts"]): Promise<void> {
   const endedAt = now();
   // A quick job prints nothing of its own, so a test run's stderr stays the command's stderr.
-  if (ran !== undefined && (ran >= QUIET_SECONDS || exit === TIMEOUT))
+  if (ran !== undefined && (ran >= QUIET_SECONDS || timedOut))
     say(`done in ${elapsedText(ran, job.max)}`);
   job = { ...job, state: "done", endedAt, exit, attempts: [...job.attempts, ...attempts] };
   await writeJob(job);

@@ -81,18 +81,12 @@ function mirrorOf(j: Job): Mirror {
   return m;
 }
 
-/** A transport whose copy in and copy back take `ms` each, as over a slow link. */
-function slowTransport(inner: Transport, ms: number): Transport {
-  const later = <T>(work: Promise<T>): Promise<T> =>
-    work.then((value) => sleep(ms).then(() => value));
-  return {
-    ...inner,
-    sync: (h, m) => later(inner.sync(h, m)),
-    fetch: (h, m) => later(inner.fetch(h, m)),
-  };
-}
-
-async function runOn(argv: string[], fields: Partial<Job> = {}, slow = 0) {
+async function runOn(
+  argv: string[],
+  fields: Partial<Job> = {},
+  transport: Transport = localTransport(hosts()),
+  onRun?: NonNullable<Parameters<typeof runRemote>[0]["onRun"]>,
+) {
   const j = job({ argv, ...fields });
   let stdout = "";
   let stderr = "";
@@ -101,12 +95,13 @@ async function runOn(argv: string[], fields: Partial<Job> = {}, slow = 0) {
     job: j,
     host: host(),
     mirror: mirrorOf(j),
-    transport: slowTransport(localTransport(hosts()), slow),
+    transport,
     out: {
       stdout: (chunk) => void (stdout += Buffer.from(chunk).toString()),
       stderr: (chunk) => void (stderr += Buffer.from(chunk).toString()),
     },
     say: (line) => void (stderr += `fleetjobs: ${line}\n`),
+    ...(onRun === undefined ? {} : { onRun }),
   }).done;
   return { ...result, stdout, stderr };
 }
@@ -148,7 +143,31 @@ describe("a run on a host", () => {
   });
 
   it("times the command alone, so copy in and copy back stay out of its share of the limit", async () => {
-    const result = await runOn(["sh", "-c", "true"], { max: 1 }, 700);
+    let active = false;
+    const result = await runOn(
+      ["sh", "-c", "true"],
+      { max: 1 },
+      {
+        ...localTransport(hosts()),
+        sync: async () => {
+          expect(active).toBe(false);
+          await sleep(700);
+        },
+        run: async () => {
+          expect(active).toBe(true);
+          return { started: true, exit: 0 };
+        },
+        fetch: async () => {
+          expect(active).toBe(false);
+          await sleep(700);
+          return { ok: true, files: 0 };
+        },
+      },
+      async (startedAt) => {
+        if (startedAt === undefined) await sleep(10);
+        active = startedAt !== undefined;
+      },
+    );
     expect(result.exit).toBe(0);
     expect(result.attempt.seconds).toBeGreaterThan(1.3);
     expect(result.ran).toBeLessThan(0.5);

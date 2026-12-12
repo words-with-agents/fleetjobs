@@ -366,8 +366,8 @@ export function runRemote(run: {
   transport: Transport;
   out: Sinks;
   say: (line: string) => void;
-  /** Called when the command starts, after the copy in. */
-  onRun?: () => void;
+  /** Sets the budget clock after copy-in and clears it before copy-back. */
+  onRun?: (startedAt: number | undefined) => Promise<void>;
 }): RemoteRun {
   const { store, job, host: h, mirror, transport, out, say, onRun } = run;
   const controller = new AbortController();
@@ -392,8 +392,8 @@ export function runRemote(run: {
       return { exit: 208, attempt: attempt(208, "copy failed"), rerun: "not started" };
     }
     await writeAtomic(syncFile(store, h.name), String((Date.now() - started) / 1000));
-    onRun?.();
     const ranAt = Date.now();
+    void onRun?.(ranAt / 1000);
     let timedOut = false;
     const limit =
       job.max > 0
@@ -405,6 +405,7 @@ export function runRemote(run: {
     const result = await transport.run(h, mirror, job.argv, out, controller.signal, job.env);
     clearTimeout(limit);
     const ran = (Date.now() - ranAt) / 1000;
+    await onRun?.(undefined);
     const rerun = stopped ? undefined : rerunFor(result.started, result.exit);
     if (rerun !== undefined)
       return { exit: result.exit, attempt: attempt(result.exit, rerun), rerun, ran };

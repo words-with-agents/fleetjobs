@@ -24,7 +24,7 @@ export interface Job {
   state: "queued" | "running" | "done";
   submittedAt: number;
   startedAt?: number;
-  /** When the command itself started, the clock `max` runs on; on a host it is after the copy in. */
+  /** Start of the active command attempt, while its time budget is in use. */
   commandStartedAt?: number;
   endedAt?: number;
   where?: string;
