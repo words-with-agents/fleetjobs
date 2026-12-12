@@ -9,7 +9,10 @@ import {
   admit,
   CANCELLED,
   classify,
+  duration,
+  elapsedText,
   isServer,
+  limitText,
   localState,
   readLocalConfig,
   runLocal,
@@ -53,6 +56,8 @@ const TICK_MS = 500;
 /** How long finished jobs in the log stay the basis of usage and classes before it is read again. */
 const LOG_READ_SECONDS = 10;
 
+/** Set once the waiting line was printed, so only a job that queued says when it started. */
+let waited = false;
 const now = (): number => Date.now() / 1000;
 const machine = systemMachine(storeDir());
 const say = (line: string): void => void process.stderr.write(`fleetjobs: ${line}\n`);
@@ -65,6 +70,8 @@ const warn = (message: string): void => {
 };
 /** Exit 75 as the bash script gave it: the job left the queue because nobody waited for it. */
 const ABANDONED = 75;
+/** Jobs shorter than this end without a line about their time. */
+const QUIET_SECONDS = 10;
 
 // The client passes the job without an owner; this process becomes it.
 let job: Job = { ...parseJob(process.argv[2]!), owner: self() };
@@ -114,17 +121,37 @@ try {
 }
 
 let exit = CANCELLED;
+/** Seconds the last command ran, the span `FLEETJOBS_MAX` limits. */
+let ran: number | undefined;
+let timedOut = false;
+let queuedAt = job.submittedAt;
+let timingWrite = Promise.resolve();
+function commandTiming(startedAt: number | undefined): Promise<void> {
+  const { commandStartedAt: _previous, ...rest } = job;
+  const record = startedAt === undefined ? rest : { ...rest, commandStartedAt: startedAt };
+  job = record;
+  // Status is best-effort: a failed timing write must not block copy-back or job completion.
+  timingWrite = timingWrite.then(() => writeJob(record)).catch(() => undefined);
+  return timingWrite;
+}
 const attempts: Job["attempts"] = [];
 /** The remote exit that a local rerun is checked against. */
 let remoteExit: number | undefined;
 while (await takeSlot()) {
+  if (waited)
+    say(
+      `started after ${duration(job.startedAt! - queuedAt)} in queue, limit ${limitText(job.max)}`,
+    );
+  waited = false;
   if (job.where === "local") {
-    const local = runLocal(job, machine, say);
+    const local = runLocal(job, machine, say, commandTiming);
     run = local;
     if (cancelled) local.stop();
     const result = await local.done;
     exit = result.exit;
     attempts.push(...result.attempts);
+    ran = result.attempts.at(-1)?.seconds;
+    timedOut = result.timedOut;
     if (remoteExit !== undefined && exit !== CANCELLED) {
       const disagreed = await recordConfirmation(trustId, remoteExit, exit, now());
       if (disagreed)
@@ -144,12 +171,15 @@ while (await takeSlot()) {
       stderr: (chunk) => void process.stderr.write(chunk),
     },
     say,
+    onRun: commandTiming,
   });
   run = far;
   if (cancelled) far.stop();
   const result = await far.done;
   exit = result.exit;
   attempts.push(result.attempt);
+  ran = result.ran;
+  timedOut = result.attempt.why === "timeout";
   if (cancelled) break;
   if (result.rerun === "not started") {
     await rest(storeDir(), host, `it did not start a job (exit ${result.exit})`, now());
@@ -172,6 +202,7 @@ while (await takeSlot()) {
     );
     job = { ...requeued(job), remote: "never", class: again };
   }
+  queuedAt = now();
   await writeJob(job);
 }
 await finish(exit, attempts);
@@ -264,12 +295,16 @@ async function takeSlot(): Promise<boolean> {
         `job ${job.id} is waiting because ${reason}${stays === undefined ? "" : `, and it stays on this machine because ${stays}`}. If your shell gives up, \`fj wait ${job.id}\` picks it up again; \`fj status\` lists the queue.`,
       );
     announced = true;
+    waited = true;
     await sleep(TICK_MS);
   }
 }
 
 async function finish(exit: number, attempts: Job["attempts"]): Promise<void> {
   const endedAt = now();
+  // A quick job prints nothing of its own, so a test run's stderr stays the command's stderr.
+  if (ran !== undefined && (ran >= QUIET_SECONDS || timedOut))
+    say(`done in ${elapsedText(ran, job.max)}`);
   job = { ...job, state: "done", endedAt, exit, attempts: [...job.attempts, ...attempts] };
   await endJob(job);
   await pruneJobs(endedAt);
@@ -278,6 +313,6 @@ async function finish(exit: number, attempts: Job["attempts"]): Promise<void> {
 
 /** The record of a job that goes back to the queue after an attempt elsewhere. */
 function requeued(from: Job): Job {
-  const { startedAt: _started, where: _where, slot: _slot, ...rest } = from;
+  const { startedAt: _started, commandStartedAt: _ran, where: _where, slot: _slot, ...rest } = from;
   return { ...rest, state: "queued" };
 }

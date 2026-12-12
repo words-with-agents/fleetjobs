@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { setTimeout as sleep } from "node:timers/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { cancel, status, submit, wait } from "../src/index.ts";
@@ -80,7 +81,12 @@ function mirrorOf(j: Job): Mirror {
   return m;
 }
 
-async function runOn(argv: string[], fields: Partial<Job> = {}) {
+async function runOn(
+  argv: string[],
+  fields: Partial<Job> = {},
+  transport: Transport = localTransport(hosts()),
+  onRun?: NonNullable<Parameters<typeof runRemote>[0]["onRun"]>,
+) {
   const j = job({ argv, ...fields });
   let stdout = "";
   let stderr = "";
@@ -89,12 +95,13 @@ async function runOn(argv: string[], fields: Partial<Job> = {}) {
     job: j,
     host: host(),
     mirror: mirrorOf(j),
-    transport: localTransport(hosts()),
+    transport,
     out: {
       stdout: (chunk) => void (stdout += Buffer.from(chunk).toString()),
       stderr: (chunk) => void (stderr += Buffer.from(chunk).toString()),
     },
     say: (line) => void (stderr += `fleetjobs: ${line}\n`),
+    ...(onRun === undefined ? {} : { onRun }),
   }).done;
   return { ...result, stdout, stderr };
 }
@@ -133,6 +140,37 @@ describe("a run on a host", () => {
       env: { VITEHUB_HOST: "cloudflare" },
     });
     expect(result.stdout).toBe(`cloudflare ${join(hosts(), "h1")}\n`);
+  });
+
+  it("times the command alone, so copy in and copy back stay out of its share of the limit", async () => {
+    let active = false;
+    const result = await runOn(
+      ["sh", "-c", "true"],
+      { max: 1 },
+      {
+        ...localTransport(hosts()),
+        sync: async () => {
+          expect(active).toBe(false);
+          await sleep(700);
+        },
+        run: async () => {
+          expect(active).toBe(true);
+          return { started: true, exit: 0 };
+        },
+        fetch: async () => {
+          expect(active).toBe(false);
+          await sleep(700);
+          return { ok: true, files: 0 };
+        },
+      },
+      async (startedAt) => {
+        if (startedAt === undefined) await sleep(10);
+        active = startedAt !== undefined;
+      },
+    );
+    expect(result.exit).toBe(0);
+    expect(result.attempt.seconds).toBeGreaterThan(1.3);
+    expect(result.ran).toBeLessThan(0.5);
   });
 
   it("returns a failing job's exit code", async () => {

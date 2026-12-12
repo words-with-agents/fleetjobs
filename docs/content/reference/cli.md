@@ -51,7 +51,7 @@ Stops the job and waits for its record to be done.
 
 ### `fj status [--json]`
 
-Lists the queued and running jobs and the ones that ended in the last 10 minutes, one per line: id, state or `exit <code>`, time in that state, lane, folder and command. With `--json` it prints `fleetjobs/status@1`, which holds the [job records](/reference/job).
+Lists the queued and running jobs and the ones that ended in the last 10 minutes, one per line: id, state or `exit <code>`, time in that state (a running job shows the time its command has run against its limit, as `3m10s of 20m`), lane, folder and command. With `--json` it prints `fleetjobs/status@1`, which holds the [job records](/reference/job).
 
 ### `fj night`
 
