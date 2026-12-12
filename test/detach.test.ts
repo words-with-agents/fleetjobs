@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { settle } from "./settle.ts";
 import { cancel, status, submit, wait } from "../src/index.ts";
+import { JOB_SCHEMA, type Job } from "../src/schema.ts";
+import { ensureStore, jobDir, readJob, self } from "../src/store.ts";
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 let dir: string;
@@ -62,6 +64,62 @@ it("runs a command and returns its exit code, stdout and stderr apart", async ()
 it("keeps stderr quiet when a short command exits with 124 on its own", async () => {
   expect((await fj(["sh", "-c", "exit 124"]).done).code).toBe(124);
   expect(await jobStderr()).toBe("");
+});
+
+it("records the command's result after a transient timing write failure", async () => {
+  const job: Job = {
+    schema: JOB_SCHEMA,
+    id: "timing",
+    key: "timing",
+    cwd: dir,
+    argv: ["sh", "-c", "exit 7", "watch"],
+    lane: "heavy",
+    class: "normal",
+    worktree: dir,
+    max: 0,
+    remote: "never",
+    state: "queued",
+    submittedAt: Date.now() / 1000,
+    owner: self(),
+    attempts: [],
+  };
+  await ensureStore();
+  await mkdir(jobDir(job.id));
+  const injectFailure = `
+    import { readFileSync, writeFileSync } from 'node:fs';
+    import fs from 'node:fs/promises';
+    import { syncBuiltinESMExports } from 'node:module';
+    const rename = fs.rename;
+    let failed = false;
+    fs.rename = async (from, to) => {
+      if (to.endsWith('/job.json')) {
+        const record = JSON.parse(readFileSync(from));
+        if (record.commandStartedAt !== undefined) {
+          failed = true;
+          writeFileSync('timing-failed', 'yes');
+          throw Object.assign(new Error('transient write failure'), { code: 'EIO' });
+        }
+        if (failed && record.state === 'running') writeFileSync('timing-cleared', 'yes');
+      }
+      await rename(from, to);
+    };
+    syncBuiltinESMExports();
+  `;
+  const supervisor = fileURLToPath(new URL("../src/supervisor.ts", import.meta.url));
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      `data:text/javascript,${encodeURIComponent(injectFailure)}`,
+      supervisor,
+      JSON.stringify(job),
+    ],
+    { cwd: dir, env: { ...process.env, FLEETJOBS_NO_SCOPE: "1" }, stdio: "ignore", timeout: 5000 },
+  );
+  expect(await readFile(join(dir, "timing-failed"), "utf8")).toBe("yes");
+  expect(await readJob(job.id)).toMatchObject({ state: "done", exit: 7 });
+  expect(await readFile(join(dir, "timing-cleared"), "utf8")).toBe("yes");
+  expect(child.status).toBe(0);
 });
 
 it("returns the exit code to wait after the submitting client was killed with TERM", async () => {

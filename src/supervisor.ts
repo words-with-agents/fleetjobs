@@ -131,8 +131,8 @@ function commandTiming(startedAt: number | undefined): Promise<void> {
   const { commandStartedAt: _previous, ...rest } = job;
   const record = startedAt === undefined ? rest : { ...rest, commandStartedAt: startedAt };
   job = record;
-  timingWrite = timingWrite.then(() => writeJob(record));
-  void timingWrite.catch(() => {});
+  // Status is best-effort: a failed timing write must not block copy-back or job completion.
+  timingWrite = timingWrite.then(() => writeJob(record)).catch(() => undefined);
   return timingWrite;
 }
 const attempts: Job["attempts"] = [];
