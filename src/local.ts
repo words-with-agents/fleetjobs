@@ -6,7 +6,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { accessSync, constants as fsConstants, readFileSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Job, QueueState } from "./schema.ts";
 import { words } from "./remote.ts";
@@ -49,18 +49,20 @@ export function systemMachine(storeDir: string): Machine {
   };
 }
 
+function isExecutable(file: string): boolean {
+  try {
+    accessSync(file, fsConstants.X_OK);
+    return true;
+  } catch {
+    return false; // not here
+  }
+}
+
 function onPath(name: string, path: string): string | undefined {
   return path
     .split(delimiter)
     .map((dir) => join(dir, name))
-    .find((file) => {
-      try {
-        accessSync(file, fsConstants.X_OK);
-        return true;
-      } catch {
-        return false; // not here
-      }
-    });
+    .find(isExecutable);
 }
 
 const GB = 1024 * 1024;
@@ -237,6 +239,29 @@ export function refusal(argv: readonly string[], env: NodeJS.ProcessEnv): string
   )
     return "pnpm store prune is not a queued job. slimbook-ttl2.timer prunes both stores daily at 04:30 (and slimbook-disk-guard2 at 92% disk); see the fleet skill's references/slimbook-disk.md.";
   return undefined;
+}
+
+const FORGEJO_WORDS = new Set(["version", "auth", "help", "repo", "pr", "issue", "login"]);
+
+/**
+ * A command that is neither a file nor on PATH would wait for a slot and then exit 127. Jobs are
+ * spawned without a shell, so builtins don't count. FLEETJOBS_REMOTE=1 lets a command that only a
+ * host has go through.
+ */
+export function notFound(
+  argv: readonly string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): string | undefined {
+  const name = argv[0];
+  if (name === undefined || env.FLEETJOBS_REMOTE === "1") return undefined;
+  if (
+    name.includes("/")
+      ? isExecutable(resolve(cwd, name))
+      : onPath(name, env.PATH ?? "") !== undefined
+  )
+    return undefined;
+  return `fj: ${name}: command not found${FORGEJO_WORDS.has(name) ? ". fj here is fleetjobs, not the Forgejo CLI." : ""}`;
 }
 
 // --- running one job here ---

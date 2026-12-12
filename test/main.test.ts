@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { refusal } from "../src/local.ts";
+import { notFound, refusal } from "../src/local.ts";
 import { main } from "../src/main.ts";
 
 it("fails a command that is not built yet", async () => {
@@ -61,5 +61,32 @@ describe("refused commands", () => {
   it("lets the maintenance timer through", () => {
     expect(refusal(["pnpm", "store", "prune"], { FLEETJOBS_MAINTENANCE: "1" })).toBeUndefined();
     expect(refusal(["pnpm", "store", "status"], {})).toBeUndefined();
+  });
+});
+
+describe("commands that do not exist", () => {
+  it("names the Forgejo CLI for its subcommands", () => {
+    expect(notFound(["version"], "/", { PATH: "/usr/bin:/bin" })).toBe(
+      "fj: version: command not found. fj here is fleetjobs, not the Forgejo CLI.",
+    );
+    expect(notFound(["nope-xyz"], "/", { PATH: "/usr/bin:/bin" })).toBe(
+      "fj: nope-xyz: command not found",
+    );
+  });
+
+  it("lets commands on PATH, executable paths and remote runs through", () => {
+    expect(notFound(["sh", "-c", "true"], "/", { PATH: "/usr/bin:/bin" })).toBeUndefined();
+    expect(notFound(["./sh"], "/bin", { PATH: "" })).toBeUndefined();
+    expect(notFound(["nope-xyz"], "/", { PATH: "", FLEETJOBS_REMOTE: "1" })).toBeUndefined();
+  });
+
+  it("exits 127 without queueing", async () => {
+    const stderr = process.stderr.write.bind(process.stderr);
+    process.stderr.write = (() => true) as typeof process.stderr.write;
+    try {
+      expect(await main(["auth", "list"])).toBe(127);
+    } finally {
+      process.stderr.write = stderr;
+    }
   });
 });
