@@ -1,4 +1,11 @@
-import type { Decision, Job, Policy, QueueState } from "./schema.ts";
+import type {
+  Decision,
+  Job,
+  PlacementOption,
+  PlacementReason,
+  Policy,
+  QueueState,
+} from "./schema.ts";
 
 /** Local slot names. heavy-3 opens only while Slimbook is idle, light-2 while the light lane has room. */
 export const SLOTS = {
@@ -23,6 +30,10 @@ const heavySlots = new Set<string>([...SLOTS.heavy, SLOTS.idle]);
  * Times in the state are epoch milliseconds; `usage` and estimates are seconds.
  */
 export function schedule(state: QueueState, policy: Policy): Decision[] {
+  return run(state, policy);
+}
+
+function run(state: QueueState, policy: Policy, trace?: PlacementReason[]): Decision[] {
   const free = freeLocalSlots(state);
   const order = (lane: Job["lane"]) =>
     state.queued
@@ -36,9 +47,36 @@ export function schedule(state: QueueState, policy: Policy): Decision[] {
   return policy === "bash"
     ? [...bashLight(state, light, free), ...bashHeavy(state, heavy, free, light.length > 0)]
     : [
-        ...earliestLight(state, light, free),
-        ...earliestHeavy(state, heavy, free, light.length > 0),
+        ...earliestLight(state, light, free, trace),
+        ...earliestHeavy(state, heavy, free, light.length > 0, trace),
       ];
+}
+
+/** The default policy's decisions and the alternatives in the same job order. */
+export function explainSchedule(state: QueueState): {
+  decisions: Decision[];
+  reasons: PlacementReason[];
+} {
+  const reasons: PlacementReason[] = [];
+  return { decisions: run(state, "default", reasons), reasons };
+}
+
+function recordPlacement(
+  trace: PlacementReason[],
+  job: Job,
+  state: QueueState,
+  short: string | undefined,
+): PlacementReason {
+  const reason: PlacementReason = {
+    id: job.id,
+    estimate: job.estimate ?? UNKNOWN_ESTIMATE,
+    estimateAssumed: job.estimate === undefined,
+    options: [],
+  };
+  if (short !== undefined)
+    reason.memory = { needKb: needGb(job.lane) * GB, availableKb: state.local.memAvailableKb };
+  trace.push(reason);
+  return reason;
 }
 
 function seconds(ms: number): number {
@@ -73,10 +111,11 @@ function isLocalHeavy(job: Job): boolean {
   return job.where === "local" && job.slot !== undefined && heavySlots.has(job.slot);
 }
 
+const needGb = (lane: Job["lane"]) => (lane === "light" ? 2 : 4);
+
 function memoryShort(state: QueueState, lane: Job["lane"]): string | undefined {
-  const need = lane === "light" ? 2 : 4;
-  return state.local.memAvailableKb < need * GB
-    ? `less than ${need} GB of memory is free`
+  return state.local.memAvailableKb < needGb(lane) * GB
+    ? `less than ${needGb(lane)} GB of memory is free`
     : undefined;
 }
 
@@ -166,14 +205,7 @@ function bashHeavy(
 }
 
 /** A place a job can run and when it frees, in epoch milliseconds. */
-interface Place {
-  where: string;
-  slot?: string;
-  freeAt: number;
-  /** Seconds added to every job here (the copy to a host). */
-  overhead: number;
-  speed: number;
-}
+type Place = Omit<PlacementOption, "finishAt">;
 
 /** When a running job should end: its estimate, or as long again as it has run once past it. */
 function expectedEnd(job: Job, now: number): number {
@@ -215,13 +247,22 @@ function hostPlaces(state: QueueState): Place[] {
  * is busy the job waits for it and holds it, so a later job can't take it first; a later job may
  * still start at once somewhere else. A place taken now leaves `lists`.
  */
-function place(job: Job, places: Place[], lists: Place[][], now: number): Decision {
+function place(
+  job: Job,
+  places: Place[],
+  lists: Place[][],
+  now: number,
+  reason?: PlacementReason,
+): Decision {
   const estimate = job.estimate ?? UNKNOWN_ESTIMATE;
   let best: { place: Place; finishAt: number } | undefined;
   for (const p of places) {
     const finishAt = p.freeAt + (p.overhead + estimate / p.speed) * 1000;
+    reason?.options.push({ ...p, finishAt });
     if (best === undefined || finishAt < best.finishAt) best = { place: p, finishAt };
   }
+  // A stable sort keeps the order `best` breaks ties in, so the first option is the chosen one.
+  reason?.options.sort((a, b) => a.finishAt - b.finishAt);
   // Every place went to jobs that start in this round.
   if (best === undefined) return { id: job.id, wait: "every slot just went to another job" };
   const { place: p, finishAt } = best;
@@ -233,15 +274,21 @@ function place(job: Job, places: Place[], lists: Place[][], now: number): Decisi
   return { id: job.id, start: p.where, ...(p.slot ? { slot: p.slot } : {}), finishAt };
 }
 
-function earliestLight(state: QueueState, waiters: Job[], free: Set<string>): Decision[] {
+function earliestLight(
+  state: QueueState,
+  waiters: Job[],
+  free: Set<string>,
+  trace?: PlacementReason[],
+): Decision[] {
   const short = memoryShort(state, "light");
   const local = localPlaces(state, [
     SLOTS.light,
     ...(state.local.lightRoom ? [SLOTS.lightExtra] : []),
   ]);
   return waiters.map((job) => {
+    const reason = trace && recordPlacement(trace, job, state, short);
     if (short !== undefined) return { id: job.id, wait: short };
-    const decision = place(job, local, [local], state.now);
+    const decision = place(job, local, [local], state.now, reason);
     if ("slot" in decision && decision.slot !== undefined) free.delete(decision.slot);
     return decision;
   });
@@ -252,6 +299,7 @@ function earliestHeavy(
   waiters: Job[],
   free: Set<string>,
   lightWaiting: boolean,
+  trace?: PlacementReason[],
 ): Decision[] {
   const short = memoryShort(state, "heavy");
   const local = localPlaces(state, [...SLOTS.heavy, ...(state.local.idle ? [SLOTS.idle] : [])]);
@@ -265,8 +313,9 @@ function earliestHeavy(
       ...(job.remote === "never" ? [] : remote),
       ...(short === undefined && job.class === "short" ? borrow : []),
     ];
+    const reason = trace && recordPlacement(trace, job, state, short);
     return places.length === 0 && short !== undefined
       ? { id: job.id, wait: short }
-      : place(job, places, lists, state.now);
+      : place(job, places, lists, state.now, reason);
   });
 }
