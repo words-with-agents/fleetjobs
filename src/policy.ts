@@ -1,4 +1,4 @@
-import type { Decision, Job, Policy, QueueState } from "./schema.ts";
+import type { Decision, Job, QueueState } from "./schema.ts";
 
 /** Local slot names. heavy-3 opens only while Slimbook is idle, light-2 while the light lane has room. */
 export const SLOTS = {
@@ -10,8 +10,6 @@ export const SLOTS = {
 
 /** Usage halves every 30 minutes, so a session that used little goes first. */
 export const HALF_LIFE = 1800;
-/** A job running this long counts as long, so one slot always keeps turning over. */
-const LONG_AFTER = 1200;
 const GB = 1024 * 1024;
 /** What a job without history is assumed to take, in seconds. */
 const UNKNOWN_ESTIMATE = 60;
@@ -22,23 +20,21 @@ const heavySlots = new Set<string>([...SLOTS.heavy, SLOTS.idle]);
  * Decides what each queued job does next. Pure: the same state gives the same decisions.
  * Times in the state are epoch milliseconds; `usage` and estimates are seconds.
  */
-export function schedule(state: QueueState, policy: Policy): Decision[] {
+export function schedule(state: QueueState): Decision[] {
   const free = freeLocalSlots(state);
   const order = (lane: Job["lane"]) =>
     state.queued
       .filter((job) => job.lane === lane)
-      .map((job) => ({ job, score: score(job, state, policy) }))
+      .map((job) => ({ job, score: score(job, state) }))
       .sort((a, b) => a.score - b.score || a.job.submittedAt - b.job.submittedAt)
       .map(({ job }) => job);
   // Light goes first: a short heavy job borrows light-1 only while no light job waits.
   const light = order("light");
   const heavy = order("heavy");
-  return policy === "bash"
-    ? [...bashLight(state, light, free), ...bashHeavy(state, heavy, free, light.length > 0)]
-    : [
-        ...earliestLight(state, light, free),
-        ...earliestHeavy(state, heavy, free, light.length > 0),
-      ];
+  return [
+    ...earliestLight(state, light, free),
+    ...earliestHeavy(state, heavy, free, light.length > 0),
+  ];
 }
 
 function seconds(ms: number): number {
@@ -55,16 +51,15 @@ function freeLocalSlots(state: QueueState): Set<string> {
 
 /**
  * Lower goes first: the worktree's decayed slot-seconds, plus the seconds its jobs hold a heavy
- * slot now, minus the seconds this job has waited. Short jobs start 10 minutes ahead; under `bash`
- * long jobs start 30 minutes behind. A remote failure being confirmed goes before everything.
+ * slot now, minus the seconds this job has waited. Short jobs start 10 minutes ahead. A remote
+ * failure being confirmed goes before everything.
  */
-function score(job: Job, state: QueueState, policy: Policy): number {
+function score(job: Job, state: QueueState): number {
   let s = (state.usage[job.worktree] ?? 0) - seconds(state.now - job.submittedAt);
   for (const other of state.running)
     if (other.worktree === job.worktree && isLocalHeavy(other) && other.startedAt !== undefined)
       s += seconds(state.now - other.startedAt);
   if (job.class === "short") s -= 600;
-  if (job.class === "long" && policy === "bash") s += 1800;
   if (job.class === "confirm") s = -1e12;
   return s;
 }
@@ -78,91 +73,6 @@ function memoryShort(state: QueueState, lane: Job["lane"]): string | undefined {
   return state.local.memAvailableKb < need * GB
     ? `less than ${need} GB of memory is free`
     : undefined;
-}
-
-function bashLight(state: QueueState, waiters: Job[], free: Set<string>): Decision[] {
-  const decisions: Decision[] = [];
-  const short = memoryShort(state, "light");
-  let ahead = 0;
-  for (const job of waiters) {
-    const slot =
-      short === undefined && ahead === 0
-        ? [SLOTS.light, SLOTS.lightExtra].find((s) => free.has(s))
-        : undefined;
-    if (slot !== undefined) {
-      free.delete(slot);
-      decisions.push({ id: job.id, start: "local", slot });
-      continue;
-    }
-    decisions.push({
-      id: job.id,
-      wait: short ?? (ahead > 0 ? `${ahead} job(s) go first` : "all light slots are busy"),
-    });
-    ahead++;
-  }
-  return decisions;
-}
-
-function offloadAfter(job: Job): number {
-  if (job.class === "long" || (job.estimate !== undefined && job.estimate > 120)) return 0;
-  return job.class === "short" ? 45 : 10;
-}
-
-function bashHeavy(
-  state: QueueState,
-  waiters: Job[],
-  free: Set<string>,
-  lightWaiting: boolean,
-): Decision[] {
-  const decisions: Decision[] = [];
-  const short = memoryShort(state, "heavy");
-  const hostUse = new Map(state.hosts.map((h) => [h.name, h.running]));
-  let longHeld = state.running.some(
-    (job) =>
-      isLocalHeavy(job) &&
-      (job.class === "long" ||
-        (job.startedAt !== undefined && seconds(state.now - job.startedAt) >= LONG_AFTER)),
-  );
-  let ahead = 0;
-  let aheadShort = 0;
-  for (const job of waiters) {
-    // Waiters that can't start now don't hold anyone back.
-    if (job.class === "long" && longHeld) {
-      decisions.push({
-        id: job.id,
-        wait: "another long job holds a slot, and long jobs run here one at a time",
-      });
-      continue;
-    }
-    let slot: string | undefined;
-    if (short === undefined) {
-      const tries: string[] = ahead === 0 ? [...SLOTS.heavy, SLOTS.idle] : [];
-      if (job.class === "short" && aheadShort === 0 && !lightWaiting) tries.push(SLOTS.light);
-      slot = tries.find((s) => free.has(s));
-    }
-    if (slot !== undefined) {
-      free.delete(slot);
-      if (job.class === "long") longHeld = true;
-      decisions.push({ id: job.id, start: "local", slot });
-      continue;
-    }
-    const host =
-      job.remote !== "never" && seconds(state.now - job.submittedAt) >= offloadAfter(job)
-        ? state.hosts.find((h) => h.busy === undefined && hostUse.get(h.name)! < h.slots)
-        : undefined;
-    if (host !== undefined) {
-      hostUse.set(host.name, hostUse.get(host.name)! + 1);
-      decisions.push({ id: job.id, start: host.name });
-      continue;
-    }
-    decisions.push({
-      id: job.id,
-      wait: short ?? (ahead > 0 ? `${ahead} job(s) go first` : "all heavy slots are busy"),
-    });
-    ahead++;
-    if (job.class === "short" || job.class === "confirm") aheadShort++;
-  }
-  return decisions;
 }
 
 /** A place a job can run and when it frees, in epoch milliseconds. */

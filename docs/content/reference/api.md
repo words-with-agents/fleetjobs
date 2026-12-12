@@ -44,23 +44,23 @@ Stops the job and resolves once its record is done. It does nothing for a job th
 ```ts
 import { schedule } from "fleetjobs/schedule";
 
-const decisions = schedule(state, "default");
+const decisions = schedule(state);
 ```
 
 | Export | What it is |
 | --- | --- |
-| `schedule(state, policy)` | Pure. Takes a `QueueState` and `"bash"` or `"default"` and returns one `Decision` for each queued job |
+| `schedule(state)` | Pure. Takes a `QueueState` and returns one `Decision` for each queued job |
 | `SLOTS`, `HALF_LIFE` | The local slot names, and the half-life of the usage count in seconds |
-| `replay(logs, options)` | Runs the scheduler over `Logs` and returns a `ReplayReport`, schema `fleetjobs/replay@1` |
+| `replay(logs, options?)` | Runs the scheduler over `Logs` and returns a `ReplayReport`, schema `fleetjobs/replay@1` |
 | `REPLAY_SCHEMA` | `"fleetjobs/replay@1"` |
-| `readLogs(files)`, `defaultLogFiles()` | Read log files, and list the ones `fj replay` reads by default |
-| `parseText(text, file)`, `parseJobs(text, file)` | Parse the old bash heavy script's text log, and `log/jobs.jsonl` |
+| `readLogs(files)`, `defaultLogFiles()` | Read job logs, and list the ones `fj replay` reads by default |
+| `parseJobs(text, file)` | Parse the text of a `log/jobs.jsonl` |
 | `emptyLogs()` | An empty `Logs` to parse into |
 
-`ReplayOptions` is `{ policy, from?, to?, hosts? }`, where `from` and `to` are `YYYY-MM-DD` and `hosts` is a list of `{ name, slots }`. The report holds `parsed`, `assumptions`, `lanes` and `days`; run `fj replay --json` to see one.
+`ReplayOptions` is `{ from?, to?, hosts? }`, where `from` and `to` are `YYYY-MM-DD` and `hosts` is a list of `{ name, slots }`. The report holds `parsed`, `assumptions`, `lanes` and `days`; run `fj replay --json` to see one.
 
 `schedule` reads no clock, disk or network: it uses `state.now`. A `Decision` is `{ id, start, slot?, finishAt? }` to start a job in `start`, which is `"local"` or a host name, or `{ id, wait }`, where `wait` says why the job waits.
 
 ## `fleetjobs/schema`
 
-Types and one constant: `JOB_SCHEMA`, the string `"fleetjobs/job@1"`. The types are `Job`, `QueueState`, `Decision`, `Policy`, `Host`, `Mirror`, `Sinks`, `Transport` and `TrustEntry`. The `Job` fields are in [the job record](/reference/job).
+Types and one constant: `JOB_SCHEMA`, the string `"fleetjobs/job@1"`. The types are `Job`, `QueueState`, `Decision`, `Host`, `Mirror`, `Sinks`, `Transport` and `TrustEntry`. The `Job` fields are in [the job record](/reference/job).

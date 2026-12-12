@@ -20,19 +20,17 @@ Usage:
   fj cancel <id>                stop a job
   fj status [--json]            list queued, running and recent jobs
   fj night [list|accept|reject|show|run]  manage the night queue
-  fj replay [--log <file>] [--policy <name>] [--json]  run the scheduler over a log
+  fj replay [--log <file>] [--host <h:n>] [--json]  run the scheduler over the job log
 
 A job outlives the fleetjobs that started it: Ctrl-C cancels it, a killed fleetjobs leaves it
 running, and fj wait <id> picks it up again. Stdin is not passed to the job.
 
 Options:
   --light          use the light lane
-  --log <file>     with replay, a log to read; repeatable (default: the old bash heavy script's ~/.cache/heavy.log*,
-                   ~/.cache/heavy-remote.log and the store's log/jobs.jsonl)
-  --policy <name>  with replay, bash (the default) or default
+  --log <file>     with replay, a job log to read; repeatable (default: the store's log/jobs.jsonl*)
   --from <day>     with replay, the first day to replay, YYYY-MM-DD
   --to <day>       with replay, the last day to replay, YYYY-MM-DD
-  --host <h:n>     with replay, a host with n slots the default policy may use; repeatable
+  --host <h:n>     with replay, a host with n slots the scheduler may use; repeatable
   --json           print the document as JSON
   --version        print the version
 `;
@@ -40,7 +38,6 @@ Options:
 const options = {
   light: { type: "boolean" },
   log: { type: "string", multiple: true },
-  policy: { type: "string" },
   from: { type: "string" },
   to: { type: "string" },
   host: { type: "string", multiple: true },
@@ -224,9 +221,6 @@ function replayCommand(
   out: Out,
   values: ReturnType<typeof parseArgs<{ options: typeof options }>>["values"],
 ): number {
-  const policy = values.policy ?? "bash";
-  if (policy !== "bash" && policy !== "default")
-    throw usageError(`There is no policy "${policy}".`, "Use --policy bash or --policy default.");
   const hosts = (values.host ?? []).map((spec) => {
     const match = /^([^:]+):(\d+)$/.exec(spec);
     if (!match) throw usageError(`--host takes name:slots, not "${spec}".`);
@@ -235,14 +229,13 @@ function replayCommand(
   const files = values.log ?? defaultLogFiles();
   if (files.length === 0) throw usageError("No logs to replay.", "Pass one with --log <file>.");
   const report = replay(readLogs(files), {
-    policy,
     ...(values.from === undefined ? {} : { from: values.from }),
     ...(values.to === undefined ? {} : { to: values.to }),
     hosts,
   });
   out.set(report);
   out.write(replayText(report));
-  return out.end({ summary: `in ${report.parsed.jobs} jobs under ${policy}` });
+  return out.end({ summary: `in ${report.parsed.jobs} jobs` });
 }
 
 function duration(seconds: number): string {

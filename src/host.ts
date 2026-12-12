@@ -132,9 +132,9 @@ function dropOldMirrors(): void {
   ).unref();
 }
 
-// --- slots: ~/overflow/heavy-slot-<i>/pid, as the bash heavy kept them ---
+// --- slots: ~/overflow/fleetjobs-slot-<i>/pid ---
 
-const slotDir = (i: number): string => join(base, `heavy-slot-${i}`);
+const slotDir = (i: number): string => join(base, `fleetjobs-slot-${i}`);
 
 function holder(dir: string): number | undefined {
   try {
@@ -163,7 +163,7 @@ function stale(dir: string): boolean {
 function slotPids(): number[] {
   if (!existsSync(base)) return [];
   return readdirSync(base)
-    .filter((entry) => /^heavy-slot-\d+$/.test(entry))
+    .filter((entry) => /^fleetjobs-slot-\d+$/.test(entry))
     .map((entry) => holder(join(base, entry)))
     .filter((pid): pid is number => pid !== undefined && running(pid));
 }

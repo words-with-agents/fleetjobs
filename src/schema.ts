@@ -53,9 +53,6 @@ export type Decision =
   | { id: string; start: string; slot?: string; finishAt?: number }
   | { id: string; wait: string };
 
-/** `bash` follows the rules the logs show; `default` picks the earliest finish. */
-export type Policy = "bash" | "default";
-
 /** A machine from the config file's `hosts`. */
 export interface Host {
   name: string;

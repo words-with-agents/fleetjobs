@@ -34,13 +34,13 @@ it("replays a log as JSON", async () => {
     (text += chunk),
     true
   )) as typeof process.stdout.write;
-  const log = new URL("fixtures/heavy.log", import.meta.url).pathname;
+  const log = new URL("fixtures/jobs.jsonl", import.meta.url).pathname;
   try {
     expect(await main(["replay", "--log", log, "--json"])).toBe(0);
   } finally {
     process.stdout.write = stdout;
   }
-  expect(JSON.parse(text)).toMatchObject({ schema: "fleetjobs/replay@1", parsed: { jobs: 7 } });
+  expect(JSON.parse(text)).toMatchObject({ schema: "fleetjobs/replay@1", parsed: { jobs: 2 } });
 });
 
 describe("refused commands", () => {
