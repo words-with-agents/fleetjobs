@@ -80,6 +80,16 @@ describe("commands that do not exist", () => {
     expect(notFound(["nope-xyz"], "/", { PATH: "", FLEETJOBS_REMOTE: "1" })).toBeUndefined();
   });
 
+  it("uses the system search path only when PATH is unset", () => {
+    expect(notFound(["true"], "/", {})).toBeUndefined();
+    expect(notFound(["true"], "/", { PATH: "" })).toContain("command not found");
+  });
+
+  it("rejects directories both as explicit paths and as PATH candidates", () => {
+    expect(notFound(["/usr/bin"], "/", {})).toContain("command not found");
+    expect(notFound(["bin"], "/", { PATH: "/usr" })).toContain("command not found");
+  });
+
   it("exits 127 without queueing", async () => {
     const stderr = process.stderr.write.bind(process.stderr);
     process.stderr.write = (() => true) as typeof process.stderr.write;

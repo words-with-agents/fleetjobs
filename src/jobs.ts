@@ -6,11 +6,12 @@ import { dirname, extname, join } from "node:path";
 import type { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { callerEnv } from "./remote.ts";
+import { callerEnv, eligibility, readRemoteConfig } from "./remote.ts";
 import { JOB_SCHEMA, type Job, type Sinks } from "./schema.ts";
 import {
   addWaiter,
   alive,
+  configFile,
   ensureStore,
   jobDir,
   jobKey,
@@ -44,6 +45,20 @@ const RECENT_SECONDS = 600;
 const here = fileURLToPath(import.meta.url);
 const supervisor = join(dirname(here), `supervisor${extname(here)}`);
 
+function placementOf(argv: string[], cwd: string, lane: Job["lane"], override?: Job["remote"]) {
+  const env = process.env;
+  const remote: Job["remote"] =
+    override ??
+    (env.FLEETJOBS_LOCAL === "1" ? "never" : env.FLEETJOBS_REMOTE === "1" ? "any" : "auto");
+  return { argv, cwd, lane, remote, ...callerEnv(env) };
+}
+
+export async function canOffload(argv: string[], cwd: string, lane: Job["lane"]): Promise<boolean> {
+  const placement = placementOf(argv, cwd, lane);
+  if (placement.lane !== "heavy" || placement.remote === "never") return false;
+  return !("local" in eligibility(placement, await readRemoteConfig(configFile())));
+}
+
 /** Starts a job, or returns the live job with the same working directory and argv. */
 export async function submitJob(
   argv: string[],
@@ -57,18 +72,12 @@ export async function submitJob(
     schema: JOB_SCHEMA,
     id: newId(),
     key,
-    cwd,
-    argv,
-    lane,
+    ...placementOf(argv, cwd, lane, options.remote),
     class: "normal",
     worktree: worktreeOf(cwd),
     max:
       env.FLEETJOBS_MAX === undefined ? (lane === "light" ? 300 : 1200) : Number(env.FLEETJOBS_MAX),
     ...(options.blocking === true ? { blocking: true } : {}),
-    remote:
-      options.remote ??
-      (env.FLEETJOBS_LOCAL === "1" ? "never" : env.FLEETJOBS_REMOTE === "1" ? "any" : "auto"),
-    ...callerEnv(env),
     state: "queued",
     submittedAt: Date.now() / 1000,
     attempts: [],

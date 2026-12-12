@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { createOut, failure, FailureError, readerFlags, type Out, type Renderer } from "readerly";
 import { notFound, refusal } from "./local.ts";
-import { cancelJob, follow, listJobs, submitJob } from "./jobs.ts";
+import { cancelJob, canOffload, follow, listJobs, submitJob } from "./jobs.ts";
 import { defaultLogFiles, readLogs } from "./log.ts";
 import { REPLAY_SCHEMA, replay, replayText } from "./replay.ts";
 import { decideNight, listNight, runNight, showNight } from "./night.ts";
@@ -106,14 +106,15 @@ export async function main(argv: readonly string[]): Promise<number> {
       out.end();
       return 64;
     }
+    const lane = values.light ? "light" : "heavy";
+    const cwd = process.cwd();
     const missing =
-      name === "run" || name === "submit" ? notFound(cmd, process.cwd(), process.env) : undefined;
-    if (missing !== undefined) {
+      name === "run" || name === "submit" ? notFound(cmd, cwd, process.env) : undefined;
+    if (missing !== undefined && !(await canOffload(cmd, cwd, lane))) {
       out.error(missing);
       out.end();
       return 127;
     }
-    const lane = values.light ? "light" : "heavy";
     switch (name) {
       case undefined:
         process.stdout.write(usage);

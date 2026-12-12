@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -325,6 +325,53 @@ describe("the supervisor with hosts", () => {
     const failing = await submit(["sh", "-c", "exit 5"], { cwd: repo(), remote: "any" });
     expect(await wait(failing)).toBe(5);
   }, 20_000);
+
+  it.each(["run", "submit"])(
+    "accepts a host-only build in auto mode (%s)",
+    async (mode) => {
+      await fastHost({ heavy: 0, idle: 0 });
+      await writeFile(join(repo(), "pnpm-lock.yaml"), "");
+      const bin = join(hosts(), "h1", ".local/bin");
+      await mkdir(bin, { recursive: true });
+      await writeFile(join(bin, "pnpm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      await writeFile(join(bin, "fj-test-host-only"), "#!/bin/sh\necho host-only\nexit 7\n", {
+        mode: 0o755,
+      });
+      const cli = new URL("../src/cli.ts", import.meta.url);
+      const env = {
+        PATH: "/usr/bin:/bin",
+        HOME: home(),
+        FLEETJOBS_DIR: join(dir, "store"),
+        FLEETJOBS_NO_SCOPE: "1",
+        FLEETJOBS_HOST_MIN_DISK_GB: "0",
+        FLEETJOBS_HOST_MIN_MEM_GB: "0",
+        FLEETJOBS_HOST_MAX_OTHERS: "101",
+      };
+      const fj = (...args: string[]) =>
+        new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+          const child = spawn(process.execPath, [cli.pathname, ...args], {
+            cwd: repo(),
+            env,
+            timeout: 10_000,
+          });
+          let stdout = "";
+          let stderr = "";
+          child.stdout.on("data", (chunk: Buffer) => (stdout += chunk));
+          child.stderr.on("data", (chunk: Buffer) => (stderr += chunk));
+          child.on("error", reject);
+          child.on("close", (code) => resolve({ code, stdout, stderr }));
+        });
+      const result = await fj(...(mode === "run" ? [] : ["submit"]), "fj-test-host-only", "build");
+      if (mode === "submit") {
+        expect(result.code, result.stderr).toBe(0);
+        expect(result.stdout).toMatch(/^[0-9a-f]{10}\n$/);
+      }
+      const output = mode === "run" ? result : await fj("wait", result.stdout.trim());
+      expect(output.code, JSON.stringify(output)).toBe(7);
+      expect(output.stdout).toBe("host-only\n");
+    },
+    20_000,
+  );
 
   it("keeps a job whose caller set a secret here and stores only its name", async () => {
     await fastHost();

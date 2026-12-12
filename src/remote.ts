@@ -154,7 +154,10 @@ function lockHash(root: string): string {
  * The mirror a job would run in, or why it stays here. `remote: "any"` (FLEETJOBS_REMOTE=1) lets any
  * command go; `auto` only builds, tests, typechecks and lint in a checkout with a lockfile.
  */
-export function eligibility(job: Job, config: RemoteConfig): Mirror | { local: string } {
+export function eligibility(
+  job: Pick<Job, "argv" | "cwd" | "lane" | "remote" | "secretEnv">,
+  config: RemoteConfig,
+): Mirror | { local: string } {
   if (job.lane !== "heavy") return { local: "light jobs run here" };
   if (job.remote === "never") return { local: "FLEETJOBS_LOCAL=1 keeps it here" };
   if (config.hosts.length === 0) return { local: "the config lists no hosts" };

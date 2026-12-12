@@ -5,7 +5,7 @@ description: Use when you run a build, test, typecheck or lint that takes more t
 
 # Run builds and tests through fj
 
-`fj` is fleetjobs, not Forgejo's CLI: `fj version`, `fj auth` and `fj help` are not Forgejo commands here, and a command that isn't on PATH exits 127 at once.
+`fj` is fleetjobs, not Forgejo's CLI: `fj version`, `fj auth` and `fj help` are not Forgejo commands here. A missing command that must run locally normally exits 127 before queueing.
 
 Many agents share one machine. `fj` puts your command in a queue and runs it where there is room, so you don't slow the others and they don't slow you. It returns the command's own exit code.
 

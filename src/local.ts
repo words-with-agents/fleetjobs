@@ -3,15 +3,14 @@
 // kill, and the classes and fair-share usage the scheduler reads. Every path and command the
 // rules touch is a field of `Machine`, so a test points them at a fake /proc and a fake systemd.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { accessSync, constants as fsConstants, readFileSync } from "node:fs";
+import { accessSync, constants as fsConstants, readFileSync, statSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
-import { homedir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Job, QueueState } from "./schema.ts";
 import { words } from "./remote.ts";
 import { addNight } from "./night.ts";
-import { readConfig } from "./store.ts";
+import { configFile, readConfig } from "./store.ts";
 
 export interface Machine {
   /** Where /proc is. */
@@ -40,7 +39,7 @@ export function systemMachine(storeDir: string): Machine {
     systemdRun: "systemd-run",
     systemctl: "systemctl",
     choom: onPath("choom", process.env.PATH ?? ""),
-    configFile: process.env.FLEETJOBS_CONFIG ?? join(homedir(), ".config/fleetjobs/config.json"),
+    configFile: configFile(),
     storeDir,
     env: process.env,
     uid: process.getuid!(),
@@ -52,16 +51,16 @@ export function systemMachine(storeDir: string): Machine {
 function isExecutable(file: string): boolean {
   try {
     accessSync(file, fsConstants.X_OK);
-    return true;
+    return statSync(file).isFile();
   } catch {
     return false; // not here
   }
 }
 
-function onPath(name: string, path: string): string | undefined {
+function onPath(name: string, path: string, cwd = process.cwd()): string | undefined {
   return path
     .split(delimiter)
-    .map((dir) => join(dir, name))
+    .map((dir) => resolve(cwd, dir, name))
     .find(isExecutable);
 }
 
@@ -258,7 +257,7 @@ export function notFound(
   if (
     name.includes("/")
       ? isExecutable(resolve(cwd, name))
-      : onPath(name, env.PATH ?? "") !== undefined
+      : onPath(name, env.PATH ?? "/usr/bin:/bin", cwd) !== undefined
   )
     return undefined;
   return `fj: ${name}: command not found${FORGEJO_WORDS.has(name) ? ". fj here is fleetjobs, not the Forgejo CLI." : ""}`;

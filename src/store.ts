@@ -31,6 +31,10 @@ export function storeDir(): string {
   return process.env.FLEETJOBS_DIR ?? join(homedir(), ".local/state/fleetjobs");
 }
 
+export function configFile(): string {
+  return process.env.FLEETJOBS_CONFIG ?? join(homedir(), ".config/fleetjobs/config.json");
+}
+
 export const jobDir = (id: string): string => join(storeDir(), "jobs", id);
 const jobFile = (id: string): string => join(jobDir(id), "job.json");
 const keyFile = (key: string): string => join(storeDir(), "keys", key);
