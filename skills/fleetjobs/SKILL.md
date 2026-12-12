@@ -11,7 +11,15 @@ Many agents share one machine. `fj` puts your command in a queue and runs it whe
 2. If your shell may give up before the job ends, queue it and come back:
    - `fj submit <cmd>` prints a job id and returns at once.
    - `fj wait <id>` waits and returns the exit code. Run it again if it was interrupted: the job keeps running without it.
-3. Read the exit code as the command's: `0` passed, anything else is the command's own failure. fleetjobs' own failures are `2` for a wrong invocation (read the `fix:` line), `64` when it refuses the command (`pnpm store prune` is never a queued job) and `75` when a job was dropped because nobody waited for it in time. Run it again.
+3. Read the exit code. `0` passed. These codes come from fleetjobs, not from your command:
+   - `2`: the invocation is wrong. Read the `fix:` line.
+   - `64`: it refuses the command (`pnpm store prune` is never a queued job).
+   - `75`: the job was dropped because nobody waited for it in time. Run it again.
+   - `124`: the job passed its time limit. Find out why it hangs before you raise `FLEETJOBS_MAX`.
+   - `130`: the job was cancelled.
+   - `137`: the job was killed for memory twice and is queued for the night.
+
+   Any other code is your command's own failure.
 4. To see the queue, run `fj status`, or `fj status --json` for the records. To stop a job, run `fj cancel <id>`.
 
 Do not:
