@@ -29,8 +29,7 @@ import { schedule } from "./schedule.ts";
 import type { Host, Job, Mirror, QueueState } from "./schema.ts";
 import {
   abandoned,
-  appendLog,
-  clearKey,
+  endJob,
   liveJobs,
   loggedSince,
   parseJob,
@@ -272,11 +271,7 @@ async function takeSlot(): Promise<boolean> {
 async function finish(exit: number, attempts: Job["attempts"]): Promise<void> {
   const endedAt = now();
   job = { ...job, state: "done", endedAt, exit, attempts: [...job.attempts, ...attempts] };
-  await writeJob(job);
-  await withLock(async () => {
-    await clearKey(job.key, job.id);
-    await appendLog(job);
-  });
+  await endJob(job);
   await pruneJobs(endedAt);
   if (warned) out.end();
 }

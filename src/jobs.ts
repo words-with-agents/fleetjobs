@@ -166,9 +166,12 @@ export async function follow(id: string, output?: Sinks): Promise<number> {
 /** The live jobs and the ones that ended in the last ten minutes, oldest first. */
 export async function listJobs(): Promise<Job[]> {
   await ensureStore();
-  const running = await withLock(liveJobs);
-  const done = await loggedSince(Date.now() / 1000 - RECENT_SECONDS);
-  return [...done, ...running].sort((a, b) => a.submittedAt - b.submittedAt);
+  // Hold the lock across both reads so a job cannot move between them.
+  const jobs = await withLock(async () => [
+    ...(await loggedSince(Date.now() / 1000 - RECENT_SECONDS)),
+    ...(await liveJobs()),
+  ]);
+  return jobs.sort((a, b) => a.submittedAt - b.submittedAt);
 }
 
 /** Asks the job's supervisor to stop it and resolves once the record is done. */
