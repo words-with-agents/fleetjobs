@@ -12,6 +12,7 @@ import type { Job, QueueState } from "./schema.ts";
 import { words } from "./remote.ts";
 import { addNight } from "./night.ts";
 import { readConfig } from "./store.ts";
+import { readPressure } from "./pressure.ts";
 
 export interface Machine {
   /** Where /proc is. */
@@ -105,16 +106,9 @@ function memAvailableKb(proc: string): number {
   return Number(/^MemAvailable:\s+(\d+)/m.exec(readFileSync(join(proc, "meminfo"), "utf8"))?.[1]);
 }
 
-/** The 10-second average, as a whole percent, of one line of /proc/pressure/<resource>. */
+/** A kernel without pressure stall info never opens an extra slot, so unavailable counts as 100 here. */
 function pressure(proc: string, resource: "cpu" | "io" | "memory", kind: "some" | "full"): number {
-  let text: string;
-  try {
-    text = readFileSync(join(proc, "pressure", resource), "utf8");
-  } catch {
-    return 100; // a kernel without pressure stall info never opens an extra slot
-  }
-  const line = text.split("\n").find((l) => l.startsWith(`${kind} `));
-  return Math.floor(Number(/avg10=([\d.]+)/.exec(line ?? "")?.[1]));
+  return readPressure(proc, resource, kind) ?? 100;
 }
 
 /**

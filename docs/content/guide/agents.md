@@ -50,5 +50,6 @@ Any other code is the command's own, whether it ran here or on a host.
 - Where the job runs. Do not set `FLEETJOBS_LOCAL` or `FLEETJOBS_REMOTE` unless a task needs the job on this machine or on a host.
 - Whether to run a job twice. A second identical call from the same folder follows the first job, and says so. Files changed after the first started are not in its result.
 - Whether to believe a remote failure. See [Trust](/guide/trust).
+- When a host's copies of your checkout go. A host deletes the mirrors in `~/overflow/mirror` unused for three days, or the least recently used when its disk runs low. See [Mirrors on the host's disk](/guide/hosts#mirrors-on-the-hosts-disk).
 
 A job survives its client. If your tool call times out, the job is still running: `fj status` shows it and `fj wait <id>` returns its exit code. In a program, use [the library](/reference/api).
