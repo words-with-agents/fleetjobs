@@ -23,12 +23,13 @@ Set these in the environment of the `fj` call, except where noted.
 
 ## On a host
 
-These are read by the host script, in the environment of the ssh session on the host. They change when a host counts as busy.
+These are read by the host script, in the environment of the ssh session on the host. They change when a host counts as busy and when it deletes mirrors.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `FLEETJOBS_HOST_MIN_MEM_GB` | `3` | Free memory below this makes the host busy |
 | `FLEETJOBS_HOST_MIN_DISK_GB` | `15` | Free disk below this makes the host busy |
+| `FLEETJOBS_HOST_KEEP_FREE_GB` | `30` | Free disk below this makes the host delete its least recently used mirrors until it is above it again |
 | `FLEETJOBS_HOST_MAX_OTHERS` | `25` | The percent of the CPUs that other processes may use while CPU pressure is 40% or more |
 
 `HEAVY_WAIT` and `HEAVY_REMOTES` of the old bash heavy script have no new name, and the other `HEAVY_` variables are now `FLEETJOBS_`. See [Migrating](/guide/migrating).

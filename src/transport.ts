@@ -4,7 +4,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Host, Transport } from "./schema.ts";
@@ -62,7 +62,10 @@ const hostScript = join(dirname(here), `host${extname(here)}`);
 interface Reach {
   /** Starts host.ts on the host with these arguments. */
   start(h: Host, args: string[]): ChildProcess;
-  /** The rsync spelling of the mirror of `root` on the host, made ready to receive. */
+  /**
+   * The rsync spelling of the mirror of `root` on the host, made ready to receive and marked used,
+   * so a host does not evict a mirror between its sync and its run.
+   */
   mirror(h: Host, root: string): Promise<{ path: string; options: string[] }>;
   /** Whether host.ts runs jobs under bwrap at the checkout's own path. */
   wrap: boolean;
@@ -92,7 +95,7 @@ export function sshTransport(): Transport {
         "-z",
         "-e",
         ssh,
-        `--rsync-path=mkdir -p ${quote(`overflow/mirror${root}`)} && rsync`,
+        `--rsync-path=mkdir -p ${quote(`overflow/mirror${root}`)} && touch ${quote(`overflow/mirror${root}/.fleetjobs-mirror-used`)} && rsync`,
       ],
     }),
     wrap: true,
@@ -113,6 +116,7 @@ export function localTransport(dir: string): Transport {
     mirror: async (h, root) => {
       const path = join(dir, h.name, "overflow", `mirror${root}`);
       await mkdir(path, { recursive: true });
+      await writeFile(join(path, ".fleetjobs-mirror-used"), "");
       return { path: `${path}/`, options: [] };
     },
     wrap: false,
