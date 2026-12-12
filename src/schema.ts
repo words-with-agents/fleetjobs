@@ -24,6 +24,8 @@ export interface Job {
   state: "queued" | "running" | "done";
   submittedAt: number;
   startedAt?: number;
+  /** Start of the active command attempt, while its time budget is in use. */
+  commandStartedAt?: number;
   endedAt?: number;
   where?: string;
   slot?: string;
