@@ -1,11 +1,11 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { cancel, status, submit } from "../src/index.ts";
 import { settle } from "./settle.ts";
-import { elapsedText, limitText, refusal } from "../src/local.ts";
+import { elapsedText, limitText, notFound, refusal } from "../src/local.ts";
 import { main } from "../src/main.ts";
 
 it("fails a command that is not built yet", async () => {
@@ -67,6 +67,60 @@ describe("refused commands", () => {
   it("lets the maintenance timer through", () => {
     expect(refusal(["pnpm", "store", "prune"], { FLEETJOBS_MAINTENANCE: "1" })).toBeUndefined();
     expect(refusal(["pnpm", "store", "status"], {})).toBeUndefined();
+  });
+});
+
+describe("commands that do not exist", () => {
+  it("refuses a missing light submission even with remote mode enabled", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "fleetjobs-"));
+    vi.stubEnv("FLEETJOBS_DIR", dir);
+    vi.stubEnv("FLEETJOBS_REMOTE", "1");
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    try {
+      expect(await main(["--light", "submit", "fj-test-no-such-command"])).toBe(127);
+      expect(await readdir(dir)).toEqual([]);
+    } finally {
+      stdout.mockRestore();
+      stderr.mockRestore();
+      await settle(dir);
+      vi.unstubAllEnvs();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("names the Forgejo CLI for its subcommands", () => {
+    expect(notFound(["version"], "/", { PATH: "/usr/bin:/bin" })).toBe(
+      "fj: version: command not found. fj here is fleetjobs, not the Forgejo CLI.",
+    );
+    expect(notFound(["nope-xyz"], "/", { PATH: "/usr/bin:/bin" })).toBe(
+      "fj: nope-xyz: command not found",
+    );
+  });
+
+  it("lets commands on PATH and executable paths through", () => {
+    expect(notFound(["sh", "-c", "true"], "/", { PATH: "/usr/bin:/bin" })).toBeUndefined();
+    expect(notFound(["./sh"], "/bin", { PATH: "" })).toBeUndefined();
+  });
+
+  it("uses the system search path only when PATH is unset", () => {
+    expect(notFound(["true"], "/", {})).toBeUndefined();
+    expect(notFound(["true"], "/", { PATH: "" })).toContain("command not found");
+  });
+
+  it("rejects directories both as explicit paths and as PATH candidates", () => {
+    expect(notFound(["/usr/bin"], "/", {})).toContain("command not found");
+    expect(notFound(["bin"], "/", { PATH: "/usr" })).toContain("command not found");
+  });
+
+  it("exits 127 without queueing", async () => {
+    const stderr = process.stderr.write.bind(process.stderr);
+    process.stderr.write = (() => true) as typeof process.stderr.write;
+    try {
+      expect(await main(["auth", "list"])).toBe(127);
+    } finally {
+      process.stderr.write = stderr;
+    }
   });
 });
 
