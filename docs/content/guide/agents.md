@@ -34,19 +34,20 @@ Output of the job goes to stdout and stderr as it would without `fj`. fleetjobs'
 
 ## What the exit code means
 
+These are outcomes fleetjobs can report. The command can return the same codes, so read fleetjobs' messages on stderr to tell them apart.
+
 | Code | Meaning | What to do |
 | --- | --- | --- |
-| `0` | The command passed | Go on |
+| `0` | The call succeeded | Go on |
 | `1` | A fleetjobs command failed, such as an unknown job id | Read the message |
 | `2` | The invocation is wrong | Read the `fix:` line. The same call gives the same result |
 | `64` | `fleetjobs` refuses the command, such as `pnpm store prune` | Do not run it through `fj`. The disk timer prunes the stores |
+| `74` | The command passed on a host, but its files did not come back intact | Check the copy-back diagnostic |
 | `75` | Nobody waited for the job, so it left the queue | Run it again |
 | `124` | The job passed its time limit, `FLEETJOBS_MAX` | Find out why it hangs, or raise the limit once |
 | `127` | The command was not found. If the job must run here, `fj` can return this before queueing it | Check the command name and `PATH` |
 | `130` | The job was cancelled | None |
-| `137` | The kernel killed the job for memory twice | The job is in the [night queue](/guide/night) |
-
-Any other code is the command's own, whether it ran here or on a host.
+| `137` | The job may have been killed for memory or forcibly stopped after a local timeout | Only check the [night queue](/guide/night) if fleetjobs reports that it queued the job |
 
 ## Decisions that belong to fleetjobs
 
