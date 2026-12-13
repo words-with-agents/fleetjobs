@@ -1,6 +1,6 @@
 # fleetjobs
 
-fleetjobs runs coding agents' builds and tests on whichever machine finishes them first. It ships a library and the `fleetjobs` and `fj` bins, and an agent skill at `skills/fleetjobs/SKILL.md`. `docs/` is the docs site (fleetjobs.loadsheet.dev), a separate Nuxt app on ViteHub Docs.
+fleetjobs runs coding agents' builds and tests on whichever machine finishes them first. It ships a library and the `fleetjobs` and `fj` bins, and an agent skill at `skills/fleetjobs/SKILL.md`. `docs/` is the docs site (fleetjobs.wordswithagents.com), a separate Nuxt app on ViteHub Docs.
 
 Entries: `src/index.ts` (`submit`, `wait`, `status`, `cancel`), `src/schedule.ts` (the `./schedule` subpath), `src/schema.ts` (types and `JOB_SCHEMA`, the `./schema` subpath), `src/cli.ts` (the bins, which answer `--version` before loading `src/main.ts`).
 

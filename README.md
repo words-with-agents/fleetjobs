@@ -9,11 +9,11 @@
 
 <!-- /automd -->
 
-[![docs](https://comark-ui.onmax.me/badge.svg?label=docs&value=fleetjobs.loadsheet.dev)](https://fleetjobs.loadsheet.dev)
+[![docs](https://comark-ui.onmax.me/badge.svg?label=docs&value=fleetjobs.wordswithagents.com)](https://fleetjobs.wordswithagents.com)
 
 Runs your agents' builds and tests on whichever machine finishes them first. Many agents on one machine start heavy commands at once, and all slow down. fleetjobs queues each command, runs it where there is room, and gives the agent the exit code.
 
-[Docs](https://fleetjobs.loadsheet.dev) · [Installation](https://fleetjobs.loadsheet.dev/guide/installation) · [How jobs are placed](https://fleetjobs.loadsheet.dev/guide/placement) · [Remote hosts](https://fleetjobs.loadsheet.dev/guide/hosts) · [For agents](https://fleetjobs.loadsheet.dev/guide/agents)
+[Docs](https://fleetjobs.wordswithagents.com) · [Installation](https://fleetjobs.wordswithagents.com/guide/installation) · [How jobs are placed](https://fleetjobs.wordswithagents.com/guide/placement) · [Remote hosts](https://fleetjobs.wordswithagents.com/guide/hosts) · [For agents](https://fleetjobs.wordswithagents.com/guide/agents)
 
 ## Install
 
@@ -86,7 +86,7 @@ A failure on a host stands, unless its output shows what the copy lacked or the 
 
 ## For agents
 
-Run every build and test through `fj <cmd>`. The skill in [`skills/fleetjobs/SKILL.md`](skills/fleetjobs/SKILL.md) says when and how, and the [For agents page](https://fleetjobs.loadsheet.dev/guide/agents) has a prompt to paste into `AGENTS.md`.
+Run every build and test through `fj <cmd>`. The skill in [`skills/fleetjobs/SKILL.md`](skills/fleetjobs/SKILL.md) says when and how, and the [For agents page](https://fleetjobs.wordswithagents.com/guide/agents) has a prompt to paste into `AGENTS.md`.
 
 ## License
 
