@@ -273,14 +273,19 @@ export function replay(logs: Logs, options: ReplayOptions = {}): ReplayReport {
   sims.sort((a, b) => a.arrival - b.arrival);
   simulate(sims, hosts, capacity);
 
-  const lane = (l: Job["lane"]) => sims.filter((s) => s.logged.lane === l);
   const simulatedWait = (s: Sim) => {
     const finishedWaiting = s.start ?? s.deadline;
     return finishedWaiting === undefined ? undefined : finishedWaiting - s.arrival;
   };
-  const waits = (list: Sim[]) => list.map(simulatedWait).filter((wait) => wait !== undefined);
-  const loggedWaits = (list: Sim[]) => list.map((s) => s.logged.waited);
-  const unplaced = { heavy: 0, light: 0 };
+  const laneStats = (lane: Job["lane"]) => {
+    const jobs = sims.filter((s) => s.logged.lane === lane);
+    return {
+      logged: stats(jobs.map((s) => s.logged.waited)),
+      simulated: stats(jobs.map(simulatedWait).filter((wait) => wait !== undefined)),
+    };
+  };
+  const heavy = laneStats("heavy");
+  const light = laneStats("light");
   const perDay = new Map<string, { logged: Lanes<number>; simulated: Lanes<number> }>();
   for (const s of sims) {
     const d = day(s.logged.end);
@@ -290,8 +295,7 @@ export function replay(logs: Logs, options: ReplayOptions = {}): ReplayReport {
     };
     entry.logged[s.logged.lane] += s.logged.waited;
     const waited = simulatedWait(s);
-    if (waited === undefined) unplaced[s.logged.lane]++;
-    else entry.simulated[s.logged.lane] += waited;
+    if (waited !== undefined) entry.simulated[s.logged.lane] += waited;
     perDay.set(d, entry);
   }
   return {
@@ -314,11 +318,11 @@ export function replay(logs: Logs, options: ReplayOptions = {}): ReplayReport {
         speed: Math.round(speed * 100) / 100,
       })),
     },
-    lanes: {
-      heavy: { logged: stats(loggedWaits(lane("heavy"))), simulated: stats(waits(lane("heavy"))) },
-      light: { logged: stats(loggedWaits(lane("light"))), simulated: stats(waits(lane("light"))) },
+    lanes: { heavy, light },
+    unplaced: {
+      heavy: heavy.logged.jobs - heavy.simulated.jobs,
+      light: light.logged.jobs - light.simulated.jobs,
     },
-    unplaced,
     days: [...perDay]
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([d, v]) => ({
@@ -432,7 +436,8 @@ function laneLine(
   { logged, simulated }: { logged: LaneStats; simulated: LaneStats },
 ): string {
   const s = (x: LaneStats) => `${x.total} s, p50 ${x.p50} s, p90 ${x.p90} s, max ${x.max} s`;
-  return `${name} (${logged.jobs} jobs): logged ${s(logged)}; simulated ${s(simulated)}${change(simulated.total, logged.total)}`;
+  const delta = logged.jobs === simulated.jobs ? change(simulated.total, logged.total) : "";
+  return `${name} (${logged.jobs} jobs): logged ${s(logged)}; simulated ${s(simulated)}${delta}`;
 }
 
 /** The report as text, one fact per line. */

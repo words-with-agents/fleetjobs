@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vite-plus/test";
 import { parseJobs, readLogs } from "../src/log.ts";
-import { replay } from "../src/replay.ts";
+import { replay, replayText } from "../src/replay.ts";
 import type { Job } from "../src/schema.ts";
 
 const fixture = (name: string) => fileURLToPath(new URL(`fixtures/${name}`, import.meta.url));
@@ -62,10 +62,12 @@ it("reports a remote-only job as unplaced without a host and places it with one"
   expect(withoutHost.unplaced).toEqual({ heavy: 1, light: 0 });
   expect(withoutHost.lanes.heavy.logged.total).toBe(10);
   expect(withoutHost.lanes.heavy.simulated.jobs).toBe(0);
+  expect(replayText(withoutHost)).not.toContain("%");
   expect(withoutHost.days[0]?.simulated.heavy).toBe(0);
   const withHost = replay(logs, { hosts: [{ name: "build-box", slots: 1 }] });
   expect(withHost.unplaced.heavy).toBe(0);
   expect(withHost.lanes.heavy.simulated).toMatchObject({ jobs: 1, total: 0 });
+  expect(replayText(withHost)).toContain("(-100%)");
 });
 
 // Two builds hold both heavy slots for 100 s; a third arrives 10 s in and waits for one.
