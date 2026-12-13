@@ -66,15 +66,16 @@ fj replay --host build-box:2 --from 2026-11-27
 
 ## Exit codes
 
-A command run through `fj <cmd>` returns the exit code of `<cmd>`. These are fleetjobs' own:
+`fj <cmd>` can pass through the exit code of `<cmd>`. Fleetjobs can also return the codes below. The command can return the same values; read fleetjobs' messages on stderr to tell them apart.
 
 | Code | Meaning |
 | --- | --- |
 | `1` | The call failed, for example an unknown job id |
 | `2` | The invocation is wrong, such as an unknown flag. The next line names the fix |
+| `64` | `fleetjobs` refuses the command: `pnpm store prune` without `FLEETJOBS_MAINTENANCE` set |
 | `74` | A job passed on a host, but the files it wrote did not come back intact |
 | `75` | Nobody waited for the job, so it left the queue |
-| `64` | `fleetjobs` refuses the command: `pnpm store prune` without `FLEETJOBS_MAINTENANCE` set |
 | `124` | The job passed its time limit |
+| `127` | The command was not found |
 | `130` | The job was cancelled |
-| `137` | The job was killed for memory | Run `fj --help` for the same list as this page.
+| `137` | The job may have been killed for memory or forcibly stopped after a local timeout |
