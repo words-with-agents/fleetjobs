@@ -5,13 +5,15 @@ description: Use when you run a build, test, typecheck or lint that takes more t
 
 # Run builds and tests through fj
 
+`fj` is fleetjobs, not Forgejo's CLI: `fj version`, `fj auth` and `fj help` are not Forgejo commands here. If a job must run here and its command is not found, `fj` exits 127 before queueing.
+
 Many agents share one machine. `fj` puts your command in a queue and runs it where there is room, so you don't slow the others and they don't slow you. It returns the command's own exit code.
 
 1. Run the command as `fj <cmd>`, for example `fj pnpm test` or `fj pnpm build`. Output streams as the job runs. Add `--light` for a quick command such as lint or a single test file: `fj --light pnpm lint`.
 2. If your shell may give up before the job ends, queue it and come back:
    - `fj submit <cmd>` prints a job id and returns at once.
    - `fj wait <id>` waits and returns the exit code. Run it again if it was interrupted: the job keeps running without it.
-3. Read the exit code as the command's: `0` passed, anything else is the command's own failure. fleetjobs' own failures are `2` for a wrong invocation (read the `fix:` line), `64` when it refuses the command (`pnpm store prune` is never a queued job) and `75` when a job was dropped because nobody waited for it in time. Run it again.
+3. Read the exit code: `0` passed. A nonzero code can come from the command or from fleetjobs: `2` for a wrong invocation (read the `fix:` line), `64` when it refuses the command (`pnpm store prune` is never a queued job), `75` when a job was dropped because nobody waited for it in time (run it again), or `127` when a command was not found (check its name and `PATH`).
 4. To see the queue, run `fj status`, or `fj status --json` for the records. To stop a job, run `fj cancel <id>`.
 
 Do not:

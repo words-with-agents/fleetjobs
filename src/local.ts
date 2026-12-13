@@ -3,15 +3,14 @@
 // kill, and the classes and fair-share usage the scheduler reads. Every path and command the
 // rules touch is a field of `Machine`, so a test points them at a fake /proc and a fake systemd.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { accessSync, constants as fsConstants, readFileSync } from "node:fs";
+import { accessSync, constants as fsConstants, readFileSync, statSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
-import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Job, QueueState } from "./schema.ts";
 import { words } from "./remote.ts";
 import { addNight } from "./night.ts";
-import { readConfig } from "./store.ts";
+import { configFile, readConfig } from "./store.ts";
 import { readPressure } from "./pressure.ts";
 
 export interface Machine {
@@ -41,7 +40,7 @@ export function systemMachine(storeDir: string): Machine {
     systemdRun: "systemd-run",
     systemctl: "systemctl",
     choom: onPath("choom", process.env.PATH ?? ""),
-    configFile: process.env.FLEETJOBS_CONFIG ?? join(homedir(), ".config/fleetjobs/config.json"),
+    configFile: configFile(),
     storeDir,
     env: process.env,
     uid: process.getuid!(),
@@ -50,18 +49,20 @@ export function systemMachine(storeDir: string): Machine {
   };
 }
 
-function onPath(name: string, path: string): string | undefined {
+function isExecutable(file: string): boolean {
+  try {
+    accessSync(file, fsConstants.X_OK);
+    return statSync(file).isFile();
+  } catch {
+    return false; // not here
+  }
+}
+
+function onPath(name: string, path: string, cwd = process.cwd()): string | undefined {
   return path
     .split(delimiter)
-    .map((dir) => join(dir, name))
-    .find((file) => {
-      try {
-        accessSync(file, fsConstants.X_OK);
-        return true;
-      } catch {
-        return false; // not here
-      }
-    });
+    .map((dir) => resolve(cwd, dir, name))
+    .find(isExecutable);
 }
 
 const GB = 1024 * 1024;
@@ -231,6 +232,29 @@ export function refusal(argv: readonly string[], env: NodeJS.ProcessEnv): string
   )
     return "pnpm store prune is not a queued job. slimbook-ttl2.timer prunes both stores daily at 04:30 (and slimbook-disk-guard2 at 92% disk); see the fleet skill's references/slimbook-disk.md.";
   return undefined;
+}
+
+const FORGEJO_WORDS = new Set(["version", "auth", "help", "repo", "pr", "issue", "login"]);
+
+/**
+ * A command that is neither a file nor on PATH would wait for a slot and then exit 127. Jobs are
+ * spawned without a shell, so builtins don't count. The caller checks whether the job can run on a
+ * host before reporting a local miss.
+ */
+export function notFound(
+  argv: readonly string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): string | undefined {
+  const name = argv[0];
+  if (name === undefined) return undefined;
+  if (
+    name.includes("/")
+      ? isExecutable(resolve(cwd, name))
+      : onPath(name, env.PATH ?? "/usr/bin:/bin", cwd) !== undefined
+  )
+    return undefined;
+  return `fj: ${name}: command not found${FORGEJO_WORDS.has(name) ? ". fj here is fleetjobs, not the Forgejo CLI." : ""}`;
 }
 
 // --- running one job here ---
