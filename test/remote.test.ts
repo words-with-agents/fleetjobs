@@ -548,9 +548,9 @@ describe("mirror eviction on a host", () => {
   it("keeps the mirror a slot runs in", async () => {
     const running = await mirrorAt("running", 5 * 24 * HOUR);
     const idle = await mirrorAt("idle", 4 * 24 * HOUR);
-    await mkdir(join(overflow(), "heavy-slot-1"));
-    await writeFile(join(overflow(), "heavy-slot-1", "pid"), String(process.pid));
-    await writeFile(join(overflow(), "heavy-slot-1", "mirror"), running);
+    await mkdir(join(overflow(), "fleetjobs-slot-1"));
+    await writeFile(join(overflow(), "fleetjobs-slot-1", "pid"), String(process.pid));
+    await writeFile(join(overflow(), "fleetjobs-slot-1", "mirror"), running);
     evict();
     expect([existsSync(running), existsSync(idle)]).toEqual([true, false]);
   });
@@ -559,9 +559,9 @@ describe("mirror eviction on a host", () => {
     const parent = await mirrorAt("app", 5 * 24 * HOUR);
     const running = await mirrorAt("app/examples/demo", 4 * 24 * HOUR);
     const neighbor = await mirrorAt("app-old", 4 * 24 * HOUR);
-    await mkdir(join(overflow(), "heavy-slot-1"));
-    await writeFile(join(overflow(), "heavy-slot-1", "pid"), String(process.pid));
-    await writeFile(join(overflow(), "heavy-slot-1", "mirror"), running);
+    await mkdir(join(overflow(), "fleetjobs-slot-1"));
+    await writeFile(join(overflow(), "fleetjobs-slot-1", "pid"), String(process.pid));
+    await writeFile(join(overflow(), "fleetjobs-slot-1", "mirror"), running);
     evict();
     expect([existsSync(parent), existsSync(running), existsSync(neighbor)]).toEqual([
       true,

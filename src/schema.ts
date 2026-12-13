@@ -55,9 +55,6 @@ export type Decision =
   | { id: string; start: string; slot?: string; finishAt?: number }
   | { id: string; wait: string };
 
-/** `bash` follows the rules the logs show; `default` picks the earliest finish. */
-export type Policy = "bash" | "default";
-
 /** A place `schedule` weighed for a job, with the times in epoch milliseconds and the speed and copy seconds it used. */
 export interface PlacementOption {
   where: string;

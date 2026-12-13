@@ -255,9 +255,9 @@ function evict(): void {
   }
 }
 
-// --- slots: ~/overflow/heavy-slot-<i>/pid, as the bash heavy kept them, and the mirror in mirror ---
+// --- slots: ~/overflow/fleetjobs-slot-<i>/pid ---
 
-const slotDir = (i: number): string => join(base, `heavy-slot-${i}`);
+const slotDir = (i: number): string => join(base, `fleetjobs-slot-${i}`);
 
 function holder(dir: string): number | undefined {
   try {
@@ -287,7 +287,7 @@ function stale(dir: string): boolean {
 function slotPids(): number[] {
   if (!existsSync(base)) return [];
   return readdirSync(base)
-    .filter((entry) => /^heavy-slot-\d+$/.test(entry))
+    .filter((entry) => /^fleetjobs-slot-\d+$/.test(entry))
     .map((entry) => holder(join(base, entry)))
     .filter((pid): pid is number => pid !== undefined && running(pid));
 }
@@ -295,7 +295,7 @@ function slotPids(): number[] {
 /** The mirrors live slots run in. */
 function slotMirrors(): string[] {
   return readdirSync(base)
-    .filter((entry) => /^heavy-slot-\d+$/.test(entry) && !stale(join(base, entry)))
+    .filter((entry) => /^fleetjobs-slot-\d+$/.test(entry) && !stale(join(base, entry)))
     .map((entry) => read(join(base, entry, "mirror")))
     .filter((mirror): mirror is string => mirror !== undefined);
 }

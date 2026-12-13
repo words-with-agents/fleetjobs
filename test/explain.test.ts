@@ -50,7 +50,7 @@ it("explains a remote pick with every option the scheduler weighed", () => {
     hosts: [host],
   });
   const { decisions, reasons } = explainSchedule(s);
-  expect(decisions).toEqual(schedule(s, "default"));
+  expect(decisions).toEqual(schedule(s));
   expect(decisions).toEqual([{ id: "a", start: "far", finishAt: NOW + 65_000 }]);
   expect(reasons).toEqual([
     {
@@ -97,7 +97,7 @@ it("reports the memory gate and matches schedule when memory is short", () => {
     local: { memAvailableKb: 1 * GB, idle: false, lightRoom: false },
   });
   const { decisions, reasons } = explainSchedule(s);
-  expect(decisions).toEqual(schedule(s, "default"));
+  expect(decisions).toEqual(schedule(s));
   expect(reasons.map((r) => r.memory)).toEqual([
     { needKb: 2 * GB, availableKb: GB },
     { needKb: 4 * GB, availableKb: GB },
@@ -111,7 +111,7 @@ it("names the local memory gate when a host wins because this machine is short",
     hosts: [host],
   });
   const { decisions, reasons } = explainSchedule(s);
-  expect(decisions).toEqual(schedule(s, "default"));
+  expect(decisions).toEqual(schedule(s));
   expect(decisions[0]).toMatchObject({ start: "far" });
   expect(reasons[0]!.options.map((o) => o.where)).toEqual(["far"]);
   expect(reasons[0]!.memory).toEqual({ needKb: 4 * GB, availableKb: GB });

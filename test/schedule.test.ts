@@ -44,65 +44,35 @@ it("starts the worktree that used least first", () => {
       queued: [job("a", { submittedAt: NOW - 100_000 }), job("b"), job("c")],
       usage: { a: 5000, b: 10 },
     }),
-    "bash",
   );
-  expect(decisions).toEqual([
+  expect(decisions.map((d) => d.id)).toEqual(["c", "b", "a"]);
+  expect(decisions.slice(0, 2)).toMatchObject([
     { id: "c", start: "local", slot: "heavy-1" },
     { id: "b", start: "local", slot: "heavy-2" },
-    { id: "a", wait: "all heavy slots are busy" },
   ]);
+  expect(decisions[2]).toHaveProperty("wait");
 });
 
-it("opens heavy-3 only while Slimbook is idle", () => {
-  expect(schedule(state({ queued: [job("a")], running: busy }), "bash")).toEqual([
-    { id: "a", wait: "all heavy slots are busy" },
-  ]);
+it("opens heavy-3 only while the machine is idle", () => {
+  expect(schedule(state({ queued: [job("a")], running: busy }))[0]).toHaveProperty("wait");
   const idle = state({
     queued: [job("a")],
     running: busy,
     local: { ...state().local, idle: true },
   });
-  expect(schedule(idle, "bash")).toEqual([{ id: "a", start: "local", slot: "heavy-3" }]);
+  expect(schedule(idle)).toMatchObject([{ id: "a", start: "local", slot: "heavy-3" }]);
 });
 
 it("lends light-1 to a short heavy job while no light job waits", () => {
   const short = job("s", { class: "short" });
-  expect(schedule(state({ queued: [short], running: busy }), "bash")).toEqual([
+  expect(schedule(state({ queued: [short], running: busy }))).toMatchObject([
     { id: "s", start: "local", slot: "light-1" },
   ]);
   const lint = job("l", { lane: "light" });
-  expect(schedule(state({ queued: [short, lint], running: busy }), "bash")).toEqual([
-    { id: "l", start: "local", slot: "light-1" },
-    { id: "s", wait: "all heavy slots are busy" },
-  ]);
-});
-
-it("runs long jobs one at a time", () => {
-  const decisions = schedule(
-    state({
-      queued: [job("long", { class: "long" }), job("next")],
-      running: [running("x", "heavy-1", { startedAt: NOW - 1_300_000 })],
-    }),
-    "bash",
-  );
-  expect(decisions).toEqual([
-    { id: "next", start: "local", slot: "heavy-2" },
-    {
-      id: "long",
-      wait: "another long job holds a slot, and long jobs run here one at a time",
-    },
-  ]);
-});
-
-it("offloads a waiting job after 10 seconds", () => {
-  const fresh = state({
-    queued: [job("a", { submittedAt: NOW - 5000 })],
-    running: busy,
-    hosts: [host],
-  });
-  expect(schedule(fresh, "bash")).toEqual([{ id: "a", wait: "all heavy slots are busy" }]);
-  const waited = { ...fresh, queued: [job("a", { submittedAt: NOW - 11_000 })] };
-  expect(schedule(waited, "bash")).toEqual([{ id: "a", start: "servarica" }]);
+  const decisions = schedule(state({ queued: [short, lint], running: busy }));
+  expect(decisions[0]).toMatchObject({ id: "l", start: "local", slot: "light-1" });
+  expect(decisions[1]).toMatchObject({ id: "s" });
+  expect(decisions[1]).toHaveProperty("wait");
 });
 
 it("holds every job while memory is short", () => {
@@ -110,11 +80,10 @@ it("holds every job while memory is short", () => {
     queued: [job("a"), job("l", { lane: "light" })],
     local: { memAvailableKb: 1024 * 1024, idle: true, lightRoom: true },
   });
-  for (const policy of ["bash", "default"] as const)
-    expect(schedule(low, policy).map((d) => "wait" in d && d.wait)).toEqual([
-      "less than 2 GB of memory is free",
-      "less than 4 GB of memory is free",
-    ]);
+  expect(schedule(low).map((d) => "wait" in d && d.wait)).toEqual([
+    "less than 2 GB of memory is free",
+    "less than 4 GB of memory is free",
+  ]);
 });
 
 it("sends a job where it finishes first, counting the copy and the host's speed", () => {
@@ -128,7 +97,6 @@ it("sends a job where it finishes first, counting the copy and the host's speed"
       running: nearlyDone,
       hosts: [host],
     }),
-    "default",
   );
   // heavy-1 frees in 15 s, so `a` finishes there at 75 s and `b` would at 135 s; servarica takes 5 + 120 s.
   expect(decisions).toEqual([

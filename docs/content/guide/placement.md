@@ -5,7 +5,7 @@ navigation.order: 3
 icon: i-lucide-git-fork
 ---
 
-Every job starts as a record in the store and a supervisor process of its own. The supervisor asks the scheduler where the job should run, waits for that place to have room, then runs the job there. The scheduler is a pure function, `schedule(state, policy)`, in the `fleetjobs/schedule` entry. It reads the queue, this machine's state and each host's state, and returns one decision for each queued job: start in a place, or wait.
+Every job starts as a record in the store and a supervisor process of its own. The supervisor asks the scheduler where the job should run, waits for that place to have room, then runs the job there. The scheduler is a pure function, `schedule(state)`, in the `fleetjobs/schedule` entry. It reads the queue, this machine's state and each host's state, and returns one decision for each queued job: start in a place, or wait.
 
 ## Lanes and slots
 
@@ -44,11 +44,9 @@ A job on a host gets the variables its caller set, such as `VITEHUB_HOST=cloudfl
 
 ## Where it runs
 
-The `default` policy lets each job, in score order, take the place where it finishes first. For a slot here, that is when the slot frees plus the job's estimate, taken from its last runs. For a slot on a host, it is when the slot frees, plus the time to copy the checkout, plus the estimate divided by the host's `speed`. When that place is busy, the job waits for it and holds it, so a later job cannot take it first, and a later job may still start at once somewhere else. A host that is down, short of memory or disk, or busy with other work takes no jobs.
+The scheduler lets each job, in score order, take the place where it finishes first. For a slot here, that is when the slot frees plus the job's estimate, taken from its last runs. For a slot on a host, it is when the slot frees, plus the time to copy the checkout, plus the estimate divided by the host's `speed`. When that place is busy, the job waits for it and holds it, so a later job cannot take it first, and a later job may still start at once somewhere else. A host that is down, short of memory or disk, or busy with other work takes no jobs.
 
 Hosts are probed over ssh at most every 15 seconds, and every 2 minutes while one is down. A host that refuses a job rests for a minute, and the job goes back to the queue here.
-
-The `bash` policy follows the rules the old bash heavy script logged, and exists so `fj replay` can compare the two. See [replay](/reference/cli#fj-replay).
 
 ## Dev servers and watchers
 

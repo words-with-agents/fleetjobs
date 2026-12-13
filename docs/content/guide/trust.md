@@ -18,8 +18,6 @@ A host can pass what should fail, or fail what should pass, because it lacks a t
 
 A rerun goes ahead of the queue. When the local result and the remote result differ in pass or fail, that is a disagreement. The local result counts, the command's entry gets a disagreement, and the command is scheduled here only for the next 24 hours.
 
-In the old bash heavy script's log, 490 remote failures were rerun here: 417 failed again, so 85% of those reruns only repeated the failure. The 73 that passed are the cases the environment and disagreement rules keep.
-
 ## The table
 
 `trust.json` in the store maps a key to an entry. The key is the root commit of the repository and the first three words of the command, so `pnpm test run src/a.test.ts` and `pnpm test run src/b.test.ts` share an entry.

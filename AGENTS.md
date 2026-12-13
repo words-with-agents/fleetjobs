@@ -10,16 +10,17 @@ Modules:
 - `src/jobs.ts`: the client side. `submitJob` starts a supervisor, `follow` streams a job's output, `listJobs`, `cancelJob`.
 - `src/supervisor.ts`: a detached process per job. It takes a slot, runs the job here or on a host, and writes the job record. It is the only writer of `job.json`.
 - `src/store.ts`: the store on disk (`jobs/`, `keys/`, `queue.lock`, `log/jobs.jsonl`), the lock, the shared config file reader and the abandon rule.
-- `src/policy.ts`: `schedule()`, the pure scheduler with the `bash` and `default` policies.
+- `src/policy.ts`: `schedule()`, the pure scheduler.
 - `src/local.ts`: this machine's rules: pressure and memory gates, slot counts, one systemd scope per job, `FLEETJOBS_MAX`, the retry after an out-of-memory kill.
 - `src/night.ts`: the night queue for jobs killed for memory twice.
 - `src/remote.ts`: which jobs may leave, host probes, one run on a host. `src/transport.ts` is ssh and rsync, or a folder for tests. `src/host.ts` is the host side.
 - `src/trust.ts`: the trust table that decides which remote results run here again.
-- `src/log.ts` and `src/replay.ts`: the parsers for the old bash heavy script's logs and the job log, and the replay of a policy over them.
+- `src/log.ts` and `src/replay.ts`: the job log reader, and the replay of the scheduler over the job log.
 
 ## Rules
 
-- Exported names and signatures stay stable; a change to one is a breaking change.
+- **No backwards compatibility.** When a format, flag, name or behaviour changes, delete the old one in the same change: no alias, fallback, migration, redirect or deprecation period, and no comment, test or doc about what it used to be. Code that reads the user's installed framework version or another tool's current format is not compatibility code.
+- A change to an exported name or signature is a breaking change: put `!` in the commit title and delete the old name.
 - `schedule()` is pure: it reads a `QueueState` and touches no clock, disk or network.
 - Only a job's owner (its supervisor) writes its `job.json`.
 

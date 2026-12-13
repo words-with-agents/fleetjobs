@@ -15,6 +15,6 @@ A job is one command with its working directory, kept as a record until it ends.
 | `fj` | Runs a command and returns its exit code |
 | `fleetjobs` | The same command line under the package's name |
 | `fleetjobs` import | `submit`, `wait`, `status` and `cancel` for a program |
-| `fleetjobs/schedule` | The scheduler, a pure function of the queue, with the log parsers and the replay |
+| `fleetjobs/schedule` | The scheduler, a pure function of the queue, with the job log reader and the replay |
 
 Start with [Installation](/guide/installation), then read [how jobs are placed](/guide/placement). Agents start at [For agents](/guide/agents). The [command reference](/reference/cli) lists every flag.
