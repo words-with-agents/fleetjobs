@@ -343,7 +343,16 @@ describe("a job killed for memory", () => {
     await state(m, "Result", "oom-kill\n");
     await state(m, "MemoryPeak", String(1024 * 1024 * 1024));
     const lines: string[] = [];
-    const { exit, attempts } = await run(m, { argv: ["sh", "-c", counted] }, lines).done;
+    const active: boolean[] = [];
+    const { exit, attempts } = await runLocal(
+      job({ argv: ["sh", "-c", counted] }),
+      m,
+      (line) => lines.push(line),
+      async (startedAt) => {
+        active.push(startedAt !== undefined);
+      },
+    ).done;
+    expect(active).toEqual([true, false, true, false]);
     expect(exit).toBe(0);
     expect(attempts.map((a) => [a.exit, a.why])).toEqual([
       [137, "oom"],

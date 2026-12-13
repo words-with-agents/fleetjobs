@@ -5,7 +5,7 @@ description: Use when you run a build, test, typecheck or lint that takes more t
 
 # Run builds and tests through fj
 
-`fj` is fleetjobs, not Forgejo's CLI: `fj version`, `fj auth` and `fj help` are not Forgejo commands here. A missing command that must run locally normally exits 127 before queueing.
+`fj` is fleetjobs, not Forgejo's CLI: `fj version`, `fj auth` and `fj help` are not Forgejo commands here. If a job must run here and its command is not found, `fj` exits 127 before queueing.
 
 Many agents share one machine. `fj` puts your command in a queue and runs it where there is room, so you don't slow the others and they don't slow you. It returns the command's own exit code.
 
@@ -13,13 +13,13 @@ Many agents share one machine. `fj` puts your command in a queue and runs it whe
 2. If your shell may give up before the job ends, queue it and come back:
    - `fj submit <cmd>` prints a job id and returns at once.
    - `fj wait <id>` waits and returns the exit code. Run it again if it was interrupted: the job keeps running without it.
-3. Read the exit code as the command's: `0` passed, anything else is the command's own failure. fleetjobs' own failures are `2` for a wrong invocation (read the `fix:` line), `64` when it refuses the command (`pnpm store prune` is never a queued job) and `75` when a job was dropped because nobody waited for it in time. Run it again.
+3. Read the exit code: `0` passed. A nonzero code can come from the command or from fleetjobs: `2` for a wrong invocation (read the `fix:` line), `64` when it refuses the command (`pnpm store prune` is never a queued job), `75` when a job was dropped because nobody waited for it in time (run it again), or `127` when a command was not found (check its name and `PATH`).
 4. To see the queue, run `fj status`, or `fj status --json` for the records. To stop a job, run `fj cancel <id>`.
 
 Do not:
 
 - Run the same command twice at once to speed it up. A second identical call from the same directory follows the first job. Files you changed after it started are not in its result.
 - Start a dev server or watcher through `fj` expecting it to queue. It runs at once, outside the queue, under a time limit.
-- Raise `FLEETJOBS_MAX` for a job that hangs. The limit is 1200 seconds, 300 for `--light`, and `FLEETJOBS_MAX=0` removes it.
+- Raise `FLEETJOBS_MAX` for a job that hangs, or before you have read the `done in … of … (n%)` line it prints: a job well under its limit needs another fix. The limit is 1200 seconds, 300 for `--light`, and `FLEETJOBS_MAX=0` removes it.
 
-A job may run on another machine and its files come back when it ends. It gets the variables you set for it; one whose name looks like a secret, such as `NPM_TOKEN` or `API_KEY`, keeps the job here. Set `FLEETJOBS_LOCAL=1` to keep a job here. If a job was killed twice for memory, it is queued for the night: `fj night list` shows it, and `fj night reject <id>` cancels it.
+A job may run on another machine and its files come back when it ends. It gets the variables you set for it; one whose name looks like a secret, such as `NPM_TOKEN` or `API_KEY`, keeps the job here. Set `FLEETJOBS_LOCAL=1` to keep a job here. On the other machine your checkout's copy lives in `~/overflow/mirror<checkout path>`, and that machine deletes copies unused for three days, or the least recently used when its disk runs low: leave them to it. If a job was killed twice for memory, it is queued for the night: `fj night list` shows it, and `fj night reject <id>` cancels it.

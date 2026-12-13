@@ -1,5 +1,11 @@
-import { describe, expect, it } from "vite-plus/test";
-import { notFound, refusal } from "../src/local.ts";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { cancel, status, submit } from "../src/index.ts";
+import { settle } from "./settle.ts";
+import { elapsedText, limitText, notFound, refusal } from "../src/local.ts";
 import { main } from "../src/main.ts";
 
 it("fails a command that is not built yet", async () => {
@@ -65,6 +71,24 @@ describe("refused commands", () => {
 });
 
 describe("commands that do not exist", () => {
+  it("refuses a missing light submission even with remote mode enabled", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "fleetjobs-"));
+    vi.stubEnv("FLEETJOBS_DIR", dir);
+    vi.stubEnv("FLEETJOBS_REMOTE", "1");
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    try {
+      expect(await main(["--light", "submit", "fj-test-no-such-command"])).toBe(127);
+      expect(await readdir(dir)).toEqual([]);
+    } finally {
+      stdout.mockRestore();
+      stderr.mockRestore();
+      await settle(dir);
+      vi.unstubAllEnvs();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("names the Forgejo CLI for its subcommands", () => {
     expect(notFound(["version"], "/", { PATH: "/usr/bin:/bin" })).toBe(
       "fj: version: command not found. fj here is fleetjobs, not the Forgejo CLI.",
@@ -74,10 +98,9 @@ describe("commands that do not exist", () => {
     );
   });
 
-  it("lets commands on PATH, executable paths and remote runs through", () => {
+  it("lets commands on PATH and executable paths through", () => {
     expect(notFound(["sh", "-c", "true"], "/", { PATH: "/usr/bin:/bin" })).toBeUndefined();
     expect(notFound(["./sh"], "/bin", { PATH: "" })).toBeUndefined();
-    expect(notFound(["nope-xyz"], "/", { PATH: "", FLEETJOBS_REMOTE: "1" })).toBeUndefined();
   });
 
   it("uses the system search path only when PATH is unset", () => {
@@ -100,3 +123,40 @@ describe("commands that do not exist", () => {
     }
   });
 });
+
+describe("time against the limit", () => {
+  it("writes the limit and the elapsed share", () => {
+    expect(limitText(1200)).toBe("20m");
+    expect(limitText(90)).toBe("1m30s");
+    expect(limitText(0)).toBe("no limit");
+    expect(elapsedText(190, 1200)).toBe("3m10s of 20m (16%)");
+    expect(elapsedText(5, 0)).toBe("5s");
+  });
+
+  it("shows elapsed against the limit for a running job in fj status", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "fleetjobs-"));
+    process.env.FLEETJOBS_DIR = dir;
+    const stdout = process.stdout.write.bind(process.stdout);
+    let text = "";
+    process.stdout.write = ((chunk: string) => (
+      (text += chunk),
+      true
+    )) as typeof process.stdout.write;
+    try {
+      const id = await submit(["sleep", "30"], { cwd: dir });
+      await until(async () => (await status()).some((job) => job.commandStartedAt !== undefined));
+      expect(await main(["status"])).toBe(0);
+      expect(text).toMatch(new RegExp(`${id}  running\\s+\\d+s of 20m`));
+      await cancel(id);
+    } finally {
+      process.stdout.write = stdout;
+      await settle(dir);
+      delete process.env.FLEETJOBS_DIR;
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 15_000);
+});
+
+async function until(check: () => Promise<boolean>): Promise<void> {
+  for (let i = 0; i < 100 && !(await check()); i++) await sleep(50);
+}

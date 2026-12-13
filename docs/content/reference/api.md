@@ -50,6 +50,8 @@ const decisions = schedule(state, "default");
 | Export | What it is |
 | --- | --- |
 | `schedule(state, policy)` | Pure. Takes a `QueueState` and `"bash"` or `"default"` and returns one `Decision` for each queued job |
+| `explainSchedule(state)` | Pure. Returns the `"default"` decisions and, for each, a `PlacementReason`: the estimate, whether it was assumed, every place weighed with `freeAt`, `overhead`, `speed` and `finishAt` (earliest finish first), and the local memory gate when it closed this machine |
+| `localPressure(proc)` | Reads `/proc/pressure` under `proc`. Gives `cpuSome`, `ioFull` and `memoryFull`, each a percent, or `null` when the kernel reports none. The slot gates still treat `null` as 100 |
 | `SLOTS`, `HALF_LIFE` | The local slot names, and the half-life of the usage count in seconds |
 | `replay(logs, options)` | Runs the scheduler over `Logs` and returns a `ReplayReport`, schema `fleetjobs/replay@1` |
 | `REPLAY_SCHEMA` | `"fleetjobs/replay@1"` |
