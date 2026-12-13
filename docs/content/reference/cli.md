@@ -50,7 +50,7 @@ Stops the job and waits for its record to be done.
 
 ### `fj status [--json]`
 
-Lists the queued and running jobs and the ones that ended in the last 10 minutes, one per line: id, state or `exit <code>`, time in that state, lane, folder and command. With `--json` it prints `fleetjobs/status@1`, which holds the [job records](/reference/job).
+Lists the queued and running jobs and the ones that ended in the last 10 minutes, one per line: id, state or `exit <code>`, time in that state, lane, folder and command. While a job's time limit is active, it shows elapsed time against that limit, as `3m10s of 20m`. The limit includes setup on the host, such as dependency installation, but not file transfers or time spent waiting for a memory retry. With `--json` it prints `fleetjobs/status@1`, which holds the [job records](/reference/job).
 
 ### `fj night`
 
@@ -58,7 +58,7 @@ Lists the queued and running jobs and the ones that ended in the last 10 minutes
 
 ### `fj replay`
 
-Runs the scheduler over the job log as if the jobs arrived again, and compares the simulated waits with the logged ones, for each lane and each day. Each job keeps the class, estimate and remote setting its record holds. The scheduler places jobs where they finish first, here or on the hosts you give with `--host`; a host's speed comes from the commands that passed both there and here, copy included. With `--json` it prints `fleetjobs/replay@1`.
+Runs the scheduler over the job log as if queued jobs arrived again, and compares the simulated waits with the logged ones, for each lane and each day. Each job keeps the class, estimate and remote setting its record holds. The scheduler places jobs where they finish first, here or on the hosts you give with `--host`; a host's speed comes from the commands that passed both there and here, copy included. Dev and watch runs count only in the parsed totals. Jobs with no simulated placement or recorded queue deadline are reported as unplaced and excluded from simulated waits. With `--json` it prints `fleetjobs/replay@2`.
 
 ```sh
 fj replay --host build-box:2 --from 2026-11-27

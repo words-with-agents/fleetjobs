@@ -28,7 +28,7 @@ The package ships the same instructions as a skill, at `skills/fleetjobs/SKILL.m
 | See the queue | `fj status --json` |
 | Stop a job | `fj cancel <id>` |
 
-Output of the job goes to stdout and stderr as it would without `fj`. fleetjobs' own lines, such as why a job waits, go to stderr. `fj submit` prints only the job id on stdout. Stdin is not passed to the job.
+Output of the job goes to stdout and stderr as it would without `fj`. fleetjobs' own lines, such as why a job waits, go to stderr. A job that waited in the queue starts with `fleetjobs: started after 42s in queue, limit 20m`. A job that ran 10 seconds or more, or hit its limit, ends with `fleetjobs: done in 3m10s of 20m (16%)`; read that share before you raise `FLEETJOBS_MAX`. `fj submit` prints only the job id on stdout. Stdin is not passed to the job.
 
 ## What the exit code means
 
@@ -50,5 +50,6 @@ Any other code is the command's own, whether it ran here or on a host.
 - Where the job runs. Do not set `FLEETJOBS_LOCAL` or `FLEETJOBS_REMOTE` unless a task needs the job on this machine or on a host.
 - Whether to run a job twice. A second identical call from the same folder follows the first job, and says so. Files changed after the first started are not in its result.
 - Whether to believe a remote failure. See [Trust](/guide/trust).
+- When a host's copies of your checkout go. A host deletes the mirrors in `~/overflow/mirror` unused for three days, or the least recently used when its disk runs low. See [Mirrors on the host's disk](/guide/hosts#mirrors-on-the-hosts-disk).
 
 A job survives its client. If your tool call times out, the job is still running: `fj status` shows it and `fj wait <id>` returns its exit code. In a program, use [the library](/reference/api).

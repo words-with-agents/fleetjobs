@@ -24,6 +24,8 @@ export interface Job {
   state: "queued" | "running" | "done";
   submittedAt: number;
   startedAt?: number;
+  /** Start of the active command attempt, while its time budget is in use. */
+  commandStartedAt?: number;
   endedAt?: number;
   where?: string;
   slot?: string;
@@ -52,6 +54,30 @@ export interface QueueState {
 export type Decision =
   | { id: string; start: string; slot?: string; finishAt?: number }
   | { id: string; wait: string };
+
+/** A place `schedule` weighed for a job, with the times in epoch milliseconds and the speed and copy seconds it used. */
+export interface PlacementOption {
+  where: string;
+  slot?: string;
+  /** When the place is free; `QueueState.now` or earlier means free now. */
+  freeAt: number;
+  /** Seconds added to every job there: the copy to a host. */
+  overhead: number;
+  speed: number;
+  /** `freeAt` plus overhead plus the estimate divided by speed. */
+  finishAt: number;
+}
+
+export interface PlacementReason {
+  id: string;
+  /** The seconds used, from the job's history or the assumed default. */
+  estimate: number;
+  estimateAssumed: boolean;
+  /** Earliest finish first; the first one is where the job starts or waits. Empty when none was open. */
+  options: PlacementOption[];
+  /** Set when the local memory gate closed this machine's places. */
+  memory?: { needKb: number; availableKb: number };
+}
 
 /** A machine from the config file's `hosts`. */
 export interface Host {

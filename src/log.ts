@@ -8,7 +8,7 @@ import { storeDir } from "./store.ts";
 export interface LoggedJob {
   end: number;
   lane: Job["lane"];
-  /** The local slot (`heavy-1` to `heavy-3`, `light-1`, `light-2`), `remote-<host>`, or `none` for a job that gave up. */
+  /** The local slot, `remote-<host>`, `slotless` for a run outside the queue, or `none` if it never started. */
   slot: string;
   waited: number;
   ran: number;
@@ -59,7 +59,7 @@ export function parseJobs(text: string, file: string, logs: Logs = emptyLogs()):
         job.startedAt === undefined
           ? "none"
           : job.where === "local"
-            ? job.slot!
+            ? (job.slot ?? "slotless")
             : `remote-${job.where}`,
       waited: Math.round(started - job.submittedAt),
       ran: Math.round(end - started),

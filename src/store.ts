@@ -182,10 +182,19 @@ export async function setKey(key: string, id: string): Promise<void> {
 }
 
 /** Removes the key while it still points at `id`. Call it under the lock. */
-export async function clearKey(key: string, id: string): Promise<void> {
+async function clearKey(key: string, id: string): Promise<void> {
   // No key file: liveJobs already dropped it.
   if ((await readFile(keyFile(key), "utf8").catch(() => undefined)) === id)
     await unlink(keyFile(key));
+}
+
+/** Only the owner can move a live job to the log. */
+export async function endJob(job: Job): Promise<void> {
+  await withLock(async () => {
+    await writeJob(job);
+    await clearKey(job.key, job.id);
+    await appendLog(job);
+  });
 }
 
 /**
@@ -204,7 +213,7 @@ export async function liveJobs(): Promise<Job[]> {
 }
 
 /** Appends the final record to log/jobs.jsonl, rolling it at 2 MB. Call it under the lock. */
-export async function appendLog(job: Job): Promise<void> {
+async function appendLog(job: Job): Promise<void> {
   const file = logFile();
   const size = await stat(file).then(
     (s) => s.size,

@@ -4,7 +4,7 @@ import { HALF_LIFE, schedule, SLOTS } from "./policy.ts";
 import type { LoggedJob, Logs } from "./log.ts";
 import { JOB_SCHEMA, type Job, type QueueState } from "./schema.ts";
 
-export const REPLAY_SCHEMA = "fleetjobs/replay@1";
+export const REPLAY_SCHEMA = "fleetjobs/replay@2";
 
 export interface ReplayOptions {
   /** First and last day to replay, `YYYY-MM-DD` in local time, by the day a job ended. */
@@ -33,7 +33,14 @@ export interface ReplayReport {
   from: string;
   to: string;
   /** What the parser read in the window, for checking against the log itself. */
-  parsed: { jobs: number; exit75: number; waited: number; ran: number; unparsed: number };
+  parsed: {
+    jobs: number;
+    slotless: number;
+    exit75: number;
+    waited: number;
+    ran: number;
+    unparsed: number;
+  };
   assumptions: {
     /** Per slot, the hours the log shows it empty while jobs of its lane waited. */
     heldHours: Record<string, number>;
@@ -41,6 +48,8 @@ export interface ReplayReport {
     hosts: { name: string; slots: number; speed: number }[];
   };
   lanes: Lanes<{ logged: LaneStats; simulated: LaneStats }>;
+  /** Queued jobs with no simulated start or recorded queue deadline, excluded from simulated waits. */
+  unplaced: Lanes<number>;
   days: { day: string; logged: Lanes<number>; simulated: Lanes<number> }[];
 }
 
@@ -157,8 +166,9 @@ class Capacity {
 
   /** Stand-in jobs for the slots held at `t`. */
   holders(t: number): Job[] {
-    return [...this.held].flatMap(([slot, spans]) =>
-      spanAt(spans, t) === undefined
+    return [...this.held].flatMap(([slot, spans]) => {
+      const span = spanAt(spans, t);
+      return span === undefined
         ? []
         : [
             {
@@ -171,6 +181,7 @@ class Capacity {
               class: "normal",
               worktree: "",
               max: 0,
+              ...(span[1] === Infinity ? { estimate: Infinity } : {}),
               remote: "never",
               state: "running",
               submittedAt: t * 1000,
@@ -180,8 +191,8 @@ class Capacity {
               owner: { pid: 0, start: 0 },
               attempts: [],
             } satisfies Job,
-          ],
-    );
+          ];
+    });
   }
 
   /** The next moment after `t` a held slot frees. */
@@ -206,7 +217,7 @@ function speedOf(host: string, jobs: readonly LoggedJob[]): number {
   const local = new Map<string, number[]>();
   const remote = new Map<string, number[]>();
   for (const job of jobs) {
-    if (job.exit !== 0 || job.slot === "none") continue;
+    if (job.exit !== 0 || job.slot === "none" || job.slot === "slotless") continue;
     const key = `${job.cwd}: ${job.command}`;
     if (job.slot === `remote-${host}`) push(remote, key, job.ran);
     else if (!job.slot.startsWith("remote-")) push(local, key, job.ran);
@@ -221,48 +232,55 @@ function speedOf(host: string, jobs: readonly LoggedJob[]): number {
 }
 
 export function replay(logs: Logs, options: ReplayOptions = {}): ReplayReport {
-  const capacity = new Capacity(logs.jobs);
+  const capacity = new Capacity(logs.jobs.filter((job) => job.slot !== "slotless"));
   const days = [...new Set(logs.jobs.map((job) => day(job.end)))].sort();
   const from = options.from ?? days[0] ?? "";
   const to = options.to ?? days.at(-1) ?? "";
   const window = logs.jobs.filter((job) => day(job.end) >= from && day(job.end) <= to);
   const hosts = (options.hosts ?? []).map((h) => ({ ...h, speed: speedOf(h.name, logs.jobs) }));
 
-  const sims: Sim[] = window.map((logged, i) => {
-    const arrival = logged.end - logged.ran - logged.waited;
-    const host = logged.slot.startsWith("remote-") ? logged.slot.slice(7) : undefined;
-    const speed = hosts.find((h) => h.name === host)?.speed ?? 1;
-    return {
-      job: {
-        schema: JOB_SCHEMA,
-        id: String(i),
-        key: `${logged.lane} ${logged.cwd}: ${logged.command}`,
-        cwd: logged.cwd,
-        argv: [logged.command],
-        lane: logged.lane,
-        class: logged.class,
-        worktree: logged.worktree,
-        ...(logged.estimate === undefined ? {} : { estimate: logged.estimate }),
-        max: 0,
-        remote: logged.remote,
-        state: "queued",
-        submittedAt: arrival * 1000,
-        owner: { pid: 0, start: 0 },
-        attempts: [],
-      },
-      logged,
-      arrival,
-      local: logged.slot === "none" ? 0 : logged.ran * speed,
-      ...(host === undefined ? {} : { host }),
-      ...(logged.slot === "none" ? { deadline: arrival + logged.waited } : {}),
-    };
-  });
+  const sims: Sim[] = window
+    .filter((job) => job.slot !== "slotless")
+    .map((logged, i) => {
+      const arrival = logged.end - logged.ran - logged.waited;
+      const host = logged.slot.startsWith("remote-") ? logged.slot.slice(7) : undefined;
+      const speed = hosts.find((h) => h.name === host)?.speed ?? 1;
+      return {
+        job: {
+          schema: JOB_SCHEMA,
+          id: String(i),
+          key: `${logged.lane} ${logged.cwd}: ${logged.command}`,
+          cwd: logged.cwd,
+          argv: [logged.command],
+          lane: logged.lane,
+          class: logged.class,
+          worktree: logged.worktree,
+          ...(logged.estimate === undefined ? {} : { estimate: logged.estimate }),
+          max: 0,
+          remote: logged.remote,
+          state: "queued",
+          submittedAt: arrival * 1000,
+          owner: { pid: 0, start: 0 },
+          attempts: [],
+        },
+        logged,
+        arrival,
+        local: logged.slot === "none" ? 0 : logged.ran * speed,
+        ...(host === undefined ? {} : { host }),
+        ...(logged.slot === "none" ? { deadline: arrival + logged.waited } : {}),
+      };
+    });
   sims.sort((a, b) => a.arrival - b.arrival);
   simulate(sims, hosts, capacity);
 
   const lane = (l: Job["lane"]) => sims.filter((s) => s.logged.lane === l);
-  const waits = (list: Sim[]) => list.map((s) => (s.start ?? s.deadline!) - s.arrival);
+  const simulatedWait = (s: Sim) => {
+    const finishedWaiting = s.start ?? s.deadline;
+    return finishedWaiting === undefined ? undefined : finishedWaiting - s.arrival;
+  };
+  const waits = (list: Sim[]) => list.map(simulatedWait).filter((wait) => wait !== undefined);
   const loggedWaits = (list: Sim[]) => list.map((s) => s.logged.waited);
+  const unplaced = { heavy: 0, light: 0 };
   const perDay = new Map<string, { logged: Lanes<number>; simulated: Lanes<number> }>();
   for (const s of sims) {
     const d = day(s.logged.end);
@@ -271,7 +289,9 @@ export function replay(logs: Logs, options: ReplayOptions = {}): ReplayReport {
       simulated: { heavy: 0, light: 0 },
     };
     entry.logged[s.logged.lane] += s.logged.waited;
-    entry.simulated[s.logged.lane] += (s.start ?? s.deadline!) - s.arrival;
+    const waited = simulatedWait(s);
+    if (waited === undefined) unplaced[s.logged.lane]++;
+    else entry.simulated[s.logged.lane] += waited;
     perDay.set(d, entry);
   }
   return {
@@ -280,6 +300,7 @@ export function replay(logs: Logs, options: ReplayOptions = {}): ReplayReport {
     to,
     parsed: {
       jobs: window.length,
+      slotless: window.length - sims.length,
       exit75: window.filter((job) => job.exit === 75).length,
       waited: window.reduce((sum, job) => sum + job.waited, 0),
       ran: window.reduce((sum, job) => sum + job.ran, 0),
@@ -297,6 +318,7 @@ export function replay(logs: Logs, options: ReplayOptions = {}): ReplayReport {
       heavy: { logged: stats(loggedWaits(lane("heavy"))), simulated: stats(waits(lane("heavy"))) },
       light: { logged: stats(loggedWaits(lane("light"))), simulated: stats(waits(lane("light"))) },
     },
+    unplaced,
     days: [...perDay]
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([d, v]) => ({
@@ -389,9 +411,11 @@ function simulate(
     for (const s of running.values()) soonest = Math.min(soonest, s.end!);
     for (const s of queued.values())
       if (s.deadline !== undefined) soonest = Math.min(soonest, s.deadline);
-    // With jobs waiting, a held slot freeing or a running job turning long can start one.
-    if (queued.size > 0)
-      soonest = Math.min(soonest, capacity.nextFree(t), (Math.floor(t / 60) + 1) * 60);
+    // Only running jobs' estimated finishes can change between events.
+    if (queued.size > 0) {
+      soonest = Math.min(soonest, capacity.nextFree(t));
+      if (running.size > 0) soonest = Math.min(soonest, (Math.floor(t / 60) + 1) * 60);
+    }
     if (soonest === Infinity) break;
     t = Math.max(soonest, t);
   }
@@ -415,8 +439,9 @@ function laneLine(
 export function replayText(report: ReplayReport): string {
   const { parsed, assumptions } = report;
   const lines = [
-    `Replayed ${parsed.jobs} jobs that ended ${report.from} to ${report.to}.`,
+    `Replayed ${parsed.jobs - parsed.slotless} queued jobs that ended ${report.from} to ${report.to}.`,
     `Parsed: ${parsed.jobs} jobs, ${parsed.exit75} exit 75, ${parsed.waited} s waited, ${parsed.ran} s ran, ${parsed.unparsed} unparsed lines.`,
+    `Outside the queue: ${parsed.slotless} jobs. Unplaced in replay: ${report.unplaced.heavy} heavy, ${report.unplaced.light} light.`,
     laneLine("heavy", report.lanes.heavy),
     laneLine("light", report.lanes.light),
     `Slots held by something the log doesn't name (hours): ${Object.entries(assumptions.heldHours)

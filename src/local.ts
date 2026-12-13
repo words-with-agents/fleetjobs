@@ -12,6 +12,7 @@ import type { Job, QueueState } from "./schema.ts";
 import { words } from "./remote.ts";
 import { addNight } from "./night.ts";
 import { readConfig } from "./store.ts";
+import { readPressure } from "./pressure.ts";
 
 export interface Machine {
   /** Where /proc is. */
@@ -105,16 +106,9 @@ function memAvailableKb(proc: string): number {
   return Number(/^MemAvailable:\s+(\d+)/m.exec(readFileSync(join(proc, "meminfo"), "utf8"))?.[1]);
 }
 
-/** The 10-second average, as a whole percent, of one line of /proc/pressure/<resource>. */
+/** A kernel without pressure stall info never opens an extra slot, so unavailable counts as 100 here. */
 function pressure(proc: string, resource: "cpu" | "io" | "memory", kind: "some" | "full"): number {
-  let text: string;
-  try {
-    text = readFileSync(join(proc, "pressure", resource), "utf8");
-  } catch {
-    return 100; // a kernel without pressure stall info never opens an extra slot
-  }
-  const line = text.split("\n").find((l) => l.startsWith(`${kind} `));
-  return Math.floor(Number(/avg10=([\d.]+)/.exec(line ?? "")?.[1]));
+  return readPressure(proc, resource, kind) ?? 100;
 }
 
 /**
@@ -241,9 +235,22 @@ export function refusal(argv: readonly string[], env: NodeJS.ProcessEnv): string
 
 // --- running one job here ---
 
-function duration(seconds: number): string {
+export function duration(seconds: number): string {
   const s = Math.round(seconds);
   return s >= 60 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s` : `${s}s`;
+}
+
+/** A time limit as people write it: `20m`, `1m30s`, `45s`, or `no limit` for 0. */
+export function limitText(max: number): string {
+  if (max === 0) return "no limit";
+  return max >= 60 && max % 60 === 0 ? `${max / 60}m` : max < 60 ? `${max}s` : duration(max);
+}
+
+/** How far into its limit a job is: `3m10s of 20m (16%)`, or just the time when it has none. */
+export function elapsedText(seconds: number, max: number): string {
+  return max === 0
+    ? duration(seconds)
+    : `${duration(seconds)} of ${limitText(max)} (${Math.round((seconds / max) * 100)}%)`;
 }
 
 const sliceOf = (env: NodeJS.ProcessEnv): string =>
@@ -350,7 +357,7 @@ function sliceHasRoom(machine: Machine, slice: string, kb: number): boolean {
 }
 
 export interface LocalRun {
-  done: Promise<{ exit: number; attempts: Job["attempts"] }>;
+  done: Promise<{ exit: number; attempts: Job["attempts"]; timedOut: boolean }>;
   /** Stops the job: TERM to its group, KILL after `killAfterMs`. */
   stop(): void;
 }
@@ -360,7 +367,12 @@ export interface LocalRun {
  * 137, is retried once when memory frees up, and after a second kill goes to the night queue.
  * `say` receives fleetjobs' own lines for the job's stderr.
  */
-export function runLocal(job: Job, machine: Machine, say: (line: string) => void): LocalRun {
+export function runLocal(
+  job: Job,
+  machine: Machine,
+  say: (line: string) => void,
+  onRun?: (startedAt: number | undefined) => Promise<void>,
+): LocalRun {
   let stopped = false;
   let child: ChildProcess | undefined;
   const signalGroup = (signal: NodeJS.Signals): void => {
@@ -412,12 +424,16 @@ export function runLocal(job: Job, machine: Machine, say: (line: string) => void
     const stamp = Math.floor(Date.now() / 1000);
     let scope = scopeFor(machine, `fleetjobs-${process.pid}-${stamp}.scope`);
     let exit = CANCELLED;
+    let timedOut = false;
     for (const attempt of [1, 2]) {
       if (stopped) break;
       const started = Date.now();
+      void onRun?.(started / 1000);
       const result = await once(scope);
       exit = stopped ? CANCELLED : result.exit;
       const seconds = (Date.now() - started) / 1000;
+      timedOut = result.timedOut;
+      await onRun?.(undefined);
       const oom =
         scope !== undefined && exit !== 0 && !stopped
           ? await oomKilled(machine, scope.unit)
@@ -465,7 +481,7 @@ export function runLocal(job: Job, machine: Machine, say: (line: string) => void
       say(`  fj night show ${id}      (tomorrow: its state and output)`);
       break;
     }
-    return { exit, attempts };
+    return { exit, attempts, timedOut };
   })();
 
   /**

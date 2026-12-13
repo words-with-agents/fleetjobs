@@ -9,6 +9,7 @@ const fixture = (name: string) => fileURLToPath(new URL(`fixtures/${name}`, impo
 it("sums what it parsed", () => {
   expect(replay(readLogs([fixture("jobs.jsonl")])).parsed).toEqual({
     jobs: 2,
+    slotless: 0,
     exit75: 0,
     waited: 14,
     ran: 80,
@@ -39,6 +40,32 @@ const record = (id: string, slot: string, at: number, waited: number, ran: numbe
   exit: 0,
   owner: { pid: 1, start: 0 },
   attempts: [],
+});
+
+it("counts a completed slotless run only in the parsed totals", () => {
+  const job = record("dev", "heavy-1", 0, 0, 20);
+  delete job.slot;
+  const logs = parseJobs(JSON.stringify(job), "jobs.jsonl");
+  expect(logs.jobs[0]).toMatchObject({ slot: "slotless", ran: 20 });
+  const report = replay(logs, { hosts: [{ name: "build-box", slots: 1 }] });
+  expect(report.parsed).toMatchObject({ jobs: 1, slotless: 1, ran: 20 });
+  expect(report.lanes.heavy.logged.jobs).toBe(0);
+  expect(report.unplaced.heavy).toBe(0);
+  expect(report.days).toEqual([]);
+});
+
+it("reports a remote-only job as unplaced without a host and places it with one", () => {
+  const remote = { ...record("remote", "heavy-1", 0, 10, 60), where: "build-box" };
+  delete remote.slot;
+  const logs = parseJobs(JSON.stringify(remote), "jobs.jsonl");
+  const withoutHost = replay(logs);
+  expect(withoutHost.unplaced).toEqual({ heavy: 1, light: 0 });
+  expect(withoutHost.lanes.heavy.logged.total).toBe(10);
+  expect(withoutHost.lanes.heavy.simulated.jobs).toBe(0);
+  expect(withoutHost.days[0]?.simulated.heavy).toBe(0);
+  const withHost = replay(logs, { hosts: [{ name: "build-box", slots: 1 }] });
+  expect(withHost.unplaced.heavy).toBe(0);
+  expect(withHost.lanes.heavy.simulated).toMatchObject({ jobs: 1, total: 0 });
 });
 
 // Two builds hold both heavy slots for 100 s; a third arrives 10 s in and waits for one.
