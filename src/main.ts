@@ -2,7 +2,7 @@
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { createOut, failure, FailureError, readerFlags, type Out, type Renderer } from "readerly";
-import { refusal } from "./local.ts";
+import { duration, limitText, refusal } from "./local.ts";
 import { cancelJob, follow, listJobs, submitJob } from "./jobs.ts";
 import { defaultLogFiles, readLogs } from "./log.ts";
 import { REPLAY_SCHEMA, replay, replayText } from "./replay.ts";
@@ -213,7 +213,11 @@ function showStatus(out: Out, jobs: Job[]): number {
   const lines = jobs.map((job) => {
     const since = job.endedAt ?? job.startedAt ?? job.submittedAt;
     const state = job.state === "done" ? `exit ${job.exit}` : job.state;
-    return `${job.id}  ${state.padEnd(9)} ${duration(now - since).padStart(6)}  ${job.lane.padEnd(5)}  ${job.cwd}  ${job.argv.join(" ")}`;
+    const against =
+      job.state === "running" && job.max > 0 && job.commandStartedAt !== undefined
+        ? `${duration(now - job.commandStartedAt)} of ${limitText(job.max)}`
+        : duration(now - since);
+    return `${job.id}  ${state.padEnd(9)} ${against.padStart(6)}  ${job.lane.padEnd(5)}  ${job.cwd}  ${job.argv.join(" ")}`;
   });
   out.write(lines.length === 0 ? "No jobs.\n" : `${lines.join("\n")}\n`);
   const live = jobs.filter((job) => job.state !== "done").length;
@@ -243,11 +247,6 @@ function replayCommand(
   out.set(report);
   out.write(replayText(report));
   return out.end({ summary: `in ${report.parsed.jobs} jobs under ${policy}` });
-}
-
-function duration(seconds: number): string {
-  const s = Math.round(seconds);
-  return s >= 60 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s` : `${s}s`;
 }
 
 /** `--json` prints fleetjobs' own document, or readerly's failure document. */
