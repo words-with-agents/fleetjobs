@@ -61,6 +61,14 @@ it("runs a command and returns its exit code, stdout and stderr apart", async ()
   expect({ code, stdout, stderr }).toEqual({ code: 3, stdout: "out\n", stderr: "err\n" });
 });
 
+it("warns that piped input does not reach the job", async () => {
+  const client = fj(["sh", "-c", "cat; echo done"]);
+  client.child.stdin!.end("rules\n");
+  const { code, stdout, stderr } = await client.done;
+  expect({ code, stdout }).toEqual({ code: 0, stdout: "done\n" });
+  expect(stderr).toContain("fleetjobs: stdin is not passed to the job");
+});
+
 it("keeps stderr quiet when a short command exits with 124 on its own", async () => {
   expect((await fj(["sh", "-c", "exit 124"]).done).code).toBe(124);
   expect(await jobStderr()).toBe("");

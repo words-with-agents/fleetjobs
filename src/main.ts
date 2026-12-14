@@ -1,4 +1,5 @@
 // The command line behind `src/cli.ts`, loaded only when the run needs more than `--version`.
+import { fstatSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { createOut, failure, FailureError, readerFlags, type Out, type Renderer } from "readerly";
@@ -23,7 +24,7 @@ Usage:
   fj replay [--log <file>] [--host <h:n>] [--json]  run the scheduler over the job log
 
 A job outlives the fleetjobs that started it: Ctrl-C cancels it, a killed fleetjobs leaves it
-running, and fj wait <id> picks it up again. Stdin is not passed to the job.
+running, and fj wait <id> picks it up again. Stdin is not passed to the job; piped input gets a warning.
 
 Options:
   --light          use the light lane
@@ -112,6 +113,11 @@ export async function main(argv: readonly string[]): Promise<number> {
       out.end();
       return 127;
     }
+    if ((name === "run" || name === "submit") && (await stdinHasInput()))
+      // On stderr now: out keeps messages until out.end(), which a plain run never reaches.
+      process.stderr.write(
+        "fleetjobs: stdin is not passed to the job, so the command reads no input. Write the input to a file and pass its path, or run the command without fj.\n",
+      );
     switch (name) {
       case undefined:
         process.stdout.write(usage);
@@ -188,6 +194,21 @@ async function night(out: Out, [sub = "list", id]: string[]): Promise<number> {
 function onlyId(positionals: string[], command: string): string {
   if (positionals.length !== 1) throw usageError(`fleetjobs ${command} takes one job id.`);
   return positionals[0]!;
+}
+
+/** Whether stdin holds input the caller meant for the command, which the job never reads. */
+async function stdinHasInput(): Promise<boolean> {
+  const stdin = fstatSync(0);
+  if (stdin.isFile()) return stdin.size > 0;
+  if (!stdin.isFIFO() && !stdin.isSocket()) return false;
+  // Some harnesses hold an idle pipe open on every command, so only data that arrives counts.
+  const found = await new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => resolve(false), 100);
+    process.stdin.once("data", () => resolve(true)).once("end", () => resolve(false));
+    process.stdin.once("close", () => clearTimeout(timer));
+  });
+  process.stdin.destroy();
+  return found;
 }
 
 const output = {
