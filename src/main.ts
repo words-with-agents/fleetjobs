@@ -24,7 +24,8 @@ Usage:
   fj replay [--log <file>] [--host <h:n>] [--json]  run the scheduler over the job log
 
 A job outlives the fleetjobs that started it: Ctrl-C cancels it, a killed fleetjobs leaves it
-running, and fj wait <id> picks it up again. Stdin is not passed to the job; piped input gets a warning.
+running, and fj wait <id> picks it up again. Stdin is not passed to the job. A non-empty file
+redirected to stdin gets a warning; pipes are not checked.
 
 Options:
   --light          use the light lane
@@ -113,7 +114,7 @@ export async function main(argv: readonly string[]): Promise<number> {
       out.end();
       return 127;
     }
-    if ((name === "run" || name === "submit") && (await stdinHasInput()))
+    if ((name === "run" || name === "submit") && stdinIsNonemptyFile())
       // On stderr now: out keeps messages until out.end(), which a plain run never reaches.
       process.stderr.write(
         "fleetjobs: stdin is not passed to the job, so the command reads no input. Write the input to a file and pass its path, or run the command without fj.\n",
@@ -196,19 +197,14 @@ function onlyId(positionals: string[], command: string): string {
   return positionals[0]!;
 }
 
-/** Whether stdin holds input the caller meant for the command, which the job never reads. */
-async function stdinHasInput(): Promise<boolean> {
-  const stdin = fstatSync(0);
-  if (stdin.isFile()) return stdin.size > 0;
-  if (!stdin.isFIFO() && !stdin.isSocket()) return false;
-  // Some harnesses hold an idle pipe open on every command, so only data that arrives counts.
-  const found = await new Promise<boolean>((resolve) => {
-    const timer = setTimeout(() => resolve(false), 100);
-    process.stdin.once("data", () => resolve(true)).once("end", () => resolve(false));
-    process.stdin.once("close", () => clearTimeout(timer));
-  });
-  process.stdin.destroy();
-  return found;
+function stdinIsNonemptyFile(): boolean {
+  try {
+    const stdin = fstatSync(0);
+    return stdin.isFile() && stdin.size > 0;
+  } catch {
+    // A caller can close stdin, and an unavailable descriptor must not block submission.
+    return false;
+  }
 }
 
 const output = {
