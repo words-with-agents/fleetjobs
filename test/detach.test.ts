@@ -61,6 +61,38 @@ it("runs a command and returns its exit code, stdout and stderr apart", async ()
   expect({ code, stdout, stderr }).toEqual({ code: 3, stdout: "out\n", stderr: "err\n" });
 });
 
+it("warns that a file redirected to stdin does not reach the job", async () => {
+  await writeFile(join(dir, "input"), "rules\n");
+  const result = spawnSync(
+    "sh",
+    ["-c", `"$1" "$2" --light sh -c 'cat; echo done' < input`, "sh", process.execPath, cli],
+    { cwd: dir, env: process.env, encoding: "utf8", timeout: 5000 },
+  );
+  expect(result.status).toBe(0);
+  expect(result.stdout).toBe("done\n");
+  expect(result.stderr).toContain("fleetjobs: stdin is not passed to the job");
+});
+
+it("leaves every record in the caller's stdin pipe for the shell loop", () => {
+  const result = spawnSync(
+    "sh",
+    [
+      "-c",
+      `printf 'one\ntwo\nthree\n' | while IFS= read -r line; do
+        "$1" "$2" submit --light true >/dev/null || exit "$?"
+        printf '%s\n' "$line"
+      done`,
+      "sh",
+      process.execPath,
+      cli,
+    ],
+    { cwd: dir, env: process.env, encoding: "utf8", timeout: 5000 },
+  );
+  expect(result.status).toBe(0);
+  expect(result.stdout).toBe("one\ntwo\nthree\n");
+  expect(result.stderr).toBe("");
+});
+
 it("keeps stderr quiet when a short command exits with 124 on its own", async () => {
   expect((await fj(["sh", "-c", "exit 124"]).done).code).toBe(124);
   expect(await jobStderr()).toBe("");
