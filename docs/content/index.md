@@ -12,8 +12,7 @@ Queue a command, and fleetjobs runs it on the first machine with room. Your agen
 
 #agents
 ```text
-Install fleetjobs as a dependency.
-Read https://fleetjobs.wordswithagents.com/guide/agents, then run every build and test through `fj <command>`.
+Set up fleetjobs so every build and test runs through `fj`, following https://fleetjobs.wordswithagents.com/guide/agents
 ```
 
 #humans

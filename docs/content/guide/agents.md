@@ -7,6 +7,8 @@ icon: i-lucide-bot
 
 An agent runs every build and test through `fj`, and fleetjobs picks the machine. The agent reads an exit code and never chooses a host.
 
+If `fj` is not available, [install fleetjobs](/guide/installation) before adding the instructions below.
+
 ## Paste this into AGENTS.md
 
 ```md [AGENTS.md]
