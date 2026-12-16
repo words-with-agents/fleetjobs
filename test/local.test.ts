@@ -225,28 +225,45 @@ async function fakeSlice(folder: string, avg10: number, currentGb = 10): Promise
     `some avg10=90.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=${avg10} avg60=0.00 avg300=0.00 total=0\n`,
   );
   await writeFile(join(folder, "memory.max"), `${22 * GB * 1024}\n`);
-  await writeFile(join(folder, "memory.current"), `${currentGb * GB * 1024}\n`);
+  await writeFile(join(folder, "memory.current"), `${Math.round(currentGb * GB * 1024)}\n`);
 }
 
-describe("a stall in the slice jobs share with the agents", () => {
+describe("a stall for lack of memory in the slice jobs share with the agents", () => {
   const other = job({ where: "local", slot: "heavy-1", state: "running" });
 
   it("keeps a job from joining another while the slice stalls or is nearly full", async () => {
     const m = await fakeMachine(dir);
     await writeFile(join(m.env.FAKE_STATE!, "ControlGroup"), "/agents\n");
     const slice = join(m.cgroup, "agents");
-    await fakeSlice(slice, 9.9);
+    await fakeSlice(slice, 9.9, 21.2);
     expect(crowdsStall([other], m)).toBe(false);
-    await fakeSlice(slice, 10);
+    await fakeSlice(slice, 10, 21.2);
     expect(crowdsStall([other], m)).toBe(true);
     await fakeSlice(slice, 0, 22);
+    expect(crowdsStall([other], m)).toBe(true);
+  });
+
+  it("ignores a stall while memory is free, as disk throttling causes", async () => {
+    const m = await fakeMachine(dir);
+    await writeFile(join(m.env.FAKE_STATE!, "ControlGroup"), "/agents\n");
+    const slice = join(m.cgroup, "agents");
+    await fakeSlice(slice, 60);
+    expect(crowdsStall([other], m)).toBe(false);
+    // The jobs' own slice near its MemoryHigh.
+    const jobs = join(slice, "app-t3code-fleetjobs.slice");
+    await mkdir(jobs);
+    await writeFile(join(jobs, "memory.high"), `${16 * GB * 1024}\n`);
+    await writeFile(join(jobs, "memory.current"), `${15.5 * GB * 1024}\n`);
+    expect(crowdsStall([other], m)).toBe(true);
+    await rm(jobs, { recursive: true });
+    await fakeProc(m.proc, { mem: 3 });
     expect(crowdsStall([other], m)).toBe(true);
   });
 
   it("lets a job start when only dev servers and jobs on hosts run, or when it has no scope", async () => {
     const m = await fakeMachine(dir);
     await writeFile(join(m.env.FAKE_STATE!, "ControlGroup"), "/agents\n");
-    await fakeSlice(join(m.cgroup, "agents"), 60);
+    await fakeSlice(join(m.cgroup, "agents"), 60, 21.2);
     const server = job({ where: "local", state: "running" });
     const far = job({ where: "servarica", state: "running" });
     expect(crowdsStall([server, far], m)).toBe(false);
@@ -442,14 +459,23 @@ describe("a job killed for memory", () => {
     expect(await readdir(join(m.storeDir, "night"))).toHaveLength(1);
   });
 
-  it("waits while the host stalls on memory, then retries", async () => {
-    const m = await fakeMachine(dir, { memFull: 9 }, { FLEETJOBS_OOM_WAIT: "5" });
+  it("retries during a stall when memory is free", async () => {
+    const m = await fakeMachine(dir, { memFull: 40 }, { FLEETJOBS_OOM_WAIT: "5" });
+    await state(m, "Result", "oom-kill\n");
+    await state(m, "ControlGroup", "/agents\n");
+    await fakeSlice(join(m.cgroup, "agents"), 40);
+    expect((await run(m, { argv: ["sh", "-c", counted] }).done).exit).toBe(0);
+    expect(await readdir(join(m.storeDir, "night")).catch(() => [])).toEqual([]);
+  });
+
+  it("waits while the host stalls for lack of memory, then retries", async () => {
+    const m = await fakeMachine(dir, { mem: 3, memFull: 9 }, { FLEETJOBS_OOM_WAIT: "5" });
     await state(m, "Result", "oom-kill\n");
     const lines: string[] = [];
-    const result = run(m, { argv: ["sh", "-c", counted] }, lines).done;
+    const result = run(m, { argv: ["sh", "-c", counted], lane: "light" }, lines).done;
     await sleep(100);
     expect(lines.join("\n")).not.toContain("retrying now.");
-    await fakeProc(m.proc, { memFull: 0 });
+    await fakeProc(m.proc, { mem: 3, memFull: 0 });
     expect((await result).exit).toBe(0);
   });
 
@@ -568,7 +594,7 @@ describe("the detached supervisor", () => {
     const slice = join(dir, "agents");
     // The supervisor joins this to /sys/fs/cgroup.
     await writeFile(join(m.env.FAKE_STATE!, "ControlGroup"), `../../..${slice}\n`);
-    await fakeSlice(slice, 30);
+    await fakeSlice(slice, 30, 21.2);
     const path = process.env.PATH;
     Object.assign(process.env, m.env, { PATH: `${dir}:${path}` });
     delete process.env.FLEETJOBS_NO_SCOPE;
