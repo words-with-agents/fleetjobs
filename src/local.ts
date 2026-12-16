@@ -280,6 +280,10 @@ export function elapsedText(seconds: number, max: number): string {
 const sliceOf = (env: NodeJS.ProcessEnv): string =>
   env.FLEETJOBS_SLICE ?? "app-t3code-fleetjobs.slice";
 
+/** The slice above fleetjobs', which the jobs share with the agents' sessions. */
+const parentSlice = (env: NodeJS.ProcessEnv): string =>
+  `${sliceOf(env).replace(/-[^-]*$/, "")}.slice`;
+
 interface Scope {
   /** The command words that put the job in its scope, up to and including the `--`. */
   prefix: string[];
@@ -352,10 +356,11 @@ async function oomKilled(
 }
 
 /**
- * Whether a slice has room for `kb` more: its memory full-stall avg10 is under 5, and `kb` still
- * leaves 512 MB below MemoryMax, where t3-oom-guard kills. True when the slice isn't running.
+ * Whether a slice has room for `kb` more: its memory full-stall avg10 is under `maxStall`, and
+ * `kb` still leaves 512 MB below MemoryMax, where t3-oom-guard kills. True when the slice isn't
+ * running.
  */
-function sliceHasRoom(machine: Machine, slice: string, kb: number): boolean {
+function sliceHasRoom(machine: Machine, slice: string, kb: number, maxStall: number): boolean {
   const shown = spawnSync(machine.systemctl, ["--user", "show", "-P", "ControlGroup", slice], {
     encoding: "utf8",
     env: runtimeEnv(machine),
@@ -373,11 +378,27 @@ function sliceHasRoom(machine: Machine, slice: string, kb: number): boolean {
   const full = Math.floor(
     Number(/^full .*avg10=([\d.]+)/m.exec(read("memory.pressure") ?? "")?.[1]),
   );
-  if (full >= 5) return false;
+  if (full >= maxStall) return false;
   const max = read("memory.max");
   const current = read("memory.current");
   if (!/^\d+$/.test(max ?? "") || !/^\d+$/.test(current ?? "")) return true;
   return Number(max) - Number(current) >= (kb + 512 * 1024) * 1024;
+}
+
+/** Half the stall at which t3-oom-guard kills, so jobs stop joining before it starts. */
+const ADMIT_STALL = 10;
+
+/**
+ * Whether one more job would join others while the slice they share stalls on memory. A job with
+ * no other beside it still starts: a stall the agents cause themselves would otherwise stop the
+ * queue. A job without a scope never enters the slice.
+ */
+export function crowdsStall(running: Job[], machine: Machine): boolean {
+  return (
+    !machine.env.FLEETJOBS_NO_SCOPE &&
+    running.some((j) => slotLane(j) !== undefined) &&
+    !sliceHasRoom(machine, parentSlice(machine.env), 0, ADMIT_STALL)
+  );
 }
 
 export interface LocalRun {
@@ -514,7 +535,6 @@ export function runLocal(
    * the slice above fleetjobs'.
    */
   async function waitForMemory(peakKb: number): Promise<boolean> {
-    const parent = `${sliceOf(machine.env).replace(/-[^-]*$/, "")}.slice`;
     const wait = Number(machine.env.FLEETJOBS_OOM_WAIT ?? 180);
     const floor = (job.lane === "light" ? 2 : 4) * GB;
     const need = Math.min(Math.max(peakKb + 2 * GB, floor), 12 * GB);
@@ -525,7 +545,7 @@ export function runLocal(
       if (
         memAvailableKb(machine.proc) >= need &&
         pressure(machine.proc, "memory", "full") < 5 &&
-        sliceHasRoom(machine, parent, peakKb)
+        sliceHasRoom(machine, parentSlice(machine.env), peakKb, 5)
       )
         return true;
       await sleep(machine.pollMs);

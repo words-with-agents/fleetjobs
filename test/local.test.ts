@@ -8,6 +8,7 @@ import { cancel, status, submit, wait } from "../src/index.ts";
 import {
   admit,
   classify,
+  crowdsStall,
   isServer,
   localState,
   readLocalConfig,
@@ -213,6 +214,47 @@ describe("the slot counts", () => {
     expect(admit("heavy", "heavy-1", [], { ...local, memAvailableKb: 3 * GB }, config)).toBe(false);
     expect(admit("light", "light-1", [], { ...local, memAvailableKb: 3 * GB }, config)).toBe(true);
     expect(admit("light", "light-1", [], { ...local, memAvailableKb: 1 * GB }, config)).toBe(false);
+  });
+});
+
+/** Puts the slice above fleetjobs' in `folder`, stalled on memory `avg10` percent of the time. */
+async function fakeSlice(folder: string, avg10: number, currentGb = 10): Promise<void> {
+  await mkdir(folder, { recursive: true });
+  await writeFile(
+    join(folder, "memory.pressure"),
+    `some avg10=90.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=${avg10} avg60=0.00 avg300=0.00 total=0\n`,
+  );
+  await writeFile(join(folder, "memory.max"), `${22 * GB * 1024}\n`);
+  await writeFile(join(folder, "memory.current"), `${currentGb * GB * 1024}\n`);
+}
+
+describe("a stall in the slice jobs share with the agents", () => {
+  const other = job({ where: "local", slot: "heavy-1", state: "running" });
+
+  it("keeps a job from joining another while the slice stalls or is nearly full", async () => {
+    const m = await fakeMachine(dir);
+    await writeFile(join(m.env.FAKE_STATE!, "ControlGroup"), "/agents\n");
+    const slice = join(m.cgroup, "agents");
+    await fakeSlice(slice, 9.9);
+    expect(crowdsStall([other], m)).toBe(false);
+    await fakeSlice(slice, 10);
+    expect(crowdsStall([other], m)).toBe(true);
+    await fakeSlice(slice, 0, 22);
+    expect(crowdsStall([other], m)).toBe(true);
+  });
+
+  it("lets a job start when only dev servers and jobs on hosts run, or when it has no scope", async () => {
+    const m = await fakeMachine(dir);
+    await writeFile(join(m.env.FAKE_STATE!, "ControlGroup"), "/agents\n");
+    await fakeSlice(join(m.cgroup, "agents"), 60);
+    const server = job({ where: "local", state: "running" });
+    const far = job({ where: "servarica", state: "running" });
+    expect(crowdsStall([server, far], m)).toBe(false);
+    expect(crowdsStall([other], { ...m, env: { ...m.env, FLEETJOBS_NO_SCOPE: "1" } })).toBe(false);
+  });
+
+  it("lets a job start where the slice does not run", async () => {
+    expect(crowdsStall([other], await fakeMachine(dir))).toBe(false);
   });
 });
 
@@ -520,4 +562,38 @@ describe("the detached supervisor", () => {
     await config({ heavy: 2 });
     expect(await wait(id)).toBe(6);
   }, 15_000);
+
+  it("starts one job during a memory stall and holds the next until the stall ends", async () => {
+    const m = await fakeMachine(dir);
+    const slice = join(dir, "agents");
+    // The supervisor joins this to /sys/fs/cgroup.
+    await writeFile(join(m.env.FAKE_STATE!, "ControlGroup"), `../../..${slice}\n`);
+    await fakeSlice(slice, 30);
+    const path = process.env.PATH;
+    Object.assign(process.env, m.env, { PATH: `${dir}:${path}` });
+    delete process.env.FLEETJOBS_NO_SCOPE;
+    try {
+      const first = await submit(["sh", "-c", "while [ ! -e go ]; do sleep 0.1; done"], {
+        cwd: dir,
+      });
+      const stateOf = async (id: string) => (await status()).find((j) => j.id === id)?.state;
+      for (let i = 0; i < 50 && (await stateOf(first)) !== "running"; i++) await sleep(100);
+      expect(await stateOf(first)).toBe("running");
+      const second = await submit(["sh", "-c", "exit 6"], { cwd: dir });
+      await sleep(1500);
+      expect(await stateOf(second)).toBe("queued");
+      expect(await readFile(join(dir, "store/jobs", second, "stderr"), "utf8")).toContain(
+        "is waiting because memory stalls here while another job runs",
+      );
+      await fakeSlice(slice, 2);
+      expect(await wait(second)).toBe(6);
+      expect(await stateOf(first)).toBe("running");
+      await writeFile(join(dir, "go"), "");
+      expect(await wait(first)).toBe(0);
+    } finally {
+      process.env.PATH = path;
+      delete process.env.FAKE_LOG;
+      delete process.env.FAKE_STATE;
+    }
+  }, 20_000);
 });

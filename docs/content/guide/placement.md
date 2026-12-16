@@ -18,6 +18,8 @@ A job waits in one of two lanes. The heavy lane is the default. The light lane, 
 
 The machine counts as idle for the third heavy slot while tasks wait for a CPU under 10% of the time, wait for disk under 25% of the time, and 8 GB are free. The second light slot opens while CPU pressure is under 20% and 4 GB are free. fleetjobs reads pressure stall information from `/proc/pressure`, because the load average counts processes that wait on disk. Without it, the extra slots stay closed.
 
+Jobs share a systemd slice with the agents' sessions, the one above `FLEETJOBS_SLICE`. While every task in that slice stalls on memory 10% of the time or more, or the slice is within 512 MB of its `MemoryMax`, a job does not start here beside another one. It waits, or goes to a host. With no other job in a slot here it starts anyway, so a stall that the sessions cause slows the queue to one job at a time and never stops it.
+
 The slot counts come from the `local` block of [the config file](/reference/config). A job over its time limit gets `TERM`, then `KILL` 30 seconds later. Raise the limit with `FLEETJOBS_MAX`.
 
 ## Order

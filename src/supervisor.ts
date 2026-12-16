@@ -9,6 +9,7 @@ import {
   admit,
   CANCELLED,
   classify,
+  crowdsStall,
   duration,
   elapsedText,
   isServer,
@@ -262,14 +263,21 @@ async function takeSlot(): Promise<boolean> {
       let decision = schedule(state).find((d) => d.id === job.id);
       if (decision === undefined) return "the scheduler skipped it";
       if ("wait" in decision) return decision.wait;
-      if (decision.start === "local" && !admit(job.lane, decision.slot, running, local, slots)) {
-        // The config closed the slot the scheduler chose. With no local memory in its view the
+      let closed: string | undefined;
+      if (decision.start === "local") {
+        if (!admit(job.lane, decision.slot, running, local, slots))
+          closed = "the local slots are full";
+        else if (crowdsStall(running, machine))
+          closed = "memory stalls here while another job runs";
+      }
+      if (closed !== undefined) {
+        // This machine closed the slot the scheduler chose. With no local memory in its view the
         // scheduler weighs only the hosts.
         const short = { ...state, local: { ...local, memAvailableKb: 0 } };
         decision = schedule(short).find((d) => d.id === job.id);
         if (decision === undefined || "wait" in decision || decision.start === "local")
           return [
-            "the local slots are full",
+            closed,
             ...state.hosts.flatMap((h) =>
               h.busy === undefined ? [] : [`${h.name} is busy (${h.busy})`],
             ),
