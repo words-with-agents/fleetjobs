@@ -5,7 +5,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { accessSync, constants as fsConstants, readFileSync, statSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Job, QueueState } from "./schema.ts";
 import { words } from "./remote.ts";
@@ -355,10 +355,47 @@ async function oomKilled(
   return result === "oom-kill" ? { by: "systemd-oomd or the kernel", peakKb } : undefined;
 }
 
+/** A file of a cgroup, or undefined for a cgroup without it, which has no such limit. */
+function cgroupFile(dir: string, name: string): string | undefined {
+  try {
+    return readFileSync(join(dir, name), "utf8").trim();
+  } catch {
+    return undefined;
+  }
+}
+
+/** The kB a cgroup may still use before `limit`; infinite when it sets none. */
+function roomKb(dir: string, limit: "memory.high" | "memory.max"): number {
+  const max = cgroupFile(dir, limit);
+  const current = cgroupFile(dir, "memory.current");
+  if (!/^\d+$/.test(max ?? "") || !/^\d+$/.test(current ?? "")) return Number.POSITIVE_INFINITY;
+  return (Number(max) - Number(current)) / 1024;
+}
+
+/** Less available memory than this is a shortage. t3-oom-guard draws the same line. */
+const SHORT_KB = 4 * GB;
+
 /**
- * Whether a slice has room for `kb` more: its memory full-stall avg10 is under `maxStall`, and
- * `kb` still leaves 512 MB below MemoryMax, where t3-oom-guard kills. True when the slice isn't
- * running.
+ * Whether memory is short: on the machine, or within 1 GB of a limit of the jobs' slice or one
+ * above it. The kernel also counts disk throttling (blk-iocost) as a memory stall, so a stall
+ * alone doesn't show that a job lacks memory.
+ */
+function memoryShort(machine: Machine, parent: string): boolean {
+  if (memAvailableKb(machine.proc) < SHORT_KB) return true;
+  const root = resolve(machine.cgroup);
+  for (
+    let dir = join(parent, sliceOf(machine.env));
+    dir !== root && dir !== dirname(dir);
+    dir = dirname(dir)
+  )
+    if (Math.min(roomKb(dir, "memory.high"), roomKb(dir, "memory.max")) < GB) return true;
+  return false;
+}
+
+/**
+ * Whether a slice has room for `kb` more: its memory full-stall avg10 is under `maxStall` or
+ * memory isn't short, and `kb` still leaves 512 MB below MemoryMax, where t3-oom-guard kills.
+ * True when the slice isn't running.
  */
 function sliceHasRoom(machine: Machine, slice: string, kb: number, maxStall: number): boolean {
   const shown = spawnSync(machine.systemctl, ["--user", "show", "-P", "ControlGroup", slice], {
@@ -367,31 +404,20 @@ function sliceHasRoom(machine: Machine, slice: string, kb: number, maxStall: num
   }).stdout.trim();
   if (shown === "") return true;
   const dir = join(machine.cgroup, shown);
-  // A cgroup without these files has no limit to hit.
-  const read = (name: string): string | undefined => {
-    try {
-      return readFileSync(join(dir, name), "utf8").trim();
-    } catch {
-      return undefined;
-    }
-  };
   const full = Math.floor(
-    Number(/^full .*avg10=([\d.]+)/m.exec(read("memory.pressure") ?? "")?.[1]),
+    Number(/^full .*avg10=([\d.]+)/m.exec(cgroupFile(dir, "memory.pressure") ?? "")?.[1]),
   );
-  if (full >= maxStall) return false;
-  const max = read("memory.max");
-  const current = read("memory.current");
-  if (!/^\d+$/.test(max ?? "") || !/^\d+$/.test(current ?? "")) return true;
-  return Number(max) - Number(current) >= (kb + 512 * 1024) * 1024;
+  if (full >= maxStall && memoryShort(machine, dir)) return false;
+  return roomKb(dir, "memory.max") >= kb + 512 * 1024;
 }
 
 /** Half the stall at which t3-oom-guard kills, so jobs stop joining before it starts. */
 const ADMIT_STALL = 10;
 
 /**
- * Whether one more job would join others while the slice they share stalls on memory. A job with
- * no other beside it still starts: a stall the agents cause themselves would otherwise stop the
- * queue. A job without a scope never enters the slice.
+ * Whether one more job would join others while the slice they share stalls for lack of memory. A
+ * job with no other beside it still starts: a stall the agents cause themselves would otherwise
+ * stop the queue. A job without a scope never enters the slice.
  */
 export function crowdsStall(running: Job[], machine: Machine): boolean {
   return (
@@ -531,20 +557,21 @@ export function runLocal(
 
   /**
    * Waits up to FLEETJOBS_OOM_WAIT seconds (default 180) until the killed job's peak plus 2 GB is free
-   * (at least what the lane needs, at most 12 GB) and nothing stalls on memory, on the host or in
-   * the slice above fleetjobs'.
+   * (at least what the lane needs, at most 12 GB) and nothing stalls for lack of it, on the host or
+   * in the slice above fleetjobs'.
    */
   async function waitForMemory(peakKb: number): Promise<boolean> {
     const wait = Number(machine.env.FLEETJOBS_OOM_WAIT ?? 180);
     const floor = (job.lane === "light" ? 2 : 4) * GB;
     const need = Math.min(Math.max(peakKb + 2 * GB, floor), 12 * GB);
     say(
-      `retrying it once, as soon as ${Math.round(need / GB)} GB are free and nothing stalls on memory (up to ${duration(wait)}).`,
+      `retrying it once, as soon as ${Math.round(need / GB)} GB are free and nothing stalls for lack of memory (up to ${duration(wait)}).`,
     );
     for (const until = Date.now() + wait * 1000; Date.now() < until && !stopped;) {
+      const available = memAvailableKb(machine.proc);
       if (
-        memAvailableKb(machine.proc) >= need &&
-        pressure(machine.proc, "memory", "full") < 5 &&
+        available >= need &&
+        (available >= SHORT_KB || pressure(machine.proc, "memory", "full") < 5) &&
         sliceHasRoom(machine, parentSlice(machine.env), peakKb, 5)
       )
         return true;
