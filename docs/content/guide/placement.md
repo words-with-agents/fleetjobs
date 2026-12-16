@@ -40,7 +40,7 @@ A job may run on a host only when all of these hold:
 
 A job that fails any of these runs here. While it waits for a slot here, its waiting line on stderr says why it stays.
 
-A job on a host gets the variables its caller set, such as `VITEHUB_HOST=cloudflare fj pnpm build`, over the host's own environment. It does not get the ones the login, desktop, terminal, systemd, package manager or agent session set, such as `HOME`, `PATH`, `SHELL`, `SSH_*`, `XDG_*`, `LC_*`, `TERM`, `npm_*`, `CLAUDE_*` or fleetjobs's own settings such as `FLEETJOBS_MAX`: those describe this machine, and the host keeps its own. The job's record keeps the variables it forwards and only the names of secret-looking ones.
+A job that runs here gets the whole environment of the `fj` call, as the command would without `fj`. A job on a host gets the variables its caller set, such as `VITEHUB_HOST=cloudflare fj pnpm build`, over the host's own environment. It does not get the ones the login, desktop, terminal, systemd, package manager or agent session set, such as `HOME`, `PATH`, `SHELL`, `SSH_*`, `XDG_*`, `LC_*`, `TERM`, `npm_*`, `CLAUDE_*` or fleetjobs's own settings such as `FLEETJOBS_MAX`: those describe this machine, and the host keeps its own. The job's record keeps the variables it forwards and only the names of secret-looking ones.
 
 ## Where it runs
 
@@ -50,7 +50,7 @@ Hosts are probed over ssh at most every 15 seconds, and every 2 minutes while on
 
 ## Dev servers and watchers
 
-A command with `dev`, `serve`, `preview`, `start` or `watch` in it holds memory, not CPU, and would keep a slot for its whole life. It runs at once, outside the queue, under the same time limit.
+A command with `dev`, `serve`, `preview`, `start` or `watch` in it holds memory, not CPU, and would keep a slot for its whole life. It runs at once, outside the queue, under the same time limit, with `fj` and `fj submit` alike. Its first line on stderr says so; after `fj submit`, `fj wait <id>` shows it.
 
 ## When memory runs out
 

@@ -177,7 +177,19 @@ describe("queued jobs", () => {
     process.env.HOME = before.HOME;
     delete process.env.FLEETJOBS_NO_SCOPE;
     delete process.env.FLEETJOBS_ABANDON;
+    delete process.env.CALLER_SET;
   });
+
+  it("starts a submitted dev server at once, with the environment of the call", async () => {
+    process.env.CALLER_SET = "dev.example";
+    const id = await submit(["sh", "-c", 'echo "$CALLER_SET"', "dev"], { cwd: dir });
+    // No slot is open here, so a job that queued would never end.
+    expect(await wait(id)).toBe(0);
+    const read = (name: string): Promise<string> =>
+      readFile(join(dir, "store/jobs", id, name), "utf8");
+    expect(await read("stdout")).toBe("dev.example\n");
+    expect(await read("stderr")).toContain("run outside the queue");
+  }, 10_000);
 
   it("names the job in the line it prints while it waits", async () => {
     const id = await submit(["sh", "-c", "exit 0"], { cwd: dir });

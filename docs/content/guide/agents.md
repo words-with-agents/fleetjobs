@@ -34,6 +34,8 @@ The package ships the same instructions as a skill, at `skills/fleetjobs/SKILL.m
 
 Output of the job goes to stdout and stderr as it would without `fj`. fleetjobs' own lines, such as why a job waits, go to stderr. A job that waited in the queue starts with `fleetjobs: started after 42s in queue, limit 20m`. A job that ran 10 seconds or more, or hit its limit, ends with `fleetjobs: done in 3m10s of 20m (16%)`; read that share before you raise `FLEETJOBS_MAX`. `fj submit` prints only the job id on stdout.
 
+A job that runs here gets the whole environment of the `fj` call. A job on a host gets only [the variables its caller set](/guide/placement#which-jobs-may-leave).
+
 Stdin is not passed to the job. `fj` warns when stdin is redirected from a non-empty file, but does not check pipes. If the command needs input, pass it a file path or run it without `fj`.
 
 ## What the exit code means
