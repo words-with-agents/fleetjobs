@@ -34,6 +34,8 @@ The package ships the same instructions as a skill, at `skills/fleetjobs/SKILL.m
 
 Output of the job goes to stdout and stderr as it would without `fj`. fleetjobs' own lines, such as why a job waits, go to stderr. A job that waited in the queue starts with `fleetjobs: started after 42s in queue, limit 20m`. A job that ran 10 seconds or more, or hit its limit, ends with `fleetjobs: done in 3m10s of 20m (16%)`; read that share before you raise `FLEETJOBS_MAX`. `fj submit` prints only the job id on stdout.
 
+A job that runs here gets the whole environment of the `fj` call that started it, except in the [night queue](/guide/night#review-it), which keeps only a few variables. A job on a host gets only [the variables its caller set](/guide/placement#which-jobs-may-leave).
+
 Stdin is not passed to the job. `fj` warns when stdin is redirected from a non-empty file, but does not check pipes. If the command needs input, pass it a file path or run it without `fj`.
 
 ## What the exit code means
@@ -56,7 +58,7 @@ These are outcomes fleetjobs can report. The command can return the same codes, 
 ## Decisions that belong to fleetjobs
 
 - Where the job runs. Do not set `FLEETJOBS_LOCAL` or `FLEETJOBS_REMOTE` unless a task needs the job on this machine or on a host.
-- Whether to run a job twice. A second identical call from the same folder follows the first job, and says so. Files changed after the first started are not in its result.
+- Whether to run a job twice. A second identical call from the same folder follows the first job, and says so. Files changed after the first started, and variables the second call set differently, are not in its result.
 - Whether to believe a remote failure. See [Trust](/guide/trust).
 - When a host's copies of your checkout go. A host deletes the mirrors in `~/overflow/mirror` unused for three days, or the least recently used when its disk runs low. See [Mirrors on the host's disk](/guide/hosts#mirrors-on-the-hosts-disk).
 
