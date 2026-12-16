@@ -177,12 +177,13 @@ describe("queued jobs", () => {
     process.env.HOME = before.HOME;
     delete process.env.FLEETJOBS_NO_SCOPE;
     delete process.env.FLEETJOBS_ABANDON;
-    delete process.env.CALLER_SET;
+    delete process.env.LC_FLEETJOBS_TEST;
   });
 
   it("starts a submitted dev server at once, with the environment of the call", async () => {
-    process.env.CALLER_SET = "dev.example";
-    const id = await submit(["sh", "-c", 'echo "$CALLER_SET"', "dev"], { cwd: dir });
+    // A name the job's record leaves out, so only the inherited environment carries it.
+    process.env.LC_FLEETJOBS_TEST = "dev.example";
+    const id = await submit(["sh", "-c", 'echo "$LC_FLEETJOBS_TEST"', "dev"], { cwd: dir });
     // No slot is open here, so a job that queued would never end.
     expect(await wait(id)).toBe(0);
     const read = (name: string): Promise<string> =>

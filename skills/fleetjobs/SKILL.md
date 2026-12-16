@@ -29,10 +29,10 @@ Many agents share one machine. `fj` puts your command in a queue and runs it whe
 Do not:
 
 - Pipe input into `fj`. Stdin is not passed to the job. `fj` warns when stdin is redirected from a non-empty file, but does not check pipes. Pass the command a file path or run it without `fj`.
-- Run the same command twice at once to speed it up. A second identical call from the same directory follows the first job. Files you changed after it started are not in its result.
+- Run the same command twice at once to speed it up. A second identical call from the same directory follows the first job. Files you changed after it started, and variables you set differently for the second call, are not in its result.
 - Start a dev server or watcher through `fj` or `fj submit` expecting it to queue. It runs at once, outside the queue, under a time limit.
 - Raise `FLEETJOBS_MAX` for a job that hangs, or before you have read the `done in … of … (n%)` line it prints: a job well under its limit needs another fix. The limit is 1200 seconds, 300 for `--light`, and `FLEETJOBS_MAX=0` removes it.
 
-A job on this machine runs with the whole environment of the `fj` call, with `fj`, `fj --light` and `fj submit` alike. If a variable seems missing in a job, check it in the shell that called `fj`.
+A job on this machine runs with the whole environment of the `fj` call that started it, with `fj`, `fj --light` and `fj submit` alike. If a variable seems missing in a job, check it in the shell that called `fj`. The exception is a job queued for the night after a memory kill: it keeps only a few variables, such as `PATH`, `NODE_OPTIONS` and `CI`.
 
 A job may run on another machine and its files come back when it ends. There it gets only the variables you set for it, over that machine's own environment; one whose name looks like a secret, such as `NPM_TOKEN` or `API_KEY`, keeps the job here. Set `FLEETJOBS_LOCAL=1` to keep a job here. On the other machine your checkout's copy lives in `~/overflow/mirror<checkout path>`, and that machine deletes copies unused for three days, or the least recently used when its disk runs low: leave them to it. If fleetjobs reports that it queued a job for the night after a memory kill, `fj night list` shows it, and `fj night reject <id>` cancels it.
