@@ -255,6 +255,9 @@ describe("a stall for lack of memory in the slice jobs share with the agents", (
     await writeFile(join(jobs, "memory.high"), `${16 * GB * 1024}\n`);
     await writeFile(join(jobs, "memory.current"), `${15.5 * GB * 1024}\n`);
     expect(crowdsStall([other], m)).toBe(true);
+    // Most of it idle file cache, which the kernel drops first.
+    await writeFile(join(jobs, "memory.stat"), `anon 1\ninactive_file ${6 * GB * 1024}\n`);
+    expect(crowdsStall([other], m)).toBe(false);
     await rm(jobs, { recursive: true });
     await fakeProc(m.proc, { mem: 3 });
     expect(crowdsStall([other], m)).toBe(true);

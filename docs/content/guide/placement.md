@@ -23,7 +23,7 @@ flowchart TD
 
 Jobs enter `heavy` by default, or `light` with `--light`. Slots `heavy-1`, `heavy-2`, and `light-1` are always open; `heavy-3` and `light-2` open from 10-second `/proc/pressure` averages (`avg10`) and free memory ([Limits](#limits)). Without `/proc/pressure`, pressure counts as 100%, keeping both closed. A heavy job whose last runs took 30 seconds or less (class `short`) may borrow `light-1` when free and no light job waits.
 
-Local jobs run in systemd scopes in one slice (`FLEETJOBS_SLICE`), under the slice shared with agent sessions. While another job runs here, a new job waits (`memory stalls here while another job runs`) or uses a host when that slice nears its cap or stalls with short memory. A stall while memory is free does not hold a job back, and a job with no other job running here starts despite slice stalls.
+Local jobs run in systemd scopes in one slice (`FLEETJOBS_SLICE`), under the slice shared with agent sessions. While another job runs here, a new job waits (`memory stalls here while another job runs`) or uses a host when that slice nears its cap or stalls with short memory. A stall while memory is free does not hold a job back, and the first job starts despite stalls.
 
 ## Order and finishes first
 
@@ -70,7 +70,7 @@ A memory kill exits `137`. The supervisor waits up to `FLEETJOBS_OOM_WAIT` secon
 | `light-2` | CPU `avg10` < 20%, >= 4 GB free |
 | Start floor | 4 GB free (`heavy`), 2 GB (`light`) |
 | Second-job gate | Hold within 512 MB of `memory.max`, or >= 10% full memory stall while memory is short |
-| Memory is short | < 4 GB free, or jobs' slice or any ancestor within 1 GB of `memory.high` or `memory.max` |
+| Memory is short | < 4 GB free, or < 1 GB below `memory.high` or `memory.max` in the jobs' slice or any ancestor, excluding idle file cache |
 | Default limit (`FLEETJOBS_MAX`) | `1200` s (`heavy`), `300` s (`light`) |
 | Fair-share decay | 30 min half-life; runs that ended over 4 hours ago do not count |
 | Assumed estimate | 60 s (no history) |
