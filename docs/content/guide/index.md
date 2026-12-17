@@ -1,6 +1,6 @@
 ---
 title: Introduction
-description: What fleetjobs is, its core terms, and when to use another tool.
+description: See what fleetjobs queues, learn its four core terms, and decide when to use another tool.
 navigation.order: 1
 icon: i-lucide-book-open
 ---

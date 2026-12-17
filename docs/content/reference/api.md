@@ -38,10 +38,10 @@ export interface WaitOptions {
 
 | Function | Returns | Behavior |
 | --- | --- | --- |
-| `submit(argv, options?)` | `Promise<string>` | Queues `argv` and returns its job ID. If a live job matches `cwd` and `argv`, returns that ID and starts nothing |
-| `wait(id, options?)` | `Promise<number>` | Streams `stdout` and `stderr` chunks from job start when `options.output` is set, and resolves to the exit code. Rejects for unknown IDs or a dead supervisor |
-| `status()` | `Promise<Job[]>` | Queued, running, and recently finished (last 10 minutes) jobs, oldest first |
-| `cancel(id)` | `Promise<void>` | Stops the job and resolves once done. Does nothing if already ended; rejects with `No job <id>.` if unknown |
+| `submit(argv, options?)` | `Promise<string>` | Queues `argv` and returns its ID; matching live `cwd` and `argv` returns that ID |
+| `wait(id, options?)` | `Promise<number>` | Streams `stdout`/`stderr` chunks from start if `options.output` is set; resolves to exit code; rejects if unknown or supervisor died |
+| `status()` | `Promise<Job[]>` | Queued, running, and last-10-minute finished jobs, oldest first |
+| `cancel(id)` | `Promise<void>` | Stops job and resolves once done; no-op if ended; rejects `No job <id>.` if unknown |
 
 ## `fleetjobs/schedule`
 
@@ -57,15 +57,15 @@ const report = replay(readLogs(defaultLogFiles()), {
 
 | Export | Description |
 | --- | --- |
-| `schedule(state)` | Pure; takes a `QueueState` (from `fleetjobs/schema`) and returns a `Decision[]` |
-| `explainSchedule(state)` | Pure; returns `{ decisions, reasons }` with one `PlacementReason` per queued job (`estimate`, `estimateAssumed`, `options` sorted earliest finish first with `freeAt`, `overhead`, `speed`, `finishAt` in epoch milliseconds, and `memory` for the local memory gate) |
-| `localPressure(proc)` | Reads `/proc/pressure` under `proc`; returns `{ cpuSome, ioFull, memoryFull }` as percentages or `null` (slot gates treat `null` as `100`) |
-| `SLOTS`, `HALF_LIFE` | Local slot names and usage half-life (`1800` seconds) |
-| `replay(logs, options?)` | Simulates `schedule()` over `Logs` and returns a `ReplayReport` (`schema: "fleetjobs/replay@2"`) |
+| `schedule(state)` | Pure; takes `QueueState` and returns `Decision[]` |
+| `explainSchedule(state)` | Pure; returns `{ decisions, reasons }` with `PlacementReason` (`estimate`, `estimateAssumed`, earliest-first `options` `{ freeAt, overhead, speed, finishAt }` in epoch ms, `memory`) |
+| `localPressure(proc)` | Reads `/proc/pressure` under `proc`; returns `{ cpuSome, ioFull, memoryFull }` % or `null` (gates treat `null` as `100`) |
+| `SLOTS`, `HALF_LIFE` | Local slot names and usage half-life (`1800` s) |
+| `replay(logs, options?)` | Simulates `schedule()` over `Logs`; returns `ReplayReport` (`fleetjobs/replay@2`) |
 | `REPLAY_SCHEMA` | `"fleetjobs/replay@2"` |
-| `readLogs(files)`, `defaultLogFiles()` | Read log files, and list the store's `log/jobs.jsonl` plus rolled files (`Logs` holds `jobs` in epoch seconds with `slot` as local slot, `remote-<host>`, `slotless`, or `none`, plus `unparsed` `{ file, line, text }[]` for lines that hold no finished job) |
-| `parseJobs(text, file, logs?)` | Parses one log file's text into `Logs` (appending to `logs` if given) |
-| `emptyLogs()` | Returns an empty `Logs` object |
+| `readLogs(files)`, `defaultLogFiles()` | Read logs and list store `log/jobs.jsonl*` (`Logs`: `jobs` in epoch s with `slot` as local slot, `remote-<host>`, `slotless`, or `none`; `unparsed` `{ file, line, text }[]`) |
+| `parseJobs(text, file, logs?)` | Parses one log file into `Logs` (appends to `logs` if given) |
+| `emptyLogs()` | Returns empty `Logs` |
 
 ```ts [Replay types]
 export interface ReplayOptions {

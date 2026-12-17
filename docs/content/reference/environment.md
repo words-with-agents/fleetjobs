@@ -5,32 +5,36 @@ navigation.order: 3
 icon: i-lucide-variable
 ---
 
-fleetjobs reads the first table from the environment of each `fj` call, and the second from the SSH session environment on each host.
+fleetjobs reads the first table from the `fj` call and the second from each host's SSH environment.
 
 ## Read from the `fj` call
 
 | Variable | Default | Value rule and effect |
 | --- | --- | --- |
-| `FLEETJOBS_MAX` | `1200` (`300` with `--light`) | Seconds a job may run; over the limit, a local job gets `TERM` (exit `124`), then `KILL` 30 seconds later (exit `137`). Parsed with `Number()`: `0`, negative, or non-numeric disables the limit |
-| `FLEETJOBS_LOCAL` | unset | Only `1` counts; keeps the job on this machine and overrides `FLEETJOBS_REMOTE=1` |
-| `FLEETJOBS_REMOTE` | unset | Only `1` counts; lets any command (even without a lockfile) run on a host |
-| `FLEETJOBS_DIR` | `~/.local/state/fleetjobs` | Path to the [store](/reference/job#the-store) |
-| `FLEETJOBS_CONFIG` | `~/.config/fleetjobs/config.json` | Path to the [config file](/reference/config) |
-| `FLEETJOBS_ABANDON` | `600` | Seconds without a waiter before a queued job exits `75` (`fj submit` gets six times as long, `3600` s). Applies while queued only; running jobs are never abandoned |
-| `FLEETJOBS_SLICE` | `app-t3code-fleetjobs.slice` | Systemd slice for each local job's scope |
-| `FLEETJOBS_NO_SCOPE` | unset | Any non-empty value runs local jobs without a systemd scope (`FLEETJOBS_NO_SCOPE=` has no effect) |
-| `FLEETJOBS_OOM_WAIT` | `180` | Seconds to wait for memory before retrying a local job killed for memory |
-| `FLEETJOBS_MAINTENANCE` | unset | Any value, including empty, lets `store prune` commands run through `fj` instead of exiting `64` |
-| `FLEETJOBS_NIGHT_RUN` | unset | Set to `1` by `fj night run`; any value, even `0`, stops a memory-killed job from being queued again |
-| `FLEETJOBS_FORMAT` | unset | Output format (`text`, `agent`, `json`, or `jsonl`) when `--format` or `--json` is not passed (for example `FLEETJOBS_FORMAT=json fj status` prints `fleetjobs/status@1`) |
+| `FLEETJOBS_MAX` | `1200` (`300` `--light`) | Seconds to run (`Number()`; `0`, negative, or non-numeric disables limit). Over limit locally: `TERM` (`124`), then `KILL` 30 s later (`137`) |
+| `FLEETJOBS_LOCAL` | unset | `1` only; keeps job local, beats `FLEETJOBS_REMOTE=1` |
+| `FLEETJOBS_REMOTE` | unset | `1` only; lets any command (even without lockfile) use a host |
+| `FLEETJOBS_DIR` | `~/.local/state/fleetjobs` | [Store](/reference/job#the-store) path |
+| `FLEETJOBS_CONFIG` | `~/.config/fleetjobs/config.json` | [Config file](/reference/config) path |
+| `FLEETJOBS_ABANDON` | `600` | Unwatched queued seconds before exit `75` (`fj submit`: 6x, `3600` s); running jobs never abandon |
+| `FLEETJOBS_SLICE` | `app-t3code-fleetjobs.slice` | Systemd slice for local job scopes |
+| `FLEETJOBS_NO_SCOPE` | unset | Non-empty value runs local jobs without a systemd scope |
+| `FLEETJOBS_OOM_WAIT` | `180` | Seconds to wait for memory before retrying an OOM kill |
+| `FLEETJOBS_MAINTENANCE` | unset | Any value (even empty) allows `store prune` instead of exit `64` |
+| `FLEETJOBS_NIGHT_RUN` | unset | Set to `1` by `fj night run`; any value (even `0`) stops re-queueing |
+| `FLEETJOBS_FORMAT` | unset | `text`, `agent`, `json`, or `jsonl` when no flag is passed |
 
 ## Read on a host
 
-Set these in the host's non-interactive SSH environment (for example `/etc/environment`, or `~/.ssh/environment` with `PermitUserEnvironment yes` in `sshd_config`); they are never forwarded from the caller.
+Set in the host's non-interactive SSH environment (such as `/etc/environment`); never forwarded from the caller.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `FLEETJOBS_HOST_MIN_MEM_GB` | `3` | Free memory below this marks the host busy |
-| `FLEETJOBS_HOST_MIN_DISK_GB` | `15` | Free disk on the home filesystem below this marks the host busy |
-| `FLEETJOBS_HOST_KEEP_FREE_GB` | `30` | Free disk below this deletes least-recently-used mirrors until free disk is above it again |
-| `FLEETJOBS_HOST_MAX_OTHERS` | `25` | CPU percent of non-fleetjobs processes at or above which the host counts as busy while CPU pressure is 40% or more |
+| `FLEETJOBS_HOST_MIN_MEM_GB` | `3` | Busy below this many GB free memory |
+| `FLEETJOBS_HOST_MIN_DISK_GB` | `15` | Busy below this many GB free on home filesystem |
+| `FLEETJOBS_HOST_KEEP_FREE_GB` | `30` | Delete oldest mirrors until this many GB are free |
+| `FLEETJOBS_HOST_MAX_OTHERS` | `25` | Busy at or above this non-fleetjobs CPU % while CPU pressure >= 40% |
+
+## Kept by night jobs
+
+[Night jobs](/guide/night) keep caller `PATH`, `LANG`, `LC_*`, `NODE_OPTIONS`, `NODE_ENV`, `CI`, `VITEST_MAX_WORKERS`, `COREPACK_*`, and `PNPM_HOME`. They also keep caller `FLEETJOBS_CONFIG`, `FLEETJOBS_DIR`, `FLEETJOBS_MAX`, `FLEETJOBS_LOCAL`, `FLEETJOBS_REMOTE`, `FLEETJOBS_SLICE`, `FLEETJOBS_NO_SCOPE`, `FLEETJOBS_OOM_WAIT`, and `FLEETJOBS_ABANDON`, and take `HOME`, `USER`, and `XDG_RUNTIME_DIR` from `fj night run`.

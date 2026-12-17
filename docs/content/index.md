@@ -28,10 +28,10 @@ fj status
 
 #output
 ```text
-4af365f5cd
+1a9f6e64b9
 ✔ no problems 1 live, 0 done in the last 10 minutes
 
-4af365f5cd  running   0s of 5m  light  /home/me/app  sleep 2
+1a9f6e64b9  running   0s of 5m  light  /home/me/app  sleep 2
 ```
 ::
 

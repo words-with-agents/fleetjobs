@@ -10,70 +10,64 @@ icon: i-lucide-file-json
 ```json
 {
   "schema": "fleetjobs/job@1",
-  "id": "b24d675b31",
-  "key": "328e0fbe8915da5d",
+  "id": "6a37ebd8c4",
+  "key": "9712fb7a5c26e097",
+  "argv": [
+    "sleep",
+    "2"
+  ],
   "cwd": "/home/me/app",
-  "argv": ["sleep", "2"],
   "lane": "light",
+  "remote": "never",
+  "env": { "VITEST_MAX_WORKERS": "3" },
   "class": "normal",
   "worktree": "/home/me/app",
   "max": 300,
-  "remote": "auto",
   "state": "done",
-  "submittedAt": 1796527499.567,
-  "startedAt": 1796527499.708,
-  "endedAt": 1796527501.714,
+  "submittedAt": 1797497902.853,
+  "attempts": [
+    {
+      "where": "local",
+      "exit": 0,
+      "seconds": 2.014
+    }
+  ],
+  "owner": {
+    "pid": 2794252,
+    "start": 104851581
+  },
+  "startedAt": 1797497902.913,
   "where": "local",
   "slot": "light-1",
-  "exit": 0,
-  "owner": { "pid": 3523172, "start": 7811252 },
-  "attempts": [{ "where": "local", "exit": 0, "seconds": 2.006 }]
+  "endedAt": 1797497904.955,
+  "exit": 0
 }
 ```
 
 ## Record fields
 
-Only a job's supervisor writes its `job.json`. A record whose owner died frees its slot.
+Only a job's supervisor writes its `job.json`; a record whose owner died frees its slot. `state` is `"queued"`, `"running"`, or `"done"`.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `schema` | `"fleetjobs/job@1"` | Record schema version |
 | `id` | `string` | Ten lowercase hex characters |
-| `key` | `string` | First 16 hex characters of SHA-256 over `cwd` and `argv`; live jobs with the same key are followed |
-| `cwd` | `string` | Working directory |
-| `argv` | `string[]` | Command and arguments |
-| `lane` | `"heavy" \| "light"` | Queue lane |
-| `class` | `"short" \| "normal" \| "long" \| "confirm" \| "sample"` | Heavy commands with last runs >= 900 s (or no history and limit `0` or > 1200 s) are `long` (no order change); light jobs are only `short` or `normal`; `confirm` and `sample` are local reruns after a host run |
-| `worktree` | `string` | Checkout path used for fair-share usage |
-| `estimate` | `number?` | Median seconds of the last five runs of this command |
-| `max` | `number` | Time limit in seconds (`0` for none) |
-| `remote` | `"auto" \| "any" \| "never"` | Host placement setting |
+| `key` | `string` | First 16 hex chars of SHA-256 of `cwd` and `argv`; live matches are followed |
+| `class` | `"short" \| "normal" \| "long" \| "confirm" \| "sample"` | Heavy runs >= 900 s (or no history and limit `0` or > 1200 s) are `long` (no order change); light is `short` or `normal`; `confirm`/`sample` are host reruns |
+| `worktree` | `string` | Checkout path for fair-share usage |
+| `estimate` | `number?` | Median seconds of last five runs |
+| `max` | `number` | Time limit in seconds (`0` none) |
+| `remote` | `"auto" \| "any" \| "never"` | Host placement mode |
 | `env` | `Record<string, string>?` | Caller variables forwarded to a host |
-| `secretEnv` | `string[]?` | Names (never values) of secret-looking caller variables that kept the job local |
-| `blocking` | `boolean?` | `true` when started by a waiting `fj <cmd>` |
-| `state` | `"queued" \| "running" \| "done"` | Current lifecycle state |
-| `submittedAt` | `number` | When the job was submitted |
-| `startedAt`, `endedAt` | `number?` | When the job took a slot and when it finished |
-| `commandStartedAt` | `number?` | When the active command attempt started; absent during transfers and between attempts |
-| `where` | `string?` | `"local"` or a host name |
-| `slot` | `string?` | Local slot (`heavy-1`..`light-2`); absent for host runs and dev servers |
-| `exit` | `number?` | Final exit code once done |
-| `owner` | `{ pid, start }` | Supervisor PID and process start time in clock ticks since boot |
-| `attempts` | `array` | Entries `{ where, exit, seconds, why? }`; `why` is `"environment"`, `"timeout"`, `"copy-back failed"`, `"copy failed"`, `"not started"`, `"cancelled"`, or `"oom"` |
+| `secretEnv` | `string[]?` | Names only of secret-looking variables that kept the job local |
+| `blocking` | `boolean?` | `true` when started by waiting `fj <cmd>` |
+| `startedAt`, `endedAt` | `number?` | When the job took a slot and ended |
+| `commandStartedAt` | `number?` | When the active attempt started; absent during transfers and between attempts |
+| `where` | `string?` | `"local"` or host name |
+| `slot` | `string?` | Local slot (`heavy-1`..`light-2`); absent on hosts and dev servers |
+| `owner` | `{ pid, start }` | Supervisor PID and start time in clock ticks since boot |
+| `attempts` | `array` | `{ where, exit, seconds, why? }`; `why` is `"environment"`, `"timeout"`, `"copy-back failed"`, `"copy failed"`, `"not started"`, `"cancelled"`, or `"oom"` |
 
-## Host exit codes in `attempts`
-
-Host attempts record internal codes before returning the job locally; any other exit code is the command's own.
-
-| Exit | Meaning |
-| --- | --- |
-| `200` | Host busy (`<host> is busy: <reason>`) or all slots taken (`all <n> slots on <host> are busy`); did not start |
-| `202` | Mirror missing (`no mirror at <path>`) or working directory absent (`no <folder> in the mirror`); did not start |
-| `203` | Dependency install failed (prints last 15 lines of `.fleetjobs-install.log`; see [Troubleshooting](/reference/troubleshooting)); did not start |
-| `208`, `255` | Copy to host failed (`208`) or SSH failed to connect (`255`); did not start |
-| `206` | Output matched a mirror environment error (see [Trust](/guide/trust)); reruns locally ahead of the queue |
-| `124` | Exceeded `FLEETJOBS_MAX` |
-| `74` | Command passed, but copied-back files failed verification |
+In `attempts`, host codes `200` to `208` and `255` mean a host did not start the job, and that run's `fleetjobs:` line says why. Code `206` is a mirror environment error ([Trust](/guide/trust)); any other code except `74` and `124` is the command's own.
 
 ## The store
 
@@ -81,8 +75,8 @@ The store lives at `$FLEETJOBS_DIR` (default `~/.local/state/fleetjobs`).
 
 | Path | Contents and retention |
 | --- | --- |
-| `jobs/<id>/` | `job.json`, `stdout`, and `stderr`. Non-live folders older than 1 day are deleted when a job finishes |
-| `hosts/<name>.json` | Last host probe (valid 15 s, or 2 min while down) |
+| `jobs/<id>/` | `job.json`, `stdout`, `stderr`; non-live folders older than 1 day delete when a job finishes |
+| `hosts/<name>.json` | Last host probe |
 | `trust.json` | The [trust table](/guide/trust) |
-| `night/<id>/` | [Night queue](/guide/night) `entry.json` (`id`, `cwd`, `argv`, `lane`, `env`, `at` as `YYYY-MM-DD HH:MM:SS`, `state`, and later `exit` or `why`) and `out`; deleted 14 days after last change during `fj night run` |
-| `log/jobs.jsonl` | One final record per finished job (`fj status` reads ended jobs from the current file only). Rolled at 2 MB to `jobs.jsonl.<epoch>-<pid>`; rolled files older than 30 days are deleted on roll |
+| `night/<id>/` | [Night queue](/guide/night) `entry.json` and `out`; deleted 14 days after last change on `fj night run` |
+| `log/jobs.jsonl` | Finished jobs (`fj status` reads only the current file); rolls at 2 MB to `jobs.jsonl.<epoch>-<pid>`, deleted after 30 days on roll |
