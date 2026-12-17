@@ -14,7 +14,7 @@ icon: i-lucide-terminal
 | `--json` | Print `fleetjobs/status@1` (`status`), `fleetjobs/replay@2` (`replay`), bare ID (`submit`), or `{}` (`night`) |
 | `--format <fmt>` | Force `text`, `agent` (coding-agent default), `json`, or `jsonl` ([`FLEETJOBS_FORMAT`](/reference/environment)) |
 
-`status`, `night`, and `replay` start with a summary line (`✔ …` in text, `fleetjobs <cmd>: ok. …` in agent). Failures print `✖` or `fleetjobs <cmd>: failed.` (`fix:` on exit `2` only). Exit `1` and `2` `--json` failures print `{ "schema", "status", "error" }` (`fleetjobs/result@1` elsewhere; stderr for `run`, `submit`, `wait`, `cancel`).
+`status`, `night`, and `replay` start with a summary line (`✔ …` in text, `fleetjobs <cmd>: ok. …` in agent). Failures print `✖` or `fleetjobs <cmd>: failed.` (`fix:` on exit `2` only). Exit `1` and `2` `--json` failures print `{ "schema", "status", "error" }` (`schema` is `fleetjobs/result@1` except for `status` and `replay`; stderr for `run`, `submit`, `wait`, `cancel`).
 
 ## `fj <cmd>`
 
