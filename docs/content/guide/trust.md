@@ -1,30 +1,32 @@
 ---
 title: Trust
-description: How fleetjobs decides whether to believe a result from a remote host or run the command again here, and what the trust table keeps.
-navigation.order: 5
+description: When a remote host result stands, when fleetjobs reruns it locally, what disagreements cost, and how to reset trust.json.
+navigation.order: 7
 icon: i-lucide-shield-check
 ---
 
-A host can pass what should fail, or fail what should pass, because it lacks a tool or a file. Running every remote result again here would cost a slot each time. fleetjobs keeps a trust table and reruns only the results that look suspect.
+A host can fail a command because its mirror lacks a tool or file, or pass one that fails locally. The trust table in `trust.json` reruns only suspect failures and a small sample of passes.
 
-## The rules
+## When a host result reruns
 
-| Remote result | What happens |
+| Host result | Action |
 | --- | --- |
-| Fails, and the output shows an environment error | Runs here again, as class `confirm` |
-| Fails, and this command has disagreed with this machine before | Runs here again, as class `confirm` |
-| Fails for any other reason | The remote exit stands |
-| Passes | Stands, except about 2% of passes, when this machine is idle: those run here too, as class `sample` |
+| Fails and output shows an environment error | Reruns locally as class `confirm` (ahead of the queue) |
+| Fails and this command disagreed before | Reruns locally as class `confirm` (ahead of the queue) |
+| Fails for any other reason | Host exit code stands |
+| Passes | Stands; about 2% rerun locally as class `sample` while this machine is idle |
 
-A rerun goes ahead of the queue. When the local result and the remote result differ in pass or fail, that is a disagreement. The local result counts, the command's entry gets a disagreement, and the command is scheduled here only for the next 24 hours.
+Only a `confirm` rerun jumps ahead of the queue. A `sample` rerun waits in its normal queue order. After any rerun, the local exit code becomes the job's result.
 
-## The table
+A disagreement happens when the host and local runs differ in pass or fail. Each disagreement adds `1` to `disagreements` and keeps that command local for 24 hours.
 
-`trust.json` in the store maps a key to an entry. The key is the root commit of the repository and the first three words of the command, so `pnpm test run src/a.test.ts` and `pnpm test run src/b.test.ts` share an entry.
+## The trust table
 
-```json
+The file `trust.json` in the [store](/reference/job#the-store) maps `<40-character root commit> <first three command words>` to an entry. For example, `pnpm test run src/a.test.ts` and `pnpm test run src/b.test.ts` share one key.
+
+```json [~/.local/state/fleetjobs/trust.json]
 {
-  "3f2a9c1 pnpm test run": {
+  "3f2a9c18e4b702d51a904c8f6e1b2d7a3c9e041f pnpm test run": {
     "remotePass": 41,
     "remoteFail": 2,
     "disagreements": 1,
@@ -33,4 +35,9 @@ A rerun goes ahead of the queue. When the local result and the remote result dif
 }
 ```
 
-`localOnlyUntil` is in seconds since 1970 and is absent until a disagreement. Delete a key to forget it, or delete the file to start over. Updates run under the store lock, so several supervisors lose no counts.
+The `remotePass` and `remoteFail` fields count host outcomes. The `localOnlyUntil` field is an epoch timestamp in seconds, absent until the first disagreement. Delete a key or remove `trust.json` to reset trust; a missing file reads as empty.
+
+## Related
+
+- [Placement](/guide/placement), how `confirm` and `sample` reruns are scheduled.
+- [Runs on a host](/reference/host-runs), environment errors and host execution details.

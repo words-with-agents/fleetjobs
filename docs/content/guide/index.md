@@ -1,20 +1,43 @@
 ---
-title: Introduction to fleetjobs
-description: fleetjobs queues the builds and tests your agents start and runs each on the first machine with room.
+title: Introduction
+description: What fleetjobs is, its core terms, how to install and run one job, and when to use another tool.
 navigation.order: 1
-navigation.title: Introduction
 icon: i-lucide-book-open
 ---
 
-Many agents on one machine run their builds and tests at the same time, and the machine slows for all of them. fleetjobs puts those commands in a queue and runs each where there is room.
+Coding agents on one Linux machine run builds and tests at once and slow everything down. This tool queues those commands and runs each on the first worker with room.
 
-A job is one command with its working directory, kept as a record until it ends. A lane is the queue a job waits in, heavy or light. A slot is room on one machine for one running job.
+- **Job**: one command (`argv`) and folder (`cwd`); its record stays after it ends (`fj status` lists it for 10 minutes, and its folder deletes after a day).
+- **Lane**: the queue a job waits in, `heavy` or `light`.
+- **Slot**: room on one worker for one running job.
+- **Worker** and **host**: a worker runs jobs; a host is another worker.
+- **Replay**: running the scheduler over past logs to compare policies.
 
-| Piece | What it does |
-| --- | --- |
-| `fj` | Runs a command and returns its exit code |
-| `fleetjobs` | The same command line under the package's name |
-| `fleetjobs` import | `submit`, `wait`, `status` and `cancel` for a program |
-| `fleetjobs/schedule` | The scheduler, a pure function of the queue, with the job log reader and the replay |
+```sh pm
+pnpm add -g fleetjobs
+```
 
-Start with [Installation](/guide/installation), then read [how jobs are placed](/guide/placement). Agents start at [For agents](/guide/agents). The [command reference](/reference/cli) lists every flag.
+```sh
+fj submit --light sleep 2
+fj status
+```
+
+```text [Output]
+b24d675b31
+b24d675b31  running   0s of 5m  light  /home/me/app  sleep 2
+```
+
+The package installs `fj` and `fleetjobs` (the same CLI) and exports the [Library API](/reference/api).
+
+## When to use it
+
+- Several coding agents share one Linux machine.
+- Another Linux machine over SSH takes overflow jobs.
+
+Use something else on macOS or Windows, or with one agent running one command at a time.
+
+## Next
+
+- [Quick start](/guide/installation), install `fj` and check a queued job.
+- [Set up your agents](/guide/agents), add `AGENTS.md` or the skill.
+- [Commands](/reference/cli), every command, flag, and exit code.

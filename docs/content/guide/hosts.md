@@ -1,65 +1,93 @@
 ---
-title: Remote hosts
-description: Set up a host that runs your jobs over ssh, with the tools it needs, the config entry, and how the checkout is copied and checked.
+title: Add a host
+description: Connect a second Linux machine over SSH so fleetjobs can run heavy builds and tests where they finish first.
 navigation.order: 4
 icon: i-lucide-server
 ---
 
-A host is a machine that runs jobs for this one. Nothing is installed on it for fleetjobs: this machine sends a small script with each call, and the host runs it with Node.
+A host is another Linux machine that takes overflow jobs over SSH. You install no fleetjobs package on it: this machine sends the host script over SSH and runs it with `node --input-type=module -e`.
 
-## What a host needs
+## Before you start
 
-| Tool | Why |
+Install `fj` on this machine with the [Quick start](/guide/installation), and make sure this machine has `ssh` and `rsync`. On the host, install these tools:
+
+| Tool | Requirement |
 | --- | --- |
-| `ssh`, with a key and no password prompt | Every call uses `BatchMode=yes` and a 4-second connect timeout |
-| `node`, 22.20 or later | Runs the host script |
-| `rsync` | Copies the checkout in and the files the job wrote back |
-| `bwrap` (bubblewrap) | Runs the job with the mirror mounted at the checkout's own path |
-| `git`, the package manager and the tools your jobs use | The host installs dependencies and runs the command |
+| `ssh` | Key login without a password prompt (`BatchMode=yes`, 4-second `ConnectTimeout`) |
+| `node` | 22.20 or later, to run the host script |
+| `rsync` | Copies the checkout in and written files back |
+| `bwrap` | Required over SSH; mounts the mirror at the checkout's own path |
+| `git` and project tools | Package manager and build or test tools your jobs invoke |
 
-Without `bwrap`, the job still runs, but the mirror sits at a different path than your checkout, so absolute paths in configs and output differ.
+> [!WARNING]
+> `bwrap` (bubblewrap) is required on every host reached over SSH. Without it, dependency installation fails with exit `203` and returns the job to this machine; with no install step, the job exits `127`.
 
-This machine needs `ssh` and `rsync` too, and Linux with systemd for [local scopes](/guide/placement#when-memory-runs-out).
+::steps
+### Enable overflow on the host
 
-## Add a host
+Verify SSH access and Node, then create `~/overflow/ENABLED`. Without that file, every probe reports the host busy.
 
-Add it to `~/.config/fleetjobs/config.json`:
+```sh
+ssh me@build-box 'node --version && mkdir -p ~/overflow && touch ~/overflow/ENABLED'
+```
 
-```json
+```text [Output]
+v22.20.0
+```
+
+### Add the host to your config
+
+Add a `hosts` entry to `~/.config/fleetjobs/config.json`. fleetjobs rereads the config on every tick, so no process needs a restart.
+
+```json [~/.config/fleetjobs/config.json]
 {
-  "hosts": [{ "name": "build-box", "address": "me@build-box", "slots": 2, "speed": 0.5 }]
+  "hosts": [
+    { "name": "build-box", "address": "me@build-box", "slots": 2, "speed": 0.5 }
+  ]
 }
 ```
 
-`address` is what you would pass to `ssh`. `slots` is how many jobs the host runs at once, and `speed` is its speed against this machine, where `1` is as fast. fleetjobs reads the file on every tick, so there is nothing to restart. See [the config reference](/reference/config).
+### Verify with a job that leaves this machine
 
-Check the host from this machine with `ssh me@build-box node --version`. Then run a test job: `FLEETJOBS_REMOTE=1 fj sh -c 'echo ok > out.txt'`. When the host finishes first, `fleetjobs` prints the line `this runs on build-box` on stderr, and `out.txt` appears here.
+A plain `FLEETJOBS_REMOTE=1 fj sh -c 'echo ok > out.txt'` runs locally whenever a local slot is free, prints no `fleetjobs:` line, and records `"where": "local"` in `fj status --json`.
 
-## What a run does
+To force one check onto the host, write a temporary config with `local.heavy`, `local.idle`, and `local.light` set to `0`:
 
-1. **Probe.** The host reports its free slots and whether it is busy. It is busy under 3 GB of free memory, under 15 GB of free disk, or when CPU pressure is 40% or more while other processes use 25% or more of the CPUs. CPU used by fleetjobs' own jobs is subtracted. A host may change these limits with `FLEETJOBS_HOST_MIN_MEM_GB`, `FLEETJOBS_HOST_MIN_DISK_GB` and `FLEETJOBS_HOST_MAX_OTHERS` in its environment.
-2. **Copy.** rsync copies the checkout, with uncommitted changes, to `~/overflow/mirror<checkout path>` on the host and marks the mirror used. It leaves out `node_modules`, `.git`, `.env` files, `.pem` files, and what git ignores, except `dist` and `.nuxt`.
-3. **Install.** The host installs dependencies once per hash of the lockfiles and package manifests, with `pnpm install --frozen-lockfile` or `npm ci`.
-4. **Run.** The job runs under `nice` and `bwrap` in a slot of the host, `~/overflow/fleetjobs-slot-<n>`, and stops if the connection drops. It gets the variables its caller set, sent over ssh's input rather than its command line, over the host's own environment; the host keeps its own `PATH` and `HOME`. See [which jobs may leave](/guide/placement#which-jobs-may-leave). Output streams back as it comes, and `FLEETJOBS_MAX` applies.
-5. **Copy back.** The host lists each file the job wrote with its SHA-256, and rsync copies them to this machine, where fleetjobs checks each one. A copy that fails or does not match turns exit 0 into exit 74.
+```json [check.json]
+{
+  "local": { "heavy": 0, "idle": 0, "light": 0 },
+  "hosts": [
+    { "name": "build-box", "address": "me@build-box", "slots": 2, "speed": 0.5 }
+  ]
+}
+```
 
-## Mirrors on the host's disk
+Run the check from inside a git checkout such as `/home/me/app`:
 
-A mirror keeps its `node_modules` between runs, so a host's disk fills with them. On every probe and run, before it checks its own free disk, the host deletes mirrors in a background process:
+```sh
+FLEETJOBS_CONFIG=./check.json FLEETJOBS_REMOTE=1 fj sh -c 'echo ok > out.txt'
+```
 
-- A mirror unused for three days goes, checked once an hour. Its last use is the time of its `.fleetjobs-mirror-used` file, set when it is copied to and when a job starts in it, or the folder's own time when it has none.
-- Under 30 GB of free disk, the least recently used mirrors go until there is 30 GB free again. A host may change the line with `FLEETJOBS_HOST_KEEP_FREE_GB`.
-- A mirror a slot runs in, and one used in the last hour, stays.
+```text [stderr]
+fleetjobs: this runs on build-box, which finishes it first: a mirror of /home/me/app with your uncommitted changes, without node_modules, .git and .env files. Files it writes are copied back.
+fleetjobs: copied back 1 file(s) the job wrote on build-box.
+```
 
-Eviction starts with the first folder on each path under `~/overflow/mirror` that holds a file. If it contains nested mirrors, their last-use markers count too, and a live slot in any of them keeps the whole folder. Deletions and failures are logged in `~/overflow/evicted.log`.
+Check that `out.txt` contains `ok`, and verify `"where": "build-box"` in `fj status --json`. Remove `check.json` and `out.txt` afterward.
+::
 
-## Exit codes of a host
+## Pause or remove a host
 
-| Exit | Meaning |
-| --- | --- |
-| 200 to 205, 208, 255 | The job did not start: the host is busy or has no free slot, the mirror is missing, the install failed, the copy failed, or ssh could not connect. The host rests for a minute and the job goes back to the queue here |
-| 206 | The output shows what the mirror lacks, such as `not a git repository`. The job runs here, ahead of the queue |
-| 124 | The job passed `FLEETJOBS_MAX` |
-| 74 | The job passed, but the files it wrote did not come back intact |
+Remove `~/overflow/ENABLED` on the host to pause it without changing your local config:
 
-Any other code is the job's own. What happens to a failing job is in [Trust](/guide/trust).
+```sh
+ssh me@build-box rm ~/overflow/ENABLED
+```
+
+To remove the host permanently, delete its entry from `~/.config/fleetjobs/config.json`.
+
+## Next
+
+- [Runs on a host](/reference/host-runs), leave rules, copy exclusions, forwarded variables, busy limits, and mirror cleanup.
+- [Trust](/guide/trust), when host results stand and when they rerun locally.
+- [Config file](/reference/config), every field of `hosts`, `local`, and `never`.

@@ -1,13 +1,15 @@
 ---
 title: Library API
-description: The functions and types fleetjobs exports for queueing jobs from a program, scheduling them, replaying logs and reading the job record.
-navigation.order: 4
+description: Functions and TypeScript types exported from fleetjobs, fleetjobs/schedule, and fleetjobs/schema for ES modules on Node 22.20+.
+navigation.order: 6
 icon: i-lucide-braces
 ---
 
-Three entries: `fleetjobs` queues and follows jobs, `fleetjobs/schedule` holds the scheduler and the replay, and `fleetjobs/schema` holds the types. All are ES modules for Node 22.20 or later.
+fleetjobs exports three ES module entry points for Node 22.20 or later: `fleetjobs`, `fleetjobs/schedule`, and `fleetjobs/schema` (plus `fleetjobs/package.json`).
 
 ## `fleetjobs`
+
+Queue, follow, inspect, and cancel jobs from Node. Unlike the CLI, `submit()` runs no `store prune` refusal, command-not-found check, or stdin warning.
 
 ```ts
 import { cancel, status, submit, wait } from "fleetjobs";
@@ -16,55 +18,126 @@ const id = await submit(["pnpm", "test"], { lane: "heavy" });
 const exit = await wait(id, { output: { stdout: write, stderr: write } });
 ```
 
-### `submit(argv, options?)`
+```ts [Types]
+export interface SubmitOptions {
+  cwd?: string; // default: process.cwd()
+  lane?: "heavy" | "light"; // default: "heavy"
+  remote?: "auto" | "any" | "never"; // default: FLEETJOBS_LOCAL=1 -> "never", FLEETJOBS_REMOTE=1 -> "any", else "auto"
+  blocking?: boolean; // default: false (true abandons after 10 min without a waiter instead of 60)
+}
 
-Queues a command and returns the job id as a string. While a job with the same working directory and `argv` is queued or running, it returns that job's id and starts nothing.
+export interface WaitOptions {
+  output?: { stdout: (chunk: Uint8Array) => void; stderr: (chunk: Uint8Array) => void };
+}
+```
 
-| Option | Default | Meaning |
+| Function | Returns | Behavior |
 | --- | --- | --- |
-| `cwd` | `process.cwd()` | The working directory |
-| `lane` | `"heavy"` | `"heavy"` or `"light"` |
-| `remote` | from `FLEETJOBS_LOCAL` and `FLEETJOBS_REMOTE`, else `"auto"` | `"auto"`, `"any"` or `"never"` |
-| `blocking` | `false` | The caller waits for the job, so it leaves the queue after 10 minutes without a waiter, not 60 |
-
-### `wait(id, options?)`
-
-Resolves with the job's exit code once it is done. `options.output` is `{ stdout, stderr }`, two functions that receive each chunk of the job's output as a `Uint8Array`, from the start of the job. It rejects when the id names no job, and when the job's supervisor died before the job ended.
-
-### `status()`
-
-Resolves with a `Job[]`: the jobs that are queued or running, and the ones that ended in the last 10 minutes, oldest first.
-
-### `cancel(id)`
-
-Stops the job and resolves once its record is done. It does nothing for a job that already ended, and rejects for an unknown id.
+| `submit(argv, options?)` | `Promise<string>` | Queues `argv` and returns its job ID. If a live job matches `cwd` and `argv`, returns that ID and starts nothing |
+| `wait(id, options?)` | `Promise<number>` | Streams `stdout` and `stderr` chunks from job start when `options.output` is set, and resolves to the exit code. Rejects for unknown IDs or a dead supervisor |
+| `status()` | `Promise<Job[]>` | Queued, running, and recently finished (last 10 minutes) jobs, oldest first |
+| `cancel(id)` | `Promise<void>` | Stops the job and resolves once done. Does nothing if already ended; rejects with `No job <id>.` if unknown |
 
 ## `fleetjobs/schedule`
 
+Pure scheduling and log replay. `schedule()` touches no clock, disk, or network; it uses `state.now`.
+
 ```ts
-import { schedule } from "fleetjobs/schedule";
+import { defaultLogFiles, readLogs, replay, schedule } from "fleetjobs/schedule";
 
 const decisions = schedule(state);
+const report = replay(readLogs(defaultLogFiles()), { hosts: [{ name: "build-box", slots: 2 }] });
 ```
 
-| Export | What it is |
+| Export | Description |
 | --- | --- |
-| `schedule(state)` | Pure. Takes a `QueueState` and returns one `Decision` for each queued job |
-| `explainSchedule(state)` | Pure. Returns the scheduler's decisions and, for each, a `PlacementReason`: the estimate, whether it was assumed, every place weighed with `freeAt`, `overhead`, `speed` and `finishAt` (earliest finish first), and the local memory gate when it closed this machine |
-| `localPressure(proc)` | Reads `/proc/pressure` under `proc`. Gives `cpuSome`, `ioFull` and `memoryFull`, each a percent, or `null` when the kernel reports none. The slot gates still treat `null` as 100 |
-| `SLOTS`, `HALF_LIFE` | The local slot names, and the half-life of the usage count in seconds |
-| `replay(logs, options?)` | Runs the scheduler over `Logs` and returns a `ReplayReport`, schema `fleetjobs/replay@2` |
+| `schedule(state)` | Pure; takes a `QueueState` and returns a `Decision[]` |
+| `explainSchedule(state)` | Pure; returns `{ decisions, reasons }` with one `PlacementReason` per queued job (`options` sorted earliest finish first) |
+| `localPressure(proc)` | Reads `/proc/pressure` under `proc`; returns `{ cpuSome, ioFull, memoryFull }` as percentages or `null` (slot gates treat `null` as `100`) |
+| `SLOTS`, `HALF_LIFE` | Local slot names and usage half-life (`1800` seconds) |
+| `replay(logs, options?)` | Simulates `schedule()` over `Logs` and returns a `ReplayReport` (`schema: "fleetjobs/replay@2"`) |
 | `REPLAY_SCHEMA` | `"fleetjobs/replay@2"` |
-| `readLogs(files)`, `defaultLogFiles()` | Read job logs, and list the ones `fj replay` reads by default |
-| `parseJobs(text, file)` | Parse the text of a `log/jobs.jsonl` |
-| `emptyLogs()` | An empty `Logs` to parse into |
+| `readLogs(files)`, `defaultLogFiles()` | Read log files, and list the store's `log/jobs.jsonl` plus rolled files |
+| `parseJobs(text, file, logs?)` | Parses one log file's text into `Logs` (appending to `logs` if given) |
+| `emptyLogs()` | Returns an empty `Logs` object |
 
-`ReplayOptions` is `{ from?, to?, hosts? }`, where `from` and `to` are `YYYY-MM-DD` and `hosts` is a list of `{ name, slots }`. The report holds `parsed`, `assumptions`, `lanes` and `days`; run `fj replay --json` to see one.
+```ts [Schedule and replay types]
+export interface QueueState {
+  now: number;
+  queued: Job[];
+  running: Job[];
+  usage: Record<string, number>;
+  local: { memAvailableKb: number; idle: boolean; lightRoom: boolean };
+  hosts: { name: string; slots: number; running: number; busy?: string; syncSeconds: number; speed: number }[];
+}
 
-Runs outside the queue count in `parsed.slotless`, not in lane or day waits. The report's `unplaced` field counts jobs per lane that could neither start nor leave the simulated queue at a logged deadline. Those jobs count in logged waits only.
+export type Decision =
+  | { id: string; start: string; slot?: string; finishAt?: number }
+  | { id: string; wait: string };
 
-`schedule` reads no clock, disk or network: it uses `state.now`. A `Decision` is `{ id, start, slot?, finishAt? }` to start a job in `start`, which is `"local"` or a host name, or `{ id, wait }`, where `wait` says why the job waits.
+export interface PlacementOption {
+  where: string;
+  slot?: string;
+  freeAt: number;
+  overhead: number;
+  speed: number;
+  finishAt: number;
+}
+
+export interface PlacementReason {
+  id: string;
+  estimate: number;
+  estimateAssumed: boolean;
+  options: PlacementOption[];
+  memory?: { needKb: number; availableKb: number };
+}
+
+export interface LoggedJob {
+  end: number;
+  lane: Job["lane"];
+  slot: string; // local slot, "remote-<host>", "slotless", or "none"
+  waited: number;
+  ran: number;
+  exit: number;
+  worktree: string;
+  cwd: string;
+  command: string;
+  class: Job["class"];
+  estimate?: number;
+  remote: Job["remote"];
+}
+
+export interface Logs {
+  jobs: LoggedJob[];
+  unparsed: { file: string; line: number; text: string }[];
+}
+
+export interface LaneStats {
+  jobs: number;
+  total: number;
+  p50: number;
+  p90: number;
+  max: number;
+}
+
+export interface ReplayOptions {
+  from?: string; // YYYY-MM-DD in local time, by job end day
+  to?: string;
+  hosts?: { name: string; slots: number }[];
+}
+
+export interface ReplayReport {
+  schema: "fleetjobs/replay@2";
+  from: string;
+  to: string;
+  parsed: { jobs: number; slotless: number; exit75: number; waited: number; ran: number; unparsed: number };
+  assumptions: { heldHours: Record<string, number>; hosts: { name: string; slots: number; speed: number }[] };
+  lanes: { heavy: { logged: LaneStats; simulated: LaneStats }; light: { logged: LaneStats; simulated: LaneStats } };
+  unplaced: { heavy: number; light: number };
+  days: { day: string; logged: { heavy: number; light: number }; simulated: { heavy: number; light: number } }[];
+}
+```
 
 ## `fleetjobs/schema`
 
-Types and one constant: `JOB_SCHEMA`, the string `"fleetjobs/job@1"`. The types are `Job`, `QueueState`, `Decision`, `Host`, `Mirror`, `Sinks`, `Transport` and `TrustEntry`. The `Job` fields are in [the job record](/reference/job).
+Exports `JOB_SCHEMA` (`"fleetjobs/job@1"`) and the types `Job`, `QueueState`, `Decision`, `PlacementOption`, `PlacementReason`, `Host`, `Mirror`, `Sinks`, `Transport`, and `TrustEntry`. See [Job record and store](/reference/job) for every `Job` field.

@@ -1,47 +1,94 @@
 ---
-title: Installation
-description: Install fleetjobs with your package manager, then run a first command through the queue and check its job.
+title: Quick start
+description: Install fleetjobs, run your first command through the queue, submit a background job, and verify its exit code.
 navigation.order: 2
 icon: i-lucide-download
 ---
+
+Install `fj`, run a command through the queue, and check its status and exit code in four steps.
+
+::callout{title="Ask your coding agent to set it up"}
+```text
+Set up fleetjobs so every build and test runs through `fj`, following https://fleetjobs.wordswithagents.com/guide/agents
+```
+::
+
+## Before you start
+
+- Linux (local slot rules read `/proc` and `/sys/fs/cgroup`).
+- Node 22.20 or later.
+- A systemd user manager is optional; when present, each local job runs in its own scope, and without one jobs run without a scope.
+- `ssh` and `rsync` on this machine if you later [add a host](/guide/hosts).
+
+::steps
+### Install fleetjobs
+
+Install the package globally. It provides `fj` and `fleetjobs`, which run the same program.
 
 ```sh pm
 pnpm add -g fleetjobs
 ```
 
-Requires Node 22.20 or later, on Linux. The local machine rules use `/proc` and systemd, and remote hosts need `ssh` and `rsync`.
+Check the installed version:
 
-## First run
+```sh
+fj --version
+```
 
-::steps
+```text [Output]
+0.2.1
+```
+
 ### Run a command
 
+Prefix a heavy command such as `fj pnpm test` with `fj`, or add `--light` for a quick check such as `fj --light pnpm lint`. Standard output, standard error, and the exit code pass through unchanged.
+
 ```sh
-fj pnpm test
+fj sh -c "echo out; echo err >&2; exit 3"
+echo $?
 ```
 
-The command's exit code is fj's exit code.
-
-### Use the light lane
-
-```sh
-fj --light pnpm lint
+```text [Output]
+out
+err
+3
 ```
 
-### Queue and check
+A job that starts right away and finishes in under 10 seconds prints no `fleetjobs:` lines.
+
+### Queue a job and inspect it
+
+Start a detached job with `fj submit`, then list the queue with `fj status`.
 
 ```sh
-fj submit pnpm build
+fj submit --light sleep 2
 fj status
 ```
 
-`submit` prints a job id. `fj wait <id>` waits for the job and returns its exit code.
+```text [Output]
+b24d675b31
+b24d675b31  running   0s of 5m  light  /home/me/app  sleep 2
+```
+
+### Wait for the job and check its exit code
+
+Pass the ID from `fj submit` to `fj wait`, then check the exit code.
+
+```sh
+fj wait b24d675b31
+echo $?
+```
+
+```text [Output]
+0
+```
+
+`fj wait` streams the job's output from its start and returns the command's exit code.
 ::
 
 ## Next
 
-Add a machine that can take jobs in [Remote hosts](/guide/hosts), or tune the slots in [the config file](/reference/config).
-
-## What you get
-
-The package installs two commands, `fleetjobs` and `fj`, that run the same program. Use `fj` in scripts and agent instructions, because it is shorter to type.
+- [Set up your agents](/guide/agents), hand `fj` to your coding agents via `AGENTS.md` or the skill.
+- [Add a host](/guide/hosts), offload heavy builds and tests to another machine over SSH.
+- [Placement](/guide/placement), how the scheduler assigns slots and picks a worker.
+- [Config file](/reference/config), adjust local slot limits and configure hosts.
