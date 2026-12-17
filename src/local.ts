@@ -372,13 +372,21 @@ function roomKb(dir: string, limit: "memory.high" | "memory.max"): number {
   return (Number(max) - Number(current)) / 1024;
 }
 
+/** The kB of file cache in a cgroup that nothing used lately, which the kernel drops first. */
+function idleCacheKb(dir: string): number {
+  return (
+    Number(/^inactive_file (\d+)$/m.exec(cgroupFile(dir, "memory.stat") ?? "")?.[1] ?? 0) / 1024
+  );
+}
+
 /** Less available memory than this is a shortage. t3-oom-guard draws the same line. */
 const SHORT_KB = 4 * GB;
 
 /**
  * Whether memory is short: on the machine, or within 1 GB of a limit of the jobs' slice or one
- * above it. The kernel also counts disk throttling (blk-iocost) as a memory stall, so a stall
- * alone doesn't show that a job lacks memory.
+ * above it. Idle file cache doesn't count, because it fills any limited cgroup. The kernel also
+ * counts disk throttling (blk-iocost) as a memory stall, so a stall alone doesn't show that a job
+ * lacks memory.
  */
 function memoryShort(machine: Machine, parent: string): boolean {
   if (memAvailableKb(machine.proc) < SHORT_KB) return true;
@@ -388,7 +396,8 @@ function memoryShort(machine: Machine, parent: string): boolean {
     dir !== root && dir !== dirname(dir);
     dir = dirname(dir)
   )
-    if (Math.min(roomKb(dir, "memory.high"), roomKb(dir, "memory.max")) < GB) return true;
+    if (Math.min(roomKb(dir, "memory.high"), roomKb(dir, "memory.max")) + idleCacheKb(dir) < GB)
+      return true;
   return false;
 }
 
