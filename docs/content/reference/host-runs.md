@@ -41,7 +41,7 @@ install, i, add, remove, rm, update, up, upgrade, link, unlink, dlx, create, ini
 | --- | --- |
 | Copy in | `rsync` syncs the checkout and uncommitted changes to `~/overflow/mirror<checkout path>`, skipping files over 50 MB |
 | Never copied in | `node_modules`, `.git`, `.env`, `.env.*`, `.dev.vars*`, `*.pem`, `.output/`, `.wrangler/`, `.data/`, `coverage/`, `.turbo/`, `.cache/`, `.vercel/`, `.netlify/`, `*.log`, `.DS_Store`, `/.fleetjobs-*`, and gitignored files except `dist` and `.nuxt` |
-| Install | Runs once per lockfile hash (`pnpm install --frozen-lockfile --prefer-offline` or `npm ci --no-audit --no-fund`, `CI=1`), printing `fleetjobs: installing dependencies on <host>, once per lockfile` |
+| Install | With lockfiles, reinstalls if `node_modules` is missing or lockfiles, source `package.json` files, `patches/*`, `pnpm-workspace.yaml`, `.npmrc` or `.pnpmfile.cjs` change. Runs `pnpm install --frozen-lockfile --prefer-offline` or `npm ci --no-audit --no-fund` with `CI=1`, printing `fleetjobs: installing dependencies on <host>, once per lockfile` |
 | Run | Runs under `nice -n 10` and `bwrap`, streaming stdout and stderr, one job per checkout per host (a second waits with `another job of this checkout runs on <host>`). Dropping SSH sends `TERM`, then `KILL` 30 s later; a refused job runs locally without trying another host |
 | Copy back | Written files (never `node_modules`, `.git`, or `.fleetjobs-*`) are SHA-256 verified; copy-back failure turns exit `0` into `74` (nonzero exits stand) |
 

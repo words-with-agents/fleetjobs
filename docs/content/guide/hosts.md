@@ -5,11 +5,11 @@ navigation.order: 4
 icon: i-lucide-server
 ---
 
-A host is another Linux machine that takes overflow jobs over SSH. Install nothing for fleetjobs on it: this machine sends the host script over SSH and runs it with `node --input-type=module -e`.
+A Linux host takes overflow jobs over SSH. fleetjobs sends its script with each run.
 
 ## Before you start
 
-On this machine, install `fj` ([Quick start](/guide/installation)), `ssh` and `rsync`. fleetjobs never answers a password prompt and gives a connection 4 seconds. On the host, install:
+Install [`fj`](/guide/installation), `ssh` and `rsync` locally. SSH has 4 seconds to connect. The host needs these tools.
 
 | Tool | Requirement |
 | --- | --- |
@@ -37,7 +37,7 @@ v22.20.0
 
 ### Add the host to your config
 
-Add `hosts` to `~/.config/fleetjobs/config.json`. Edits apply on the next tick without a restart.
+Edit `~/.config/fleetjobs/config.json`.
 
 ```json [~/.config/fleetjobs/config.json]
 {
@@ -49,9 +49,7 @@ Add `hosts` to `~/.config/fleetjobs/config.json`. Edits apply on the next tick w
 
 ### Verify with a job that leaves this machine
 
-A plain `FLEETJOBS_REMOTE=1 fj sh -c 'echo ok > out.txt'` runs locally when a slot is free, prints no `fleetjobs:` line, and records `"where": "local"`.
-
-To force the run onto the host, write `check.json` in the checkout with all four `local` counts `0`:
+`FLEETJOBS_REMOTE=1` still allows local runs. Close all local slots in a temporary `check.json` in your git checkout.
 
 ```json [check.json]
 {
@@ -62,7 +60,7 @@ To force the run onto the host, write `check.json` in the checkout with all four
 }
 ```
 
-Run from a git checkout such as `/home/me/app`:
+Run from that checkout.
 
 ```sh
 FLEETJOBS_CONFIG=./check.json FLEETJOBS_REMOTE=1 fj sh -c 'echo ok > out.txt'
@@ -73,7 +71,11 @@ fleetjobs: this runs on build-box, which finishes it first: a mirror of /home/me
 fleetjobs: copied back 1 file(s) the job wrote on build-box.
 ```
 
-With a lockfile, the first run also prints `fleetjobs: installing dependencies on build-box, once per lockfile` in between. If it waits with `it stays on this machine because <why>`, press Ctrl-C and see [Rules for leaving](/reference/host-runs#rules-for-leaving). Confirm `out.txt` holds `ok` and `"where": "build-box"` in `fj status --json`, then remove `check.json` and `out.txt`.
+If you see `it stays on this machine because <why>`, press Ctrl-C and check [Rules for leaving](/reference/host-runs#rules-for-leaving).
+
+A failed install or [spot check](/guide/trust) queues a local run. If you see `the local slots are full` after a host attempt, set `local.heavy` to `1` in `check.json` to let it finish, or press Ctrl-C to cancel.
+
+Check that `out.txt` contains `ok`. In `fj status --json`, check the completed job's `attempts` for `"where": "build-box"` and `"exit": 0`, even if the final `where` is `local`. Remove `check.json` and `out.txt`.
 ::
 
 ## Pause or remove a host
@@ -88,6 +90,6 @@ Delete its `hosts` entry from `~/.config/fleetjobs/config.json` to remove it.
 
 ## Next
 
-- [Runs on a host](/reference/host-runs), leave rules, copy exclusions, forwarded variables, busy limits, and mirror cleanup.
-- [Trust](/guide/trust), when host results stand and when they rerun locally.
-- [Config file](/reference/config), every field of `hosts`, `local`, and `never`.
+- [Runs on a host](/reference/host-runs), copy exclusions and busy limits.
+- [Trust](/guide/trust), local reruns.
+- [Config file](/reference/config), slot limits and host settings.

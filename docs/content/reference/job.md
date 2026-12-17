@@ -46,12 +46,16 @@ icon: i-lucide-file-json
 
 ## Record fields
 
-Only a job's supervisor writes its `job.json`; a record whose owner died frees its slot. `state` is `"queued"`, `"running"`, or `"done"`.
+Only a job's supervisor writes its `job.json`; a record whose owner died frees its slot.
 
 | Field | Type | Description |
 | --- | --- | --- |
+| `schema` | `"fleetjobs/job@1"` | Record version |
 | `id` | `string` | Ten lowercase hex characters |
 | `key` | `string` | First 16 hex chars of SHA-256 of `cwd` and `argv`; live matches are followed |
+| `cwd` | `string` | Working directory |
+| `argv` | `string[]` | Command and arguments |
+| `lane` | `"heavy"` \| `"light"` | Requested lane |
 | `class` | `"short" \| "normal" \| "long" \| "confirm" \| "sample"` | Heavy runs >= 900 s (or no history and limit `0` or > 1200 s) are `long` (no order change); light is `short` or `normal`; `confirm`/`sample` are host reruns |
 | `worktree` | `string` | Checkout path for fair-share usage |
 | `estimate` | `number?` | Median seconds of last five runs |
@@ -60,10 +64,13 @@ Only a job's supervisor writes its `job.json`; a record whose owner died frees i
 | `env` | `Record<string, string>?` | Caller variables forwarded to a host |
 | `secretEnv` | `string[]?` | Names only of secret-looking variables that kept the job local |
 | `blocking` | `boolean?` | `true` when started by waiting `fj <cmd>` |
+| `state` | `"queued"` \| `"running"` \| `"done"` | Current state |
+| `submittedAt` | `number` | Submission time |
 | `startedAt`, `endedAt` | `number?` | When the job took a slot and ended |
 | `commandStartedAt` | `number?` | When the active attempt started; absent during transfers and between attempts |
 | `where` | `string?` | `"local"` or host name |
 | `slot` | `string?` | Local slot (`heavy-1`..`light-2`); absent on hosts and dev servers |
+| `exit` | `number?` | Final exit code when done |
 | `owner` | `{ pid, start }` | Supervisor PID and start time in clock ticks since boot |
 | `attempts` | `array` | `{ where, exit, seconds, why? }`; `why` is `"environment"`, `"timeout"`, `"copy-back failed"`, `"copy failed"`, `"not started"`, `"cancelled"`, or `"oom"` |
 

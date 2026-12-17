@@ -5,7 +5,7 @@ navigation.order: 2
 icon: i-lucide-settings
 ---
 
-Config lives at `~/.config/fleetjobs/config.json` (override: [`FLEETJOBS_CONFIG`](/reference/environment)); the file and all fields are optional. Waiting jobs reread it every 0.5 s tick without a restart. Parse errors keep the last good copy (or defaults) and warn once per distinct error: `<file> does not parse (<reason>); using its last good copy.` or `…; using the defaults.`
+`~/.config/fleetjobs/config.json` and all its fields are optional. [`FLEETJOBS_CONFIG`](/reference/environment) overrides the path. Waiting jobs reread `local` and `hosts` every 0.5 s. Parse errors warn once per distinct error and use the last good copy or defaults.
 
 ```json [~/.config/fleetjobs/config.json]
 {
@@ -42,4 +42,4 @@ Machines that take overflow jobs; see [Add a host](/guide/hosts). Missing string
 
 ## `never`
 
-`string[]` (default `[]`) of `owner/repo` patterns (`*` matches non-`/`). Matching `origin` remotes stay here.
+`string[]` (default `[]`) of `owner/repo` patterns (`*` matches non-`/`). fleetjobs checks `origin` only at submission. Matching jobs stay local. Queued jobs can still leave after you add a match. Cancel and resubmit them to apply the change.
