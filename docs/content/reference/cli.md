@@ -5,20 +5,20 @@ navigation.order: 1
 icon: i-lucide-terminal
 ---
 
-`fj` and `fleetjobs` are the same program. Put `fj` flags before `<cmd>` (`fj --light pnpm test --run` passes `--run` to `pnpm`). Any other first word starts `<cmd>`.
+`fj` and `fleetjobs` are the same program. Put `fj` flags before `<cmd>` (`fj --light pnpm test --run` passes `--run` to `pnpm`). Any first word other than `submit`, `wait`, `cancel`, `status`, `night`, or `replay` starts `<cmd>`.
 
 | Global flag | Effect |
 | --- | --- |
 | `--help`, `-h` | Print usage and exit `0`; bare `fj` prints usage and exits `2` |
 | `--version` | Print version only as the sole argument (`fj --version`); beside anything else, exits `2` |
-| `--json` | Print JSON output (see below) |
+| `--json` | Print `fleetjobs/status@1` (`status`), `fleetjobs/replay@2` (`replay`), bare ID (`submit`), or `{}` (`night`) |
 | `--format <fmt>` | Force `text`, `agent` (coding-agent default), `json`, or `jsonl` ([`FLEETJOBS_FORMAT`](/reference/environment)) |
 
-`status`, `night`, and `replay` start with a summary line (`✔ …` in text, `fleetjobs <cmd>: ok. …` in agent). Failures print `✖` or `fleetjobs <cmd>: failed.`, adding `fix:` on exit `2` only. With `--json`, `status` prints `fleetjobs/status@1`, `replay` prints `fleetjobs/replay@2`, `submit` prints the bare ID, and `night list` prints `{}`. Failed `--json` calls print `{ "schema", "status", "error" }` (`fleetjobs/result@1` on other commands, on stderr for `run`, `submit`, `wait`, `cancel`).
+`status`, `night`, and `replay` start with a summary line (`✔ …` in text, `fleetjobs <cmd>: ok. …` in agent). Failures print `✖` or `fleetjobs <cmd>: failed.` (`fix:` on exit `2` only). Exit `1` and `2` `--json` failures print `{ "schema", "status", "error" }` (`fleetjobs/result@1` elsewhere; stderr for `run`, `submit`, `wait`, `cancel`).
 
 ## `fj <cmd>`
 
-Queues `<cmd>` (use `--light` for the `light` lane), separates stdout and stderr, and returns its exit code. Ctrl-C cancels the starting call (`130`); `TERM` (`143`) or `HUP` leaves it running.
+Queues `<cmd>` (`--light` for `light`), separates stdout and stderr, and returns its exit code. Ctrl-C cancels a job this call started (`130`). `TERM` (`143`) or `HUP` ends `fj` and leaves the job running.
 
 ```sh
 fj [--light] <cmd>
@@ -35,7 +35,7 @@ fleetjobs: done in 3m10s of 20m (16%)
 
 ## `fj submit`
 
-Queues `<cmd>` (`--light` works before or after `submit`) and prints its 10-character hex ID once owned (under 1 s).
+Queues `<cmd>` (`--light` before or after `submit`) and prints its 10-character hex ID once its supervisor has taken it (under 1 s).
 
 ```sh
 fj submit [--light] <cmd>
@@ -76,7 +76,7 @@ fj cancel <id>
 
 ## `fj status`
 
-Lists queued, running, and recent (10 min) jobs, oldest first, or `No jobs.`; `--json` prints `fleetjobs/status@1` [job records](/reference/job). Columns: ID, state (`exit <code>`), time since last state change (elapsed of limit while running), lane, folder, command. Limits cover host installs, not transfers or retry waits.
+Lists queued, running, and recent (10 min) jobs, oldest first, or `No jobs.` ([job records](/reference/job)). Columns: ID, state (`exit <code>`), time in state (elapsed of limit while running), lane, folder, command. The time limit counts a host's install, but not the copy to or from a host or the wait before a memory retry.
 
 ```sh
 fj status [--json]
@@ -145,7 +145,7 @@ Wait per day in seconds, logged / simulated:
 | Code | Meaning | What to do |
 | --- | --- | --- |
 | `0` | Command or `fj` call succeeded | |
-| `1` | `fj` command failed, such as unknown ID or dead supervisor | |
+| `1` | `fj` command failed | If the supervisor died, confirm the command stopped, then run it again |
 | `2` | Bad usage, unknown flag, or any `fj night` error | Follow the `fix:` line |
 | `64` | Refused `store prune` command without `FLEETJOBS_MAINTENANCE` | Skip pruning, or set `FLEETJOBS_MAINTENANCE` |
 | `74` | Command exited `0` on a host, but copy-back or SHA-256 check failed | Check stderr and rerun |
@@ -153,6 +153,6 @@ Wait per day in seconds, logged / simulated:
 | `124` | Exceeded `FLEETJOBS_MAX` | Fix a hang or raise `FLEETJOBS_MAX` |
 | `126` | Command exists locally but failed to spawn | Check permissions and interpreter |
 | `127` | Command not found | Check command name and `PATH` |
-| `130` | Job cancelled by Ctrl-C or `fj cancel` | |
+| `130` | Job cancelled | |
 | `137` | Killed by `KILL`: OOM, external `KILL`, or ignored `TERM` 30 s after local timeout | Read stderr; check [night queue](/guide/night) only if `Queued for tonight` printed |
 | `143` | Killed by another signal, or `fj` client got `TERM` while job kept running | Reattach with `fj wait <id>` if client stopped |

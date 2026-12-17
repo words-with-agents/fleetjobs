@@ -28,9 +28,9 @@ Match `<why>` in [Runs on a host](/reference/host-runs#rules-for-leaving), or se
 
 ## `<host> is busy (overflow is off (no ~/overflow/ENABLED))`
 
-The host lacks `~/overflow/ENABLED` or failed a resource probe (`under 3 GB free`, `under 15 GB disk`, CPU load, or `down: <ssh error>`).
+The host lacks `~/overflow/ENABLED` or failed a probe (free memory, disk, CPU, or `down: <ssh error>`).
 
-Create the file on the host, or check resources and SSH ([Runs on a host](/reference/host-runs#probes-and-busy-thresholds)).
+Create it, or check resources and SSH ([Runs on a host](/reference/host-runs#probes-and-busy-thresholds)). A host that was down is probed again after 2 minutes; delete `hosts/<name>.json` in the store to probe now.
 
 ```sh
 ssh me@build-box 'mkdir -p ~/overflow && touch ~/overflow/ENABLED'
@@ -44,7 +44,7 @@ Install the tool, fix `PATH`, or invoke Forgejo's own binary.
 
 ## `fleetjobs: exit 137: … ran short of memory`
 
-Local memory ran out and `systemd-oomd or the kernel` (or `t3-oom-guard` when an `oom/<scope>` marker exists) killed the job.
+Local memory ran out and `systemd-oomd or the kernel` killed the job.
 
 Wait for the automatic retry ([Placement](/guide/placement#when-memory-runs-out)), or list the [night queue](/guide/night).
 

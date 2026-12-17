@@ -58,14 +58,12 @@ const report = replay(readLogs(defaultLogFiles()), {
 | Export | Description |
 | --- | --- |
 | `schedule(state)` | Pure; takes `QueueState` and returns `Decision[]` |
-| `explainSchedule(state)` | Pure; returns `{ decisions, reasons }` with `PlacementReason` (`estimate`, `estimateAssumed`, earliest-first `options` `{ freeAt, overhead, speed, finishAt }` in epoch ms, `memory`) |
-| `localPressure(proc)` | Reads `/proc/pressure` under `proc`; returns `{ cpuSome, ioFull, memoryFull }` % or `null` (gates treat `null` as `100`) |
+| `explainSchedule(state)` | Pure; returns `{ decisions, reasons }` with `PlacementReason` (`estimate`, `estimateAssumed`, earliest-first `options` with `freeAt`/`finishAt` in epoch ms, `overhead` in s, `speed` ratio, `memory`) |
+| `localPressure(proc)` | Reads `/proc/pressure` under `proc`; returns `{ cpuSome, ioFull, memoryFull }`, each a percentage or `null` (gates treat `null` as `100`) |
 | `SLOTS`, `HALF_LIFE` | Local slot names and usage half-life (`1800` s) |
 | `replay(logs, options?)` | Simulates `schedule()` over `Logs`; returns `ReplayReport` (`fleetjobs/replay@2`) |
-| `REPLAY_SCHEMA` | `"fleetjobs/replay@2"` |
 | `readLogs(files)`, `defaultLogFiles()` | Read logs and list store `log/jobs.jsonl*` (`Logs`: `jobs` in epoch s with `slot` as local slot, `remote-<host>`, `slotless`, or `none`; `unparsed` `{ file, line, text }[]`) |
 | `parseJobs(text, file, logs?)` | Parses one log file into `Logs` (appends to `logs` if given) |
-| `emptyLogs()` | Returns empty `Logs` |
 
 ```ts [Replay types]
 export interface ReplayOptions {
@@ -91,7 +89,7 @@ export interface ReplayReport {
     hosts: { name: string; slots: number; speed: number }[]; // speed worked out by replay, copy time included
   };
   lanes: {
-    // LaneStats fields (jobs, total, p50, p90, max) are waits in seconds
+    // LaneStats: jobs count, plus total, p50, p90, max waits in seconds
     heavy: { logged: LaneStats; simulated: LaneStats };
     light: { logged: LaneStats; simulated: LaneStats };
   };

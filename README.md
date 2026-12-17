@@ -62,7 +62,7 @@ const exit = await wait(id);
 }
 ```
 
-`local` sets the slots on this machine, `hosts` the machines a job may move to, and `never` the repositories whose jobs always stay.
+`local` caps the slots on this machine, `hosts` the machines a job may move to, and `never` the repositories whose jobs always stay.
 
 ## Environment
 

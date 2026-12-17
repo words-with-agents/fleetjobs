@@ -9,15 +9,14 @@ Install `fj`, run a command through the queue, and check its status and exit cod
 
 ## Before you start
 
-- Linux (local slot rules read `/proc` and `/sys/fs/cgroup`).
+- Linux.
 - Node 22.20 or later.
-- A systemd user manager is optional (without one, jobs run without a scope).
 - `ssh` and `rsync` on this machine if you later [add a host](/guide/hosts).
 
 ::steps
 ### Install fleetjobs
 
-Install the package globally. It provides `fj` and `fleetjobs`, which run the same program.
+Install the package globally.
 
 ```sh pm
 pnpm add -g fleetjobs
@@ -47,8 +46,6 @@ out
 err
 3
 ```
-
-A job that starts right away and finishes in under 10 seconds prints no `fleetjobs:` lines.
 
 ### Queue a job and inspect it
 

@@ -7,7 +7,7 @@ icon: i-lucide-book-open
 
 Coding agents on one Linux machine run builds and tests at once and slow each other down. fleetjobs queues them and runs each on the machine that finishes it first.
 
-- **Job**: one command (`argv`) and folder (`cwd`); its record stays after it ends (`fj status` lists it for 10 minutes, deleted after a day).
+- **Job**: one command (`argv`) and folder (`cwd`); its record stays after it ends.
 - **Lane**: the queue a job waits in, `heavy` or `light`.
 - **Slot**: room on one machine for one running job.
 - **Host**: another Linux machine that takes jobs over SSH. This machine and each host are workers.

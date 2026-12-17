@@ -67,7 +67,7 @@ Only a job's supervisor writes its `job.json`; a record whose owner died frees i
 | `owner` | `{ pid, start }` | Supervisor PID and start time in clock ticks since boot |
 | `attempts` | `array` | `{ where, exit, seconds, why? }`; `why` is `"environment"`, `"timeout"`, `"copy-back failed"`, `"copy failed"`, `"not started"`, `"cancelled"`, or `"oom"` |
 
-In `attempts`, host codes `200` to `208` and `255` mean a host did not start the job, and that run's `fleetjobs:` line says why. Code `206` is a mirror environment error ([Trust](/guide/trust)); any other code except `74` and `124` is the command's own.
+In `attempts`, host codes `200` to `205`, `208`, and `255` mean the host did not start the job, and that run's `fleetjobs:` line says why. `206` means the job failed for something the mirror lacks ([Trust](/guide/trust)). Any other code except `74`, `124`, and `130` (cancelled) is the command's own.
 
 ## The store
 
@@ -75,7 +75,7 @@ The store lives at `$FLEETJOBS_DIR` (default `~/.local/state/fleetjobs`).
 
 | Path | Contents and retention |
 | --- | --- |
-| `jobs/<id>/` | `job.json`, `stdout`, `stderr`; non-live folders older than 1 day delete when a job finishes |
+| `jobs/<id>/` | `job.json`, `stdout`, `stderr`; non-live folders older than 1 day are deleted when a job finishes |
 | `hosts/<name>.json` | Last host probe |
 | `trust.json` | The [trust table](/guide/trust) |
 | `night/<id>/` | [Night queue](/guide/night) `entry.json` and `out`; deleted 14 days after last change on `fj night run` |

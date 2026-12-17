@@ -22,7 +22,7 @@ PATH=/home/me/.local/share/pnpm:/usr/local/bin:/usr/bin:/bin
 30 2 * * * fj night run
 ```
 
-Each run executes `queued` and `accepted` jobs in ID (queue) order in their working directories, calling `fj` with `FLEETJOBS_NIGHT_RUN=1` so another kill is not re-queued. Light jobs add `--light`, missing folders become `skipped`, and folders unchanged for 14 days delete.
+Each run executes `queued` and `accepted` jobs in ID (queue) order in their working directories, calling `fj` with `FLEETJOBS_NIGHT_RUN=1` so another kill is not re-queued. A light job runs with `--light`. A job whose folder is gone becomes `skipped`. The run also deletes entries of the night queue that have not changed for 14 days.
 
 ```sh
 fj night run
@@ -48,7 +48,7 @@ fj night list
 1217-143005-41822  queued     2026-12-17 14:30:05 /home/me/app: pnpm build
 ```
 
-Reject a job before the run (`fj night accept <id>` sets it `accepted` again).
+Reject a job before the run:
 
 ```sh
 fj night reject 1217-143005-41822
@@ -58,6 +58,18 @@ fj night reject 1217-143005-41822
 ✔ no problems night reject
 
 fleetjobs night: 1217-143005-41822 rejected: /home/me/app: pnpm build
+```
+
+Undo the rejection with `fj night accept <id>`:
+
+```sh
+fj night accept 1217-143005-41822
+```
+
+```text [Output]
+✔ no problems night accept
+
+fleetjobs night: 1217-143005-41822 accepted: /home/me/app: pnpm build
 ```
 
 After a run, inspect its state line and last 60 lines of `out`.
@@ -74,7 +86,7 @@ built in 2s
 $ echo built in 2s
 ```
 
-Running `accept` or `reject` on a `running`, `done`, or `skipped` job exits `2` (`Night job <id> is <state> already.`). A damaged `entry.json` exits `2` (`Night job <id> has a damaged entry.json.`).
+Running `accept` or `reject` on a `running`, `done`, or `skipped` job exits `2` (`Night job <id> is <state> already.`).
 
 ## States and kept environment
 

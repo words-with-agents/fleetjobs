@@ -5,17 +5,15 @@ navigation.order: 4
 icon: i-lucide-arrow-left-right
 ---
 
-These rules decide which jobs leave, what copies to and from a host, when a host is busy, and when mirrors delete.
+These rules decide which jobs leave, what copies to and from a host, when a host is busy, and when mirrors are deleted.
 
 ## Rules for leaving
 
-A job runs on a host only when every rule passes; waiting lines omit the first three reasons.
+A job runs on a host only when every rule passes; waiting lines omit the first row.
 
 | Rule | Waiting reason (`<why>`) |
 | --- | --- |
-| Heavy lane only | (not printed) |
-| `FLEETJOBS_LOCAL=1` not set | (not printed) |
-| At least one host in [Config file](/reference/config) | (not printed) |
+| Heavy lane, `FLEETJOBS_LOCAL=1` not set, at least one host in [Config file](/reference/config) | (not printed) |
 | Command matches remote words and no local words (lifted by `FLEETJOBS_REMOTE=1`) | `only builds, tests, typechecks and lint run elsewhere` |
 | Inside a git checkout | `it is not in a git checkout` |
 | `origin` matches no `never` pattern | `the config keeps <pattern> here` |
@@ -78,4 +76,4 @@ Probes report free slots and busy reasons (or `down: <ssh error>`). Without host
 
 ## Mirror cleanup
 
-Mirrors keep `node_modules` between jobs and delete after 3 days unused, or oldest-first under 30 GB free (`FLEETJOBS_HOST_KEEP_FREE_GB`). Active mirrors and those used in the last hour stay; deletions and failures log to `~/overflow/evicted.log`.
+Mirrors keep `node_modules` between jobs and are deleted after 3 days unused, or oldest-first under 30 GB free (`FLEETJOBS_HOST_KEEP_FREE_GB`). Active mirrors and those used in the last hour stay; deletions and failures log to `~/overflow/evicted.log`.

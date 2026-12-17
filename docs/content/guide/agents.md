@@ -18,29 +18,19 @@ Paste this block into your project's `AGENTS.md`:
 ```md [AGENTS.md]
 ## Builds and tests
 
-Run builds, tests, typechecks and lint through `fj <cmd>`, for example `fj pnpm test`. Use `fj --light <cmd>` for quick commands. `fj` returns the command's exit code. If your shell may time out, run `fj submit <cmd>`, then `fj wait <id>`. Do not run the same command twice at once.
+Run builds, tests, typechecks and lint through `fj <cmd>`, for example `fj pnpm test`. Use `fj --light <cmd>` for quick commands. `fj` returns the command's exit code. If your shell may time out, run `fj submit <cmd>`, then `fj wait <id>`. Inspect the queue with `fj status --json` and stop a job with `fj cancel <id>`. Do not run the same command twice at once.
 
 `fj` is fleetjobs, not Forgejo's CLI. Commands such as `fj version`, `fj auth` and `fj help` do not invoke Forgejo.
 ```
 
-The package ships the same skill at `skills/fleetjobs/SKILL.md`. Copy it to your agent's skills folder:
+The package ships the same instructions as a skill at `skills/fleetjobs/SKILL.md`. Download it:
 
 ```sh
-cp -r "$(dirname "$(realpath "$(command -v fj)")")/../skills/fleetjobs" ~/.agents/skills/
+mkdir -p ~/.agents/skills/fleetjobs
+curl -fsSL https://raw.githubusercontent.com/words-with-agents/fleetjobs/main/skills/fleetjobs/SKILL.md -o ~/.agents/skills/fleetjobs/SKILL.md
 ```
 
 Run `fj status` after the agent's first build to confirm it queued.
-
-## Commands an agent runs
-
-| Goal | Command |
-| --- | --- |
-| Run a heavy job and wait | `fj pnpm test` |
-| Run a quick lint or single test file | `fj --light pnpm lint` |
-| Queue a job without blocking | `fj submit pnpm build` |
-| Wait for a submitted job | `fj wait <id>` |
-| Inspect the queue as JSON | `fj status --json` |
-| Stop a queued or running job | `fj cancel <id>` |
 
 ## Read fleetjobs output
 
@@ -56,14 +46,15 @@ The first prints after a wait. The second prints when a job ran 10 seconds or mo
 ## Avoid common traps
 
 - **Stdin is dropped.** A non-empty redirected file warns on stderr and still runs; pipes drop silently. Pass a file path or skip `fj`.
-- **Same command twice.** A second identical call in the same folder follows the existing job (edits and variable changes made after it started are not in its result) and prints:
+- **Same command twice.** A second identical `fj submit` in the same folder prints only the ID. A second `fj <cmd>` follows that job (later edits and variable changes are not in its result) and prints, when the job ends:
 
 ```text [stderr]
-The same command already runs or waits here as job <id>; following its output instead of running it twice. Files changed after it started are not in its result.
+fleetjobs run: ok. 1 info job 8cc19b0140 exited 0.
+info The same command already runs or waits here as job 8cc19b0140; following its output instead of running it twice. Files changed after it started are not in its result.
 ```
 
 - **Shell timeouts.** Jobs outlive their client. After a timeout or interrupted `fj wait`, run `fj status` and `fj wait <id>` again.
-- **Environment scope.** Local jobs get the caller's full environment outside the [night queue](/guide/night); host jobs overlay caller-set non-session variables on the host's environment (see [Runs on a host](/reference/host-runs#environment-variables)).
+- **Environment scope.** Local jobs get the caller's full environment outside the [night queue](/guide/night). A job on a host gets the host's environment plus the variables you set, without session variables such as `HOME` or `SSH_*` ([Runs on a host](/reference/host-runs#environment-variables)).
 
 ## Leave these decisions to fleetjobs
 

@@ -5,14 +5,14 @@ navigation.order: 7
 icon: i-lucide-shield-check
 ---
 
-A host can fail because its mirror lacks a tool or file, or pass what fails here. `trust.json` reruns only suspect failures and a sample of passes.
+A host can fail because its copy of the checkout (the mirror) lacks a tool or file, or pass what fails here. `trust.json` reruns only suspect failures and a sample of passes.
 
 ## When a host result reruns
 
 | Host result | Action |
 | --- | --- |
-| Fails with an environment error (exit `206`: output matches `not a git repository` or `/tmp/claude-<number>/`) | Prints `fleetjobs: the job needs git metadata or local /tmp files that the mirror lacks; running it locally instead` and reruns locally as `confirm` (ahead of queue) |
-| Fails and this command disagreed before | Reruns locally as class `confirm` (ahead of the queue) |
+| Fails with an environment error (exit `206`: output matches `not a git repository` or `/tmp/claude-<number>/`) | Prints `fleetjobs: the job needs git metadata or local /tmp files that the mirror lacks; running it locally instead` and reruns locally as `confirm` |
+| Fails and this command disagreed before | Reruns locally as class `confirm` |
 | Fails for any other reason | Host exit code stands |
 | Passes | Stands; about 2% rerun locally as class `sample` while this machine is idle |
 

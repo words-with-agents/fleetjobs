@@ -9,7 +9,7 @@ A host is another Linux machine that takes overflow jobs over SSH. Install nothi
 
 ## Before you start
 
-Install `fj` ([Quick start](/guide/installation)), with `ssh` (`BatchMode=yes`, `ConnectTimeout=4`) and `rsync` here. On the host, install:
+On this machine, install `fj` ([Quick start](/guide/installation)), `ssh` and `rsync`. fleetjobs never answers a password prompt and gives a connection 4 seconds. On the host, install:
 
 | Tool | Requirement |
 | --- | --- |
@@ -51,7 +51,7 @@ Add `hosts` to `~/.config/fleetjobs/config.json`. Edits apply on the next tick w
 
 A plain `FLEETJOBS_REMOTE=1 fj sh -c 'echo ok > out.txt'` runs locally when a slot is free, prints no `fleetjobs:` line, and records `"where": "local"`.
 
-To force the check onto the host, write a temporary config with all four `local` counts set to `0`:
+To force the run onto the host, write `check.json` in the checkout with all four `local` counts `0`:
 
 ```json [check.json]
 {
@@ -81,7 +81,7 @@ With a lockfile, the first run also prints `fleetjobs: installing dependencies o
 Remove `~/overflow/ENABLED` to pause the host without editing config:
 
 ```sh
-ssh me@build-box rm ~/overflow/ENABLED
+ssh me@build-box 'rm ~/overflow/ENABLED'
 ```
 
 Delete its `hosts` entry from `~/.config/fleetjobs/config.json` to remove it.
