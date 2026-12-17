@@ -13,7 +13,7 @@
 
 Runs your agents' builds and tests on whichever machine finishes them first. Many agents on one machine start heavy commands at once, and all slow down. fleetjobs queues each command, runs it where there is room, and gives the agent the exit code.
 
-[Docs](https://fleetjobs.wordswithagents.com) · [Quick start](https://fleetjobs.wordswithagents.com/guide/installation) · [Placement](https://fleetjobs.wordswithagents.com/guide/placement) · [Add a host](https://fleetjobs.wordswithagents.com/guide/hosts) · [Set up your agents](https://fleetjobs.wordswithagents.com/guide/agents)
+[Docs](https://fleetjobs.wordswithagents.com) · [Quick start](https://fleetjobs.wordswithagents.com/guide/installation) · [Placement](https://fleetjobs.wordswithagents.com/guide/placement)
 
 ## Install
 
