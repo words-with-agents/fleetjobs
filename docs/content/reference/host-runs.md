@@ -43,7 +43,7 @@ install, i, add, remove, rm, update, up, upgrade, link, unlink, dlx, create, ini
 | Never copied in | `node_modules`, `.git`, `.env`, `.env.*`, `.dev.vars*`, `*.pem`, `.output/`, `.wrangler/`, `.data/`, `coverage/`, `.turbo/`, `.cache/`, `.vercel/`, `.netlify/`, `*.log`, `.DS_Store`, `/.fleetjobs-*`, and gitignored files except `dist` and `.nuxt` |
 | Install | With a lockfile, the host reinstalls when `node_modules` is missing or a lockfile, source `package.json`, `patches/*`, `pnpm-workspace.yaml`, `.npmrc` or `.pnpmfile.cjs` changes. If installation failed with the same inputs, the host returns `203` without retrying until you [clear the failure marker](/reference/troubleshooting). Runs `pnpm install --frozen-lockfile --prefer-offline` or `npm ci --no-audit --no-fund` with `CI=1`, printing `fleetjobs: installing dependencies on <host>, once per lockfile` |
 | Run | Runs under `nice -n 10` and `bwrap`, streaming stdout and stderr, one job per checkout per host (a second waits with `another job of this checkout runs on <host>`). Dropping SSH sends `TERM`, then `KILL` 30 s later; a refused job runs locally without trying another host |
-| Copy back | Written files (never `node_modules`, `.git`, or `.fleetjobs-*`) are SHA-256 verified; copy-back failure turns exit `0` into `74` (nonzero exits stand) |
+| Copy back | Written files (never `.git`, `.fleetjobs-*`, or a `node_modules` beside a `package.json` the job left untouched) are SHA-256 verified; copy-back failure turns exit `0` into `74` (nonzero exits stand) |
 
 ## Environment variables
 

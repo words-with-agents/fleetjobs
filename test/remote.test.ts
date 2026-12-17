@@ -130,6 +130,21 @@ describe("a run on a host", () => {
     );
   });
 
+  it("brings back a node_modules folder the job writes into its output, not the installed one", async () => {
+    await writeFile(join(repo(), "package.json"), "{}\n");
+    const result = await runOn([
+      "sh",
+      "-c",
+      "mkdir -p node_modules/.cache out/server/node_modules/dep && echo cache > node_modules/.cache/a && echo '{}' > out/server/package.json && echo traced > out/server/node_modules/dep/index.js",
+    ]);
+    expect(result.exit).toBe(0);
+    expect(result.stderr).toContain("copied back 2 file(s)");
+    expect(
+      await readFile(join(repo(), "out", "server", "node_modules", "dep", "index.js"), "utf8"),
+    ).toBe("traced\n");
+    expect(existsSync(join(repo(), "node_modules"))).toBe(false);
+  });
+
   it("leaves git metadata and ignored output out of the mirror", async () => {
     await mkdir(join(repo(), "out"), { recursive: true });
     await writeFile(join(repo(), "out", "old.txt"), "ignored\n");
