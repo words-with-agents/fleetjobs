@@ -5,7 +5,7 @@ navigation.order: 5
 icon: i-lucide-moon
 ---
 
-A local job killed for memory twice enters the night queue. A job whose retry wait runs out of time enters it too. In both cases, `fj` exits `137` and prints the night ID, command, and folder.
+A local job killed for memory waits to retry once. If the retry is killed too, or memory does not free up in time, it enters the night queue. Then `fj` exits `137` and prints the night ID, command, and folder.
 
 ## Before you start
 
@@ -13,51 +13,68 @@ A local job killed for memory twice enters the night queue. A job whose retry wa
 
 ## Schedule the night run
 
-No timer is installed with fleetjobs. The night queue runs only when something calls `fj night run`. The exit-137 notice still prints `it runs at 02:30 unless rejected` regardless of your schedule.
+fleetjobs installs no timer; the queue runs only when something calls `fj night run`. The exit-137 notice still prints `it runs at 02:30 unless rejected` regardless of your schedule.
 
-Schedule `fj night run` with cron (`crontab -e`) or a systemd user timer. For example, run daily at 02:30:
+Schedule `fj night run` with cron (`crontab -e`) or a systemd user timer. Set `PATH=` above the entry using the folders `command -v fj` and `command -v node` print.
 
-```sh
+```text [crontab]
+PATH=/home/me/.local/share/pnpm:/usr/local/bin:/usr/bin:/bin
 30 2 * * * fj night run
 ```
 
-Each run executes `queued` and `accepted` jobs in ID order (the order queued) inside each job's working directory. Every night job runs as its own `fj` call with `FLEETJOBS_NIGHT_RUN=1` so another memory kill is not queued again. Light jobs start with `--light`, missing directories become `skipped`, and folders unchanged for 14 days are deleted.
+Each run executes `queued` and `accepted` jobs in ID order (queue order) inside their working directories. Each runs as an `fj` call with `FLEETJOBS_NIGHT_RUN=1` so another kill is not queued again. Light jobs add `--light`, missing folders become `skipped`, and folders unchanged for 14 days are deleted. Check results with `fj night list`.
 
 ```sh
 fj night run
 ```
 
 ```text [Output]
-fleetjobs night: ran 1 job(s).
+✔ 1 info night run
+
+info   fleetjobs night: ran 1 job(s).
 ```
 
 ## Review, accept, or reject jobs
 
-Night IDs use the form `MMDD-HHMMSS-<pid>`. A queued job runs unless rejected; `accept` records review and runs it either way.
+IDs use `MMDD-HHMMSS-<pid>`. Queued jobs run unless rejected; `accept` records review and runs either way.
 
 ```sh
 fj night list
 ```
 
 ```text [Output]
+✔ no problems night list
+
 1217-143005-41822  queued     2026-12-17 14:30:05 /home/me/app: pnpm build
 ```
 
-Accept, reject, or inspect the state line and last 60 lines of `out`:
+Reject a job before the run (`fj night accept <id>` sets it `accepted` again).
 
 ```sh
-fj night accept 1217-143005-41822
 fj night reject 1217-143005-41822
+```
+
+```text [Output]
+✔ no problems night reject
+
+fleetjobs night: 1217-143005-41822 rejected: /home/me/app: pnpm build
+```
+
+After a run, inspect its state line and last 60 lines of `out`.
+
+```sh
 fj night show 1217-143005-41822
 ```
 
 ```text [Output]
-fleetjobs night: 1217-143005-41822 accepted: /home/me/app: pnpm build
-fleetjobs night: 1217-143005-41822 rejected: /home/me/app: pnpm build
+✔ no problems night show
+
 2026-12-17 14:30:05 /home/me/app: pnpm build [done 0]
+dist/index.mjs  42 kB
+built in 2s
 ```
 
-Calling `accept` or `reject` on a running or finished job exits `2` (`Night job <id> is <state> already.`). A damaged `entry.json` exits `2` (`Night job <id> has a damaged entry.json.`).
+`accept` or `reject` on a `running`, `done`, or `skipped` job exits `2` (`Night job <id> is <state> already.`). A damaged `entry.json` exits `2` (`Night job <id> has a damaged entry.json.`).
 
 ## States and kept environment
 
@@ -70,7 +87,7 @@ Calling `accept` or `reject` on a running or finished job exits `2` (`Night job 
 | `done` | Finished; output saved in `night/<id>/out` |
 | `skipped` | Working directory no longer existed |
 
-Night jobs keep only selected caller variables plus `HOME`, `USER`, and `XDG_RUNTIME_DIR` from `fj night run`:
+Night jobs run with only these variables:
 
 | Source | Variables |
 | --- | --- |

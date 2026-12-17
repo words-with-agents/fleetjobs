@@ -5,7 +5,7 @@ navigation.order: 4
 icon: i-lucide-arrow-left-right
 ---
 
-Exact rules governing when a job may leave this machine, what travels to and from a host, when a host counts as busy, and when mirrors are deleted.
+These rules decide when a job may leave this machine, what travels to and from a host, when a host counts as busy, and when mirrors are deleted.
 
 ## Rules for leaving
 
@@ -13,9 +13,9 @@ A job may run on a host only when every rule below passes; otherwise it runs loc
 
 | Rule | Waiting reason (`<why>`) | What lifts it |
 | --- | --- | --- |
-| Heavy lane only | `light jobs run here` | Omit `--light` |
-| Local override not set | `FLEETJOBS_LOCAL=1 keeps it here` | Unset `FLEETJOBS_LOCAL` |
-| At least one host configured | `the config lists no hosts` | Add a host in [Config file](/reference/config) |
+| Heavy lane only | (not printed) | Omit `--light` |
+| Local override not set | (not printed) | Unset `FLEETJOBS_LOCAL` |
+| At least one host configured | (not printed) | Add a host in [Config file](/reference/config) |
 | Command matches remote words and no local words | `only builds, tests, typechecks and lint run elsewhere` | Set `FLEETJOBS_REMOTE=1` |
 | Working directory is inside a git checkout | `it is not in a git checkout` | Run inside a git repository |
 | `origin` remote matches no `never` pattern | `the config keeps <pattern> here` | Edit `never` in config |
@@ -42,7 +42,7 @@ install, i, add, remove, rm, update, up, upgrade, link, unlink, dlx, create, ini
 | Stage | Behavior |
 | --- | --- |
 | Copy in | `rsync` copies the checkout and uncommitted changes to `~/overflow/mirror<checkout path>`, skipping files over 50 MB (`--max-size=50m`) |
-| Excluded on copy in | `node_modules`, `.git`, `.env*`, `.dev.vars*`, `*.pem`, `.output/`, `.wrangler/`, `.data/`, `coverage/`, `.turbo/`, `.cache/`, `.vercel/`, `.netlify/`, `*.log`, `.DS_Store`, `/.fleetjobs-*`, and gitignored files except `dist` and `.nuxt` |
+| Excluded on copy in | `node_modules`, `.git`, `.env`, `.env.*`, `.dev.vars*`, `*.pem`, `.output/`, `.wrangler/`, `.data/`, `coverage/`, `.turbo/`, `.cache/`, `.vercel/`, `.netlify/`, `*.log`, `.DS_Store`, `/.fleetjobs-*`, and gitignored files except `dist` and `.nuxt` |
 | Dependency install | Runs once per hash of `pnpm-lock.yaml`, `package-lock.json`, `pnpm-workspace.yaml`, `.npmrc`, `.pnpmfile.cjs`, every `package.json`, and `patches/` with `CI=1`. Uses `pnpm install --frozen-lockfile --prefer-offline` or `npm ci --no-audit --no-fund`, printing `fleetjobs: installing dependencies on <host>, once per lockfile` |
 | Execution | Runs under `nice -n 10` and `bwrap` while streaming stdout and stderr back. One host runs one job per checkout at a time; a second waits with `another job of this checkout runs on <host>`. Host messages use the host's own hostname up to its first dot, not the config `name` |
 | Disconnect or refusal | Dropping SSH sends `TERM`, then `KILL` 30 seconds later. If a host refuses a job, that job runs locally and does not try any host again in that call |

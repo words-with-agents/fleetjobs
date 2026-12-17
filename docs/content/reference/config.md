@@ -5,7 +5,7 @@ navigation.order: 2
 icon: i-lucide-settings
 ---
 
-The config file lives at `~/.config/fleetjobs/config.json` (override with [`FLEETJOBS_CONFIG`](/reference/environment)). The file and every field are optional. Waiting jobs reread it every 0.5-second scheduler tick, so edits apply without a restart. Parse errors keep the last good copy (or defaults) and print one warning per distinct error.
+Config lives at `~/.config/fleetjobs/config.json` (override: [`FLEETJOBS_CONFIG`](/reference/environment)); the file and all fields are optional. Waiting jobs reread it every 0.5 s tick without a restart. Parse errors keep the last good copy (or defaults) and warn once per distinct error: `<file> does not parse (<reason>); using its last good copy.` or `…; using the defaults.`
 
 ```json [~/.config/fleetjobs/config.json]
 {
@@ -17,17 +17,17 @@ The config file lives at `~/.config/fleetjobs/config.json` (override with [`FLEE
 
 ## `local`
 
-Lowers the five fixed slots (`heavy-1`..`light-2`); see [Placement](/guide/placement#lanes-and-slots). Values above defaults open nothing, and non-numbers are ignored.
+Lowers the five slots (`heavy-1`..`light-2`); see [Placement](/guide/placement#lanes-and-slots). Values above defaults open nothing; non-numbers are ignored.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `heavy` | `number` | `2` | Always-open heavy slots (`heavy-1`, `heavy-2`); setting `0` alone still allows `heavy-3` while idle |
+| `heavy` | `number` | `2` | Always-open heavy slots (`heavy-1`, `heavy-2`); setting `0` alone still allows one heavy job while idle |
 | `idle` | `number` | `1` | Extra heavy slot while idle (`heavy-3`); set to `0` alongside `heavy` to close local heavy slots |
-| `light` | `number` | `1` | Always-open light slot (`light-1`); `short` heavy jobs can still borrow it when free and no light job waits |
-| `lightExtra` | `number` | `1` | Extra light slot while CPU pressure is low (`light-2`) |
+| `light` | `number` | `1` | Always-open light slot (`light-1`); setting `0` alone still allows one light job while CPU pressure is low, and `short` heavy jobs can borrow `light-1` when free and no light job waits |
+| `lightExtra` | `number` | `1` | Extra light slot while CPU pressure is low (`light-2`); set to `0` alongside `light` to close local light slots |
 
 > [!NOTE]
-> Even with `heavy` and `idle` both `0`, jobs that cannot leave wait with `the local slots are full` until abandoned.
+> With `heavy` and `idle` at `0`, local-only jobs wait with `the local slots are full` until the caller stops (or until abandoned if unwatched).
 
 ## `hosts`
 
@@ -42,4 +42,4 @@ Machines that take overflow jobs; see [Add a host](/guide/hosts). Missing string
 
 ## `never`
 
-A `string[]` (default `[]`) of `owner/repo` patterns where `*` matches any characters without `/`. Matching `origin` remotes stay on this machine.
+`string[]` (default `[]`) of `owner/repo` patterns (`*` matches non-`/`). Matching `origin` remotes stay here.

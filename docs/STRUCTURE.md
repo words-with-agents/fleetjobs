@@ -13,7 +13,7 @@ Budget is the page's prose words, outside code blocks and tables. A quick start 
 | Page | Kind | Title | Budget | Holds |
 | --- | --- | --- | --- | --- |
 | `index.md` | home | fleetjobs | 140 | The hero with its four slots (agent prompt, install, two commands, their output) and two short sections that link to the quick start, placement and hosts. |
-| `guide/index.md` | entry | Introduction | 180 | What fleetjobs is, the glossary terms in one sentence each, the install command and one run with its output, when to use something else, three next links. |
+| `guide/index.md` | entry | Introduction | 150 | What fleetjobs is, the terms a new user meets (job, lane, slot, host) in one sentence each, one command without its output, when to use something else, three next links. |
 | `guide/installation.md` | quick start | Quick start | 320 | The agent prompt, what you need before you start, then four steps with their output: install and `fj --version`, run a command, `fj submit` with `fj status`, then `fj wait <id>` and its exit code as the check. |
 | `guide/agents.md` | guide | Set up your agents | 320 | The block to paste into `AGENTS.md`, the shipped skill, the commands an agent runs, the `fleetjobs:` lines it will read, the traps (stdin, the same command twice, a shell that times out) and what an agent leaves to fleetjobs. |
 | `guide/hosts.md` | guide | Add a host | 300 | What the host needs, the file that turns it on, the config entry, a check that has to leave this machine with the lines it prints, what the reader sees when the job ran here instead, and how to pause or remove a host. |
@@ -25,8 +25,8 @@ Budget is the page's prose words, outside code blocks and tables. A quick start 
 | `reference/environment.md` | reference | Environment variables | 120 | Every `FLEETJOBS_*` variable with its default and exact value rule, in two tables: read from the `fj` call, and read on a host. |
 | `reference/host-runs.md` | reference | Runs on a host | 200 | The rules that decide whether a job may leave, each with the reason the waiting line prints; the word lists; what is copied there and back; which variables travel; when a host is busy; when mirrors are deleted. |
 | `reference/job.md` | reference | Job record and store | 120 | The `fleetjobs/job@1` fields, the exit codes and `why` values found in `attempts`, and the files of the store with how long each is kept. |
-| `reference/api.md` | reference | Library API | 220 | The three entries: `submit`, `wait`, `status`, `cancel` with options; `schedule`, `explainSchedule` and `replay` with their input and output types as code. |
-| `reference/troubleshooting.md` | reference | Troubleshooting | 600 | Twelve literal `fleetjobs:` and `fj:` messages as headings, each with its cause and its fix. |
+| `reference/api.md` | reference | Library API | 220 | The three entries: `submit`, `wait`, `status`, `cancel` with options; `schedule`, `explainSchedule` and `replay` with `QueueState`, `Decision`, `ReplayOptions` and `ReplayReport` as code, each field with its meaning and unit. The other types are in the package's `.d.mts`. |
+| `reference/troubleshooting.md` | reference | Troubleshooting | 400 | Seven literal `fleetjobs:` and `fj:` messages as headings, each with its cause and its fix. A message that states its own fix has no entry. |
 
 ## What the docs leave out
 
@@ -38,3 +38,5 @@ Budget is the page's prose words, outside code blocks and tables. A quick start 
 | Flags inherited from readerly that nobody checked on fleetjobs | A row is added once someone runs the flag. |
 | Exit codes nothing emits or no caller sees | A reader looks up a code they saw. |
 | Messages that name one machine or one person | They describe one setup. |
+| Messages that state their own fix, such as a usage error | The message is the documentation. |
+| Types a caller never builds or reads by hand | They are in the package's `.d.mts`. |

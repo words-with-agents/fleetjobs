@@ -71,7 +71,7 @@ Host attempts record internal codes before returning the job locally; any other 
 | `202` | Mirror missing (`no mirror at <path>`) or working directory absent (`no <folder> in the mirror`); did not start |
 | `203` | Dependency install failed (prints last 15 lines of `.fleetjobs-install.log`; see [Troubleshooting](/reference/troubleshooting)); did not start |
 | `208`, `255` | Copy to host failed (`208`) or SSH failed to connect (`255`); did not start |
-| `206` | Output matched a mirror environment error (see [Troubleshooting](/reference/troubleshooting)); reruns locally ahead of the queue |
+| `206` | Output matched a mirror environment error (see [Trust](/guide/trust)); reruns locally ahead of the queue |
 | `124` | Exceeded `FLEETJOBS_MAX` |
 | `74` | Command passed, but copied-back files failed verification |
 
@@ -82,11 +82,7 @@ The store lives at `$FLEETJOBS_DIR` (default `~/.local/state/fleetjobs`).
 | Path | Contents and retention |
 | --- | --- |
 | `jobs/<id>/` | `job.json`, `stdout`, and `stderr`. Non-live folders older than 1 day are deleted when a job finishes |
-| `keys/<key>` | Live job ID for that `cwd` and `argv` |
-| `queue.lock` | Lock guarding queue changes |
 | `hosts/<name>.json` | Last host probe (valid 15 s, or 2 min while down) |
-| `hosts/<name>.sync` | Seconds the last copy to that host took |
 | `trust.json` | The [trust table](/guide/trust) |
 | `night/<id>/` | [Night queue](/guide/night) `entry.json` (`id`, `cwd`, `argv`, `lane`, `env`, `at` as `YYYY-MM-DD HH:MM:SS`, `state`, and later `exit` or `why`) and `out`; deleted 14 days after last change during `fj night run` |
-| `oom/<scope>` | Marker for a job killed by an external memory guard |
 | `log/jobs.jsonl` | One final record per finished job (`fj status` reads ended jobs from the current file only). Rolled at 2 MB to `jobs.jsonl.<epoch>-<pid>`; rolled files older than 30 days are deleted on roll |

@@ -8,7 +8,7 @@ seo.title: fleetjobs · Builds on the machine that finishes first
 ::fleetjobs-hero
 # Builds and tests on the machine that finishes first
 
-Queue a command, and fleetjobs runs it on the first machine with room. Your agents wait for the exit code and never pick a machine.
+Queue a command, and fleetjobs runs it on the machine that finishes it first. Your agents wait for the exit code and never pick a machine.
 
 #agents
 ```text
@@ -28,8 +28,10 @@ fj status
 
 #output
 ```text
-b24d675b31
-b24d675b31  running   0s of 5m  light  /home/me/app  sleep 2
+4af365f5cd
+✔ no problems 1 live, 0 done in the last 10 minutes
+
+4af365f5cd  running   0s of 5m  light  /home/me/app  sleep 2
 ```
 ::
 

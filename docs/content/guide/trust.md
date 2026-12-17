@@ -5,24 +5,24 @@ navigation.order: 7
 icon: i-lucide-shield-check
 ---
 
-A host can fail a command because its mirror lacks a tool or file, or pass one that fails locally. The trust table in `trust.json` reruns only suspect failures and a small sample of passes.
+A host can fail because its mirror lacks a tool or file, or pass what fails here. `trust.json` reruns only suspect failures and a sample of passes.
 
 ## When a host result reruns
 
 | Host result | Action |
 | --- | --- |
-| Fails and output shows an environment error | Reruns locally as class `confirm` (ahead of the queue) |
+| Fails with an environment error (exit `206`: output matches `not a git repository` or `/tmp/claude-<number>/`) | Prints `fleetjobs: the job needs git metadata or local /tmp files that the mirror lacks; running it locally instead` and reruns locally as `confirm` (ahead of queue) |
 | Fails and this command disagreed before | Reruns locally as class `confirm` (ahead of the queue) |
 | Fails for any other reason | Host exit code stands |
 | Passes | Stands; about 2% rerun locally as class `sample` while this machine is idle |
 
-Only a `confirm` rerun jumps ahead of the queue. A `sample` rerun waits in its normal queue order. After any rerun, the local exit code becomes the job's result.
+Only `confirm` jumps ahead of the queue; `sample` waits in normal order. After any rerun, the local exit code stands.
 
-A disagreement happens when the host and local runs differ in pass or fail. Each disagreement adds `1` to `disagreements` and keeps that command local for 24 hours.
+A disagreement happens when host and local pass/fail outcomes differ, adding `1` to `disagreements` and keeping that command local for 24 hours.
 
 ## The trust table
 
-The file `trust.json` in the [store](/reference/job#the-store) maps `<40-character root commit> <first three command words>` to an entry. For example, `pnpm test run src/a.test.ts` and `pnpm test run src/b.test.ts` share one key.
+`trust.json` in the [store](/reference/job#the-store) maps `<40-character root commit> <first three command words>` to an entry (`pnpm test run src/a.test.ts` and `pnpm test run src/b.test.ts` share one key).
 
 ```json [~/.local/state/fleetjobs/trust.json]
 {
@@ -35,9 +35,9 @@ The file `trust.json` in the [store](/reference/job#the-store) maps `<40-charact
 }
 ```
 
-The `remotePass` and `remoteFail` fields count host outcomes. The `localOnlyUntil` field is an epoch timestamp in seconds, absent until the first disagreement. Delete a key or remove `trust.json` to reset trust; a missing file reads as empty.
+`remotePass` and `remoteFail` count host outcomes. `localOnlyUntil` is epoch seconds, absent until a disagreement. Delete a key or `trust.json` to reset; a missing file reads as empty.
 
 ## Related
 
 - [Placement](/guide/placement), how `confirm` and `sample` reruns are scheduled.
-- [Runs on a host](/reference/host-runs), environment errors and host execution details.
+- [Runs on a host](/reference/host-runs), leave rules, copy exclusions, forwarded variables, and host busy thresholds.

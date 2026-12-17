@@ -5,27 +5,27 @@ navigation.order: 4
 icon: i-lucide-server
 ---
 
-A host is another Linux machine that takes overflow jobs over SSH. You install no fleetjobs package on it: this machine sends the host script over SSH and runs it with `node --input-type=module -e`.
+A host is another Linux machine that takes overflow jobs over SSH. Install nothing for fleetjobs on it: this machine sends the host script over SSH and runs it with `node --input-type=module -e`.
 
 ## Before you start
 
-Install `fj` on this machine with the [Quick start](/guide/installation), and make sure this machine has `ssh` and `rsync`. On the host, install these tools:
+Install `fj` ([Quick start](/guide/installation)), with `ssh` (`BatchMode=yes`, `ConnectTimeout=4`) and `rsync` here. On the host, install:
 
 | Tool | Requirement |
 | --- | --- |
-| `ssh` | Key login without a password prompt (`BatchMode=yes`, 4-second `ConnectTimeout`) |
+| SSH server | Accepts your key without a password prompt |
 | `node` | 22.20 or later, to run the host script |
 | `rsync` | Copies the checkout in and written files back |
-| `bwrap` | Required over SSH; mounts the mirror at the checkout's own path |
+| `bwrap` | Required over SSH; mounts the host's copy of the checkout (its mirror) at the checkout's own path |
 | `git` and project tools | Package manager and build or test tools your jobs invoke |
 
 > [!WARNING]
-> `bwrap` (bubblewrap) is required on every host reached over SSH. Without it, dependency installation fails with exit `203` and returns the job to this machine; with no install step, the job exits `127`.
+> `bwrap` (bubblewrap) is required over SSH. Without it, installs fail with exit `203` and return locally; with no install, jobs exit `127`.
 
 ::steps
 ### Enable overflow on the host
 
-Verify SSH access and Node, then create `~/overflow/ENABLED`. Without that file, every probe reports the host busy.
+Verify SSH and Node, then create `~/overflow/ENABLED` (without it, probes report busy):
 
 ```sh
 ssh me@build-box 'node --version && mkdir -p ~/overflow && touch ~/overflow/ENABLED'
@@ -37,7 +37,7 @@ v22.20.0
 
 ### Add the host to your config
 
-Add a `hosts` entry to `~/.config/fleetjobs/config.json`. fleetjobs rereads the config on every tick, so no process needs a restart.
+Add `hosts` to `~/.config/fleetjobs/config.json`. Edits apply on the next tick without a restart.
 
 ```json [~/.config/fleetjobs/config.json]
 {
@@ -49,20 +49,20 @@ Add a `hosts` entry to `~/.config/fleetjobs/config.json`. fleetjobs rereads the 
 
 ### Verify with a job that leaves this machine
 
-A plain `FLEETJOBS_REMOTE=1 fj sh -c 'echo ok > out.txt'` runs locally whenever a local slot is free, prints no `fleetjobs:` line, and records `"where": "local"` in `fj status --json`.
+A plain `FLEETJOBS_REMOTE=1 fj sh -c 'echo ok > out.txt'` runs locally when a slot is free, prints no `fleetjobs:` line, and records `"where": "local"`.
 
-To force one check onto the host, write a temporary config with `local.heavy`, `local.idle`, and `local.light` set to `0`:
+To force the check onto the host, write a temporary config with all four `local` counts set to `0`:
 
 ```json [check.json]
 {
-  "local": { "heavy": 0, "idle": 0, "light": 0 },
+  "local": { "heavy": 0, "idle": 0, "light": 0, "lightExtra": 0 },
   "hosts": [
     { "name": "build-box", "address": "me@build-box", "slots": 2, "speed": 0.5 }
   ]
 }
 ```
 
-Run the check from inside a git checkout such as `/home/me/app`:
+Run from a git checkout such as `/home/me/app`:
 
 ```sh
 FLEETJOBS_CONFIG=./check.json FLEETJOBS_REMOTE=1 fj sh -c 'echo ok > out.txt'
@@ -73,18 +73,18 @@ fleetjobs: this runs on build-box, which finishes it first: a mirror of /home/me
 fleetjobs: copied back 1 file(s) the job wrote on build-box.
 ```
 
-Check that `out.txt` contains `ok`, and verify `"where": "build-box"` in `fj status --json`. Remove `check.json` and `out.txt` afterward.
+With a lockfile, the first run also prints `fleetjobs: installing dependencies on build-box, once per lockfile` in between. If it waits with `it stays on this machine because <why>`, press Ctrl-C and see [Rules for leaving](/reference/host-runs#rules-for-leaving). Confirm `out.txt` holds `ok` and `"where": "build-box"` in `fj status --json`, then remove `check.json` and `out.txt`.
 ::
 
 ## Pause or remove a host
 
-Remove `~/overflow/ENABLED` on the host to pause it without changing your local config:
+Remove `~/overflow/ENABLED` to pause the host without editing config:
 
 ```sh
 ssh me@build-box rm ~/overflow/ENABLED
 ```
 
-To remove the host permanently, delete its entry from `~/.config/fleetjobs/config.json`.
+Delete its `hosts` entry from `~/.config/fleetjobs/config.json` to remove it.
 
 ## Next
 

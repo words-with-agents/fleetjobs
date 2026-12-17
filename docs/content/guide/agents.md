@@ -23,7 +23,13 @@ Run builds, tests, typechecks and lint through `fj <cmd>`, for example `fj pnpm 
 `fj` is fleetjobs, not Forgejo's CLI. Commands such as `fj version`, `fj auth` and `fj help` do not invoke Forgejo.
 ```
 
-The package ships the same instructions as a skill at `skills/fleetjobs/SKILL.md`. Copy it into your agent's skills folder.
+The package ships the same skill at `skills/fleetjobs/SKILL.md`. Copy it to your agent's skills folder:
+
+```sh
+cp -r "$(dirname "$(realpath "$(command -v fj)")")/../skills/fleetjobs" ~/.agents/skills/
+```
+
+Run `fj status` after the agent's first build to confirm it queued.
 
 ## Commands an agent runs
 
@@ -45,18 +51,23 @@ fleetjobs: started after 42s in queue, limit 20m
 fleetjobs: done in 3m10s of 20m (16%)
 ```
 
-The first line prints after a queue wait. The second prints when a job ran 10 seconds or more, or hit its limit; read that share before raising `FLEETJOBS_MAX`. See [Commands](/reference/cli#exit-codes) for every exit code.
+The first prints after a wait. The second prints when a job ran 10 seconds or more, or hit its limit; read that share before raising [`FLEETJOBS_MAX`](/reference/environment). See [Commands](/reference/cli#exit-codes) for exit codes.
 
 ## Avoid common traps
 
-- **Stdin is dropped.** Redirecting a non-empty file prints a warning on stderr; piped input is dropped silently. Pass a file path or run without `fj`.
-- **Same command twice.** A second identical call in the same folder follows the existing job. Edits or variable changes made after it started are not in its result.
-- **Shell timeouts.** Jobs outlive their client. If a call times out or `fj wait` is interrupted, run `fj status` and call `fj wait <id>` again.
-- **Environment scope.** Local jobs get the caller's full environment except in the [night queue](/guide/night); host jobs get only caller-set variables (see [Runs on a host](/reference/host-runs#environment-variables)).
+- **Stdin is dropped.** A non-empty redirected file warns on stderr and still runs; pipes drop silently. Pass a file path or skip `fj`.
+- **Same command twice.** A second identical call in the same folder follows the existing job (edits and variable changes made after it started are not in its result) and prints:
+
+```text [stderr]
+The same command already runs or waits here as job <id>; following its output instead of running it twice. Files changed after it started are not in its result.
+```
+
+- **Shell timeouts.** Jobs outlive their client. After a timeout or interrupted `fj wait`, run `fj status` and `fj wait <id>` again.
+- **Environment scope.** Local jobs get the caller's full environment outside the [night queue](/guide/night); host jobs overlay caller-set non-session variables on the host's environment (see [Runs on a host](/reference/host-runs#environment-variables)).
 
 ## Leave these decisions to fleetjobs
 
-- **Placement.** Set `FLEETJOBS_LOCAL=1` or `FLEETJOBS_REMOTE=1` only when a job needs it.
+- **Placement.** Set `FLEETJOBS_LOCAL=1` or `FLEETJOBS_REMOTE=1` only when a job needs it (see [Environment variables](/reference/environment)).
 - **Reruns and mirrors.** Leave host reruns to [Trust](/guide/trust) and mirror deletion to [Runs on a host](/reference/host-runs#mirror-cleanup).
 
 ## Next
