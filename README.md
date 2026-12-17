@@ -66,19 +66,19 @@ const exit = await wait(id);
 
 ## Environment
 
-| Variable                | Effect                                                    |
-| ----------------------- | --------------------------------------------------------- |
-| `FLEETJOBS_MAX`         | Time limit in seconds: 1200, light 300, `0` none          |
-| `FLEETJOBS_LOCAL=1`     | Keep job here                                             |
-| `FLEETJOBS_REMOTE=1`    | Let any command leave                                     |
-| `FLEETJOBS_DIR`         | Store path (default `~/.local/state/fleetjobs`)           |
-| `FLEETJOBS_CONFIG`      | Config path (default `~/.config/fleetjobs/config.json`)   |
-| `FLEETJOBS_ABANDON`     | Unwatched queue timeout, s (600; submit 6x)               |
-| `FLEETJOBS_SLICE`       | Systemd slice for job scopes                              |
-| `FLEETJOBS_OOM_WAIT`    | Memory wait before retry, s (180)                         |
-| `FLEETJOBS_NO_SCOPE`    | Run without a systemd scope                               |
-| `FLEETJOBS_MAINTENANCE` | Allow `pnpm store prune` (else exit 64)                   |
-| `FLEETJOBS_NIGHT_RUN`   | Set by night run; disables re-queueing                    |
+| Variable                | Effect                                                  |
+| ----------------------- | ------------------------------------------------------- |
+| `FLEETJOBS_MAX`         | Time limit in seconds: 1200, light 300, `0` none        |
+| `FLEETJOBS_LOCAL=1`     | Keep job here                                           |
+| `FLEETJOBS_REMOTE=1`    | Let any command leave                                   |
+| `FLEETJOBS_DIR`         | Store path (default `~/.local/state/fleetjobs`)         |
+| `FLEETJOBS_CONFIG`      | Config path (default `~/.config/fleetjobs/config.json`) |
+| `FLEETJOBS_ABANDON`     | Unwatched queue timeout, s (600; submit 6x)             |
+| `FLEETJOBS_SLICE`       | Systemd slice for job scopes                            |
+| `FLEETJOBS_OOM_WAIT`    | Memory wait before retry, s (180)                       |
+| `FLEETJOBS_NO_SCOPE`    | Run without a systemd scope                             |
+| `FLEETJOBS_MAINTENANCE` | Allow `pnpm store prune` (else exit 64)                 |
+| `FLEETJOBS_NIGHT_RUN`   | Set by night run; disables re-queueing                  |
 
 ## Remote hosts
 
