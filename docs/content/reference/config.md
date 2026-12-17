@@ -1,13 +1,13 @@
 ---
 title: Config file
-description: The fields of the fleetjobs config file, its location, defaults and how often it is read, for slot counts, hosts and repositories that stay.
+description: Path, reload rules, error handling, and every field of ~/.config/fleetjobs/config.json for local slots, hosts, and never patterns.
 navigation.order: 2
 icon: i-lucide-settings
 ---
 
-The config file is `~/.config/fleetjobs/config.json`. Every field is optional, and so is the file. fleetjobs reads it again on every scheduler tick, every half second for each waiting job, so a change applies to queued jobs at once. If the file does not parse, for example while an editor is writing it, fleetjobs keeps the last good copy, or the defaults when there was none, and prints one warning for each distinct error.
+`~/.config/fleetjobs/config.json` and all its fields are optional. [`FLEETJOBS_CONFIG`](/reference/environment) overrides the path. Waiting jobs reread `local` and `hosts` every 0.5 s. Parse errors warn once per distinct error and use the last good copy or defaults.
 
-```json
+```json [~/.config/fleetjobs/config.json]
 {
   "local": { "heavy": 2, "idle": 1, "light": 1, "lightExtra": 1 },
   "hosts": [{ "name": "build-box", "address": "me@build-box", "slots": 2, "speed": 0.5 }],
@@ -17,28 +17,29 @@ The config file is `~/.config/fleetjobs/config.json`. Every field is optional, a
 
 ## `local`
 
-Slot counts on this machine. See [placement](/guide/placement#lanes-and-slots).
+Lowers the five slots (`heavy-1`..`light-2`); see [Placement](/guide/placement#lanes-and-slots). Values above defaults open nothing; non-numbers are ignored.
 
-| Field | Default | Meaning |
-| --- | --- | --- |
-| `heavy` | `2` | Heavy slots that are always open |
-| `idle` | `1` | Extra heavy slots while the machine is idle |
-| `light` | `1` | Light slots that are always open |
-| `lightExtra` | `1` | Extra light slots while CPU pressure is low |
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `heavy` | `number` | `2` | Always-open heavy slots (`heavy-1`, `heavy-2`); setting `0` alone still allows one heavy job while idle |
+| `idle` | `number` | `1` | Extra heavy slot while idle (`heavy-3`); set to `0` alongside `heavy` to close local heavy slots |
+| `light` | `number` | `1` | Always-open light slot (`light-1`); setting `0` alone still allows one light job while CPU pressure is low, and `short` heavy jobs can borrow `light-1` when free and no light job waits |
+| `lightExtra` | `number` | `1` | Extra light slot while CPU pressure is low (`light-2`); set to `0` alongside `light` to close local light slots |
 
-Setting `heavy` and `idle` both to `0` sends every heavy job to a host.
+> [!NOTE]
+> With `heavy` and `idle` at `0`, local-only jobs wait with `the local slots are full` until the caller stops (or until abandoned if unwatched).
 
 ## `hosts`
 
-A list of machines that may run jobs. A host without a `name` or an `address` is an error.
+Machines that take overflow jobs; see [Add a host](/guide/hosts). Missing string `name` or `address` fails with `<file>: every host needs a "name" and an "address".`.
 
-| Field | Default | Meaning |
-| --- | --- | --- |
-| `name` | none | Names the host in `status`, in job records and in the `--host` flag of `replay` |
-| `address` | none | What `ssh` takes, such as `me@build-box`. An absolute folder path runs the host on this machine with that folder as its home, which the tests use |
-| `slots` | `1` | Jobs the host runs at once |
-| `speed` | `1` | Speed against this machine; `0.5` is half as fast |
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `name` | `string` | required | Host name in `fj status --json` (`where`), job records, and `fj replay --host` |
+| `address` | `string` | required | Destination passed to `ssh`, such as `me@build-box` |
+| `slots` | `number` | `1` | Concurrent jobs the host runs |
+| `speed` | `number` | `1` | Relative speed (`0.5` is half as fast as this machine) |
 
 ## `never`
 
-A list of `owner/repo` patterns, with `*` for any part. A job in a checkout whose `origin` matches never leaves this machine. The default is an empty list.
+`string[]` (default `[]`) of `owner/repo` patterns (`*` matches non-`/`). fleetjobs checks `origin` only at submission. Matching jobs stay local. Queued jobs can still leave after you add a match. Cancel and resubmit them to apply the change.

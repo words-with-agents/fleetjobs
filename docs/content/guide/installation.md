@@ -1,47 +1,86 @@
 ---
-title: Installation
-description: Install fleetjobs with your package manager, then run a first command through the queue and check its job.
+title: Quick start
+description: Install fleetjobs, run your first command through the queue, submit a background job, and verify its exit code.
 navigation.order: 2
 icon: i-lucide-download
 ---
+
+Install `fj`, run a command through the queue, and check its status and exit code in four steps.
+
+## Before you start
+
+- Linux.
+- Node 22.20 or later.
+- `ssh` and `rsync` on this machine if you later [add a host](/guide/hosts).
+
+::steps
+### Install fleetjobs
+
+Install the package globally.
 
 ```sh pm
 pnpm add -g fleetjobs
 ```
 
-Requires Node 22.20 or later, on Linux. The local machine rules use `/proc` and systemd, and remote hosts need `ssh` and `rsync`.
+Check the installed version:
 
-## First run
+```sh
+fj --version
+```
 
-::steps
+```text [Output]
+0.2.1
+```
+
 ### Run a command
 
+Put `fj` before a build or test: `fj pnpm test`. For a quick command such as lint, add `--light`: `fj --light pnpm lint`. Standard output, standard error, and the exit code pass through unchanged.
+
 ```sh
-fj pnpm test
+fj sh -c "echo out; echo err >&2; exit 3"
+echo $?
 ```
 
-The command's exit code is fj's exit code.
-
-### Use the light lane
-
-```sh
-fj --light pnpm lint
+```text [Output]
+out
+err
+3
 ```
 
-### Queue and check
+### Queue a job and inspect it
+
+Start a detached job with `fj submit`, then list the queue with `fj status`.
 
 ```sh
-fj submit pnpm build
+fj submit --light sleep 2
 fj status
 ```
 
-`submit` prints a job id. `fj wait <id>` waits for the job and returns its exit code.
+```text [Output]
+4af365f5cd
+✔ no problems 1 live, 1 done in the last 10 minutes
+
+b618ababb5  exit 3        0s  heavy  /home/me/app  sh -c echo out; echo err >&2; exit 3
+4af365f5cd  running   0s of 5m  light  /home/me/app  sleep 2
+```
+
+A coding agent gets the same lines with the first one written as `fleetjobs status: ok. no problems 1 live, 1 done in the last 10 minutes.`
+
+### Wait for the job and check its exit code
+
+Pass the ID from `fj submit` to `fj wait`, which streams the job's output from its start and returns its exit code, then check `$?`.
+
+```sh
+fj wait 4af365f5cd
+echo $?
+```
+
+```text [Output]
+0
+```
 ::
 
 ## Next
 
-Add a machine that can take jobs in [Remote hosts](/guide/hosts), or tune the slots in [the config file](/reference/config).
-
-## What you get
-
-The package installs two commands, `fleetjobs` and `fj`, that run the same program. Use `fj` in scripts and agent instructions, because it is shorter to type.
+- [Set up your agents](/guide/agents), hand `fj` to your coding agents via `AGENTS.md` or the skill.
+- [Add a host](/guide/hosts), offload heavy builds and tests to another machine over SSH.

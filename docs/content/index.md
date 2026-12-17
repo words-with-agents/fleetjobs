@@ -8,7 +8,7 @@ seo.title: fleetjobs · Builds on the machine that finishes first
 ::fleetjobs-hero
 # Builds and tests on the machine that finishes first
 
-Queue a command, and fleetjobs runs it on the first machine with room. Your agents wait for the exit code and never pick a machine.
+Queue a command, and fleetjobs runs it on the machine that finishes it first. Your agents wait for the exit code and never pick a machine.
 
 #agents
 ```text
@@ -28,17 +28,19 @@ fj status
 
 #output
 ```text
-b24d675b31
-b24d675b31  running       0s  light  /tmp/app  sleep 2
+1a9f6e64b9
+✔ no problems 1 live, 0 done in the last 10 minutes
+
+1a9f6e64b9  running   0s of 5m  light  /home/me/app  sleep 2
 ```
 ::
 
 ## Two lanes
 
-Heavy jobs take a slot each and wait their turn. Light jobs run beside them.
+Heavy jobs take one slot each and wait when none is free. Light jobs have slots of their own and run beside them.
 
-An agent that needs the result calls `fj <command>` and gets the command's exit code. One that wants to carry on calls `fj submit`, then `fj wait <id>` later. A job outlives the call that started it.
+Run `fj <cmd>` to wait for the command's exit code. Run `fj submit` and later `fj wait <id>` to carry on while the job runs. Every job outlives the call that started it. Start with the [Quick start](/guide/installation).
 
 ## The machine that finishes first
 
-A build or test may run on another machine when it finishes there first. fleetjobs copies the checkout, runs the job under `bwrap` over ssh and copies back the files it wrote, checked by checksum. See [how jobs are placed](/guide/placement) and [remote hosts](/guide/hosts).
+A job runs on another machine when the scheduler expects it to finish there first. Your caller never names a machine. Read [Placement](/guide/placement) for the rules, or [Add a host](/guide/hosts) to connect another machine.

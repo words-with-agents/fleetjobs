@@ -1,0 +1,79 @@
+---
+title: Runs on a host
+description: Leave rules, command word lists, file copy exclusions, forwarded environment variables, busy thresholds, and mirror cleanup on hosts.
+navigation.order: 4
+icon: i-lucide-arrow-left-right
+---
+
+These rules decide which jobs leave, what copies to and from a host, when a host is busy, and when mirrors are deleted.
+
+## Rules for leaving
+
+A job runs on a host only when every rule passes; waiting lines omit the first row.
+
+| Rule | Waiting reason (`<why>`) |
+| --- | --- |
+| Heavy lane, `FLEETJOBS_LOCAL=1` not set, at least one host in [Config file](/reference/config) | (not printed) |
+| Command matches remote words and no local words (lifted by `FLEETJOBS_REMOTE=1`) | `only builds, tests, typechecks and lint run elsewhere` |
+| Inside a git checkout | `it is not in a git checkout` |
+| `origin` matches no `never` pattern | `the config keeps <pattern> here` |
+| No argument holds `$HOME` outside checkout root, or `/tmp/` | `it names files outside the checkout` |
+| No non-session variable matching `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `KEY`, `AUTH`, `CREDENTIAL`, `COOKIE`, or `SESSION` (any case) | `it sets variables that look like secrets: <names>` |
+| No `.env`, `.env.*`, `.dev.vars*`, or `*.pem` within four levels (exempts `*.example`, `*.sample`, `*.template`, `.env.dist`; skips `node_modules`, `.git`) | `<path> holds secrets` |
+| Checkout root `.npmrc` has no `_auth` | `.npmrc holds a token` |
+| Checkout root has `pnpm-lock.yaml` or `package-lock.json` (lifted by `FLEETJOBS_REMOTE=1`, skipping install) | `the checkout has no lockfile to install from` |
+
+## Command word lists
+
+Arguments split on whitespace and match by basename after `/`. Values after `-t`, `--testNamePattern`, `-g`, `--grep`, `-m`, or `--message` are skipped.
+
+```text [Remote words (allowed)]
+tsc, vue-tsc, tsgo, typecheck, type-check, typecheck:*, vitest, test, test:*, lint, lint:*, eslint, oxlint, biome, knip, build, build:*, pack, generate, check, check:*, --noEmit, *#build, *#test, *#typecheck, *#lint, *#check, *typecheck*.{mjs,js,ts}
+```
+
+```text [Local words (keep the job here unless FLEETJOBS_REMOTE=1)]
+install, i, add, remove, rm, update, up, upgrade, link, unlink, dlx, create, init, publish, deploy, release, changeset, dev, serve, preview, start, watch, --watch, -w, playwright, cypress, *e2e*, docker, docker-compose, wrangler, migrate, db:*, prisma, drizzle-kit
+```
+
+## Copy, install, and execution
+
+| Stage | Behavior |
+| --- | --- |
+| Copy in | `rsync` syncs the checkout and uncommitted changes to `~/overflow/mirror<checkout path>`, skipping files over 50 MB |
+| Never copied in | `node_modules`, `.git`, `.env`, `.env.*`, `.dev.vars*`, `*.pem`, `.output/`, `.wrangler/`, `.data/`, `coverage/`, `.turbo/`, `.cache/`, `.vercel/`, `.netlify/`, `*.log`, `.DS_Store`, `/.fleetjobs-*`, and gitignored files except `dist` and `.nuxt` |
+| Install | With lockfiles, reinstalls if `node_modules` is missing or lockfiles, source `package.json` files, `patches/*`, `pnpm-workspace.yaml`, `.npmrc` or `.pnpmfile.cjs` change. Runs `pnpm install --frozen-lockfile --prefer-offline` or `npm ci --no-audit --no-fund` with `CI=1`, printing `fleetjobs: installing dependencies on <host>, once per lockfile` |
+| Run | Runs under `nice -n 10` and `bwrap`, streaming stdout and stderr, one job per checkout per host (a second waits with `another job of this checkout runs on <host>`). Dropping SSH sends `TERM`, then `KILL` 30 s later; a refused job runs locally without trying another host |
+| Copy back | Written files (never `node_modules`, `.git`, or `.fleetjobs-*`) are SHA-256 verified; copy-back failure turns exit `0` into `74` (nonzero exits stand) |
+
+## Environment variables
+
+Non-session caller variables travel on SSH's first input line and overlay the host's environment. Session variables drop before secret checks, so `SSH_AUTH_SOCK` or `XDG_SESSION_ID` never blocks a run. Forwarded values save in `env`; secret names save in `secretEnv`.
+
+| Variable | Value on host |
+| --- | --- |
+| `HOME` | Host's `HOME` |
+| `PATH` | `$HOME/.local/bin`, `$HOME/.npm-global/bin`, `/usr/local/bin` prepended (also before `node`) |
+| `TMPDIR` | `/tmp/fleetjobs-<uid>` (overrides caller) |
+| `VITEST_MAX_WORKERS` | Half the host's CPUs (overrides caller) |
+| `LANGUAGE` | `en` (overrides caller) |
+
+::collapsible{name="the full list"}
+```text [Session variables that never travel to a host]
+HOME, USER, LOGNAME, PATH, SHELL, PWD, OLDPWD, SHLVL, _, HOSTNAME, HOSTTYPE, OSTYPE, MACHTYPE, MAIL, MOTD_SHOWN, TMPDIR, TMP, TEMP, LANG, LANGUAGE, LC_*, SSH_*, XDG_*, DISPLAY, WAYLAND_DISPLAY, XAUTHORITY, DBUS_*, SESSION_MANAGER, DESKTOP_SESSION, GNOME_*, GDM*, KDE_*, GTK_*, QT_*, GPG_*, GIO_*, TERM, TERM_*, COLORTERM, COLUMNS, LINES, VTE_*, KONSOLE_*, TMUX*, STY, WINDOW, LS_COLORS, LESS*, PAGER, GIT_PAGER, EDITOR, VISUAL, GIT_EDITOR, HIST*, PS1..PS4, PROMPT_COMMAND, INVOCATION_ID, JOURNAL_STREAM, MANAGERPID*, SYSTEMD_*, MEMORY_PRESSURE_*, NOTIFY_SOCKET, LISTEN_*, DOCKER_HOST, npm_*, INIT_CWD, PNPM_HOME, NVM_*, VOLTA_*, FNM_*, CLAUDECODE, CLAUDE_*, ANTHROPIC_*, CODEX_*, AI_AGENT, MCP_*, T3_*, T3CODE_*, VSCODE_*, CURSOR_*, FLEETJOBS_CONFIG, FLEETJOBS_DIR, FLEETJOBS_MAX, FLEETJOBS_LOCAL, FLEETJOBS_REMOTE, FLEETJOBS_SLICE, FLEETJOBS_NO_SCOPE, FLEETJOBS_OOM_WAIT, FLEETJOBS_NIGHT_RUN, FLEETJOBS_MAINTENANCE, FLEETJOBS_ABANDON, FLEETJOBS_HOST_*
+```
+::
+
+## Probes and busy thresholds
+
+Probes report free slots and busy reasons (or `down: <ssh error>`). Without host CPU pressure metrics, pressure counts as 100%.
+
+| Busy reason | Trigger |
+| --- | --- |
+| `overflow is off (no ~/overflow/ENABLED)` | Enable file missing on host |
+| `under 3 GB free` | Free memory below `FLEETJOBS_HOST_MIN_MEM_GB` (`3`) |
+| `under 15 GB disk` | Home filesystem free disk below `FLEETJOBS_HOST_MIN_DISK_GB` (`15`) |
+| `CPU pressure <p>%, other processes use <n>% of the CPUs` | CPU pressure >= 40% and non-fleetjobs CPU >= `FLEETJOBS_HOST_MAX_OTHERS` (`25%`) |
+
+## Mirror cleanup
+
+Mirrors keep `node_modules` between jobs and are deleted after 3 days unused, or oldest-first under 30 GB free (`FLEETJOBS_HOST_KEEP_FREE_GB`). Active mirrors and those used in the last hour stay; deletions and failures log to `~/overflow/evicted.log`.

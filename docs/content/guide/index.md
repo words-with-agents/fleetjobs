@@ -1,20 +1,30 @@
 ---
-title: Introduction to fleetjobs
-description: fleetjobs queues the builds and tests your agents start and runs each on the first machine with room.
+title: Introduction
+description: See what fleetjobs queues, learn its four core terms, and decide when to use another tool.
 navigation.order: 1
-navigation.title: Introduction
 icon: i-lucide-book-open
 ---
 
-Many agents on one machine run their builds and tests at the same time, and the machine slows for all of them. fleetjobs puts those commands in a queue and runs each where there is room.
+Coding agents on one Linux machine run builds and tests at once and slow each other down. fleetjobs queues them and runs each on the machine that finishes it first.
 
-A job is one command with its working directory, kept as a record until it ends. A lane is the queue a job waits in, heavy or light. A slot is room on one machine for one running job.
+- **Job**: one command (`argv`) and folder (`cwd`); its record stays after it ends.
+- **Lane**: the queue a job waits in, `heavy` or `light`.
+- **Slot**: room on one machine for one running job.
+- **Host**: another Linux machine that takes jobs over SSH. This machine and each host are workers.
 
-| Piece | What it does |
-| --- | --- |
-| `fj` | Runs a command and returns its exit code |
-| `fleetjobs` | The same command line under the package's name |
-| `fleetjobs` import | `submit`, `wait`, `status` and `cancel` for a program |
-| `fleetjobs/schedule` | The scheduler, a pure function of the queue, with the job log reader and the replay |
+```sh
+fj pnpm test
+```
 
-Start with [Installation](/guide/installation), then read [how jobs are placed](/guide/placement). Agents start at [For agents](/guide/agents). The [command reference](/reference/cli) lists every flag.
+## When to use it
+
+- Several coding agents share one Linux machine.
+- Another Linux machine over SSH takes overflow jobs.
+
+Use something else on macOS or Windows, or with one agent at a time.
+
+## Next
+
+- [Quick start](/guide/installation), install `fj` and check a job.
+- [Set up your agents](/guide/agents), add `AGENTS.md` or the skill.
+- [Commands](/reference/cli), commands, flags, and exit codes.

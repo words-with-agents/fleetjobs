@@ -36,7 +36,8 @@ Modules:
 - The README stays at 600 words or fewer, and its commands and output come from a run.
 - `docs/` is a Nuxt app and a workspace package. Its build and `pnpm check:doctor` check it; the root lint and format skip it. Deploy settings are in `docs/README.md`.
 
-- `skills/fleetjobs/SKILL.md` and the docs page `docs/content/guide/agents.md` tell agents what `fj` does. Change them with the command line, the exit codes or the limits.
+- `skills/fleetjobs/SKILL.md` and the docs page `docs/content/guide/agents.md` tell agents what `fj` does. Change them with the command line or the limits. The exit codes have one table, in `docs/content/reference/cli.md`.
+- `docs/STRUCTURE.md` lists every docs page with its kind, its word budget and what it holds. Read it before you add or move a page, and keep a fact on the one page that holds it.
 - The job record (`fleetjobs/job@1`) is documented in `docs/content/reference/job.md` from `src/schema.ts`; a field added there needs a row there.
 
 ## Quick checks
