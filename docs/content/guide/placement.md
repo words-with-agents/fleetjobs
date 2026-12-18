@@ -58,7 +58,7 @@ fleetjobs: dev servers and watchers run outside the queue (limit 1200s, FLEETJOB
 
 ## When memory runs out
 
-Each scope binds to the caller's unit with `BindsTo=`. With `choom` on `PATH`, `choom -n 1000` lets the kernel kill it before your session.
+Each scope binds to the caller's unit with `BindsTo=`. Under a wrapper host (an app that starts your agents) with `choom` on `PATH`, `choom` gives the job a higher OOM score than the agents, so the kernel kills it before your session. Without a wrapper host, fleetjobs leaves OOM scores alone.
 
 A memory kill exits `137`. The supervisor waits up to `FLEETJOBS_OOM_WAIT` seconds (default `180`) for low stalls, peak-memory headroom, and the retry target below, then retries once. If the retry is killed too, or memory does not free up in time, the job goes to the [night queue](/guide/night). Dev servers and watchers neither retry nor queue.
 

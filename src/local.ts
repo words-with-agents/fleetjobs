@@ -7,6 +7,8 @@ import { accessSync, constants as fsConstants, readFileSync, statSync } from "no
 import { readFile, rm } from "node:fs/promises";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { detectHost } from "whohosts";
+import { allHosts } from "whohosts/adapters";
 import type { Job, QueueState } from "./schema.ts";
 import { words } from "./remote.ts";
 import { addNight } from "./night.ts";
@@ -277,12 +279,18 @@ export function elapsedText(seconds: number, max: number): string {
     : `${duration(seconds)} of ${limitText(max)} (${Math.round((seconds / max) * 100)}%)`;
 }
 
-const sliceOf = (env: NodeJS.ProcessEnv): string =>
-  env.FLEETJOBS_SLICE ?? "app-t3code-fleetjobs.slice";
+/** What the wrapper host (an app that starts the agents) limits; undefined outside one. */
+const resourcesOf = (env: NodeJS.ProcessEnv) =>
+  detectHost(env, { hosts: allHosts }).wrapper?.host.resources;
 
-/** The slice above fleetjobs', which the jobs share with the agents' sessions. */
-const parentSlice = (env: NodeJS.ProcessEnv): string =>
-  `${sliceOf(env).replace(/-[^-]*$/, "")}.slice`;
+const sliceOf = (env: NodeJS.ProcessEnv): string =>
+  env.FLEETJOBS_SLICE ?? resourcesOf(env)?.slice ?? "fleetjobs.slice";
+
+/** The slice above fleetjobs', which the jobs share with the agents' sessions; its own without one. */
+const parentSlice = (env: NodeJS.ProcessEnv): string => {
+  const slice = sliceOf(env);
+  return slice.includes("-") ? `${slice.replace(/-[^-]*$/, "")}.slice` : slice;
+};
 
 interface Scope {
   /** The command words that put the job in its scope, up to and including the `--`. */
@@ -315,8 +323,10 @@ function scopeFor(machine: Machine, unit: string): Scope | undefined {
     if (caller.endsWith(".scope")) post.push("-p", `After=${caller}`);
   }
   post.push("--");
-  // If the kernel OOM killer acts first, it picks the job: T3 starts agents at 800.
-  if (machine.choom !== undefined) post.push(machine.choom, "-n", "1000", "--");
+  // If the kernel OOM killer acts first, it picks the job: the wrapper host starts agents below it.
+  const resources = resourcesOf(env);
+  if (machine.choom !== undefined && resources !== undefined)
+    post.push(machine.choom, "-n", String(resources.childOomScoreAdj), "--");
   return { prefix: [...base, `--unit=${unit}`, ...post], unit };
 }
 
@@ -329,7 +339,7 @@ const oomMarker = (machine: Machine, unit: string): string => join(machine.store
 
 /**
  * Whether the job died for memory: systemd-oomd or the kernel (the scope's result is oom-kill), or
- * t3-oom-guard, which leaves `oom/<scope>` in the store. Gives who killed it and the job's peak.
+ * the wrapper host's guard, which leaves `oom/<scope>` in the store. Gives who killed it and the job's peak.
  */
 async function oomKilled(
   machine: Machine,
@@ -344,13 +354,17 @@ async function oomKilled(
   const peak = show("MemoryPeak");
   let peakKb = /^\d+$/.test(peak) ? Number(peak) / 1024 : 0;
   spawnSync(machine.systemctl, ["--user", "reset-failed", unit], { env: runtimeEnv(machine) });
-  // No marker: t3-oom-guard did not kill this job.
-  const marker = await readFile(oomMarker(machine, unit), "utf8").catch(() => undefined);
-  if (marker !== undefined) {
+  // No marker: the guard did not kill this job.
+  const guard = resourcesOf(machine.env)?.guardMarker;
+  const marker =
+    guard === undefined
+      ? undefined
+      : await readFile(oomMarker(machine, unit), "utf8").catch(() => undefined);
+  if (guard !== undefined && marker !== undefined) {
     const markedKb = Number(marker.split(/\s/)[0]);
     if (markedKb > peakKb) peakKb = markedKb;
     await rm(oomMarker(machine, unit));
-    return { by: "t3-oom-guard", peakKb };
+    return { by: guard, peakKb };
   }
   return result === "oom-kill" ? { by: "systemd-oomd or the kernel", peakKb } : undefined;
 }
@@ -379,7 +393,7 @@ function idleCacheKb(dir: string): number {
   );
 }
 
-/** Less available memory than this is a shortage. t3-oom-guard draws the same line. */
+/** Less available memory than this is a shortage. the wrapper host's guard draws the same line. */
 const SHORT_KB = 4 * GB;
 
 /**
@@ -403,7 +417,7 @@ function memoryShort(machine: Machine, parent: string): boolean {
 
 /**
  * Whether a slice has room for `kb` more: its memory full-stall avg10 is under `maxStall` or
- * memory isn't short, and `kb` still leaves 512 MB below MemoryMax, where t3-oom-guard kills.
+ * memory isn't short, and `kb` still leaves 512 MB below MemoryMax, where the wrapper host's guard kills; with no wrapper host there is no headroom to keep.
  * True when the slice isn't running.
  */
 function sliceHasRoom(machine: Machine, slice: string, kb: number, maxStall: number): boolean {
@@ -417,10 +431,10 @@ function sliceHasRoom(machine: Machine, slice: string, kb: number, maxStall: num
     Number(/^full .*avg10=([\d.]+)/m.exec(cgroupFile(dir, "memory.pressure") ?? "")?.[1]),
   );
   if (full >= maxStall && memoryShort(machine, dir)) return false;
-  return roomKb(dir, "memory.max") >= kb + 512 * 1024;
+  return resourcesOf(machine.env) === undefined || roomKb(dir, "memory.max") >= kb + 512 * 1024;
 }
 
-/** Half the stall at which t3-oom-guard kills, so jobs stop joining before it starts. */
+/** Half the stall at which the wrapper host's guard kills, so jobs stop joining before it starts. */
 const ADMIT_STALL = 10;
 
 /**

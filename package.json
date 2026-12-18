@@ -62,7 +62,8 @@
     "prepare": "vp config"
   },
   "dependencies": {
-    "readerly": "catalog:"
+    "readerly": "catalog:",
+    "whohosts": "https://pkg.pr.new/words-with-agents/whohosts@abf74a0"
   },
   "devDependencies": {
     "@types/node": "catalog:",
