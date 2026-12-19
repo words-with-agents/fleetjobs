@@ -116,6 +116,12 @@ export async function writeJob(job: Job): Promise<void> {
 /** A job still holds its slot while it is not done and its owner lives. */
 export const live = (job: Job): boolean => job.state !== "done" && alive(job.owner);
 
+/** Whether the process that a lock or marker file names ("pid start") still runs. */
+function named(text: string): boolean {
+  const [pid = 0, start = 0] = text.split(" ").map(Number);
+  return alive({ pid, start });
+}
+
 /**
  * Runs `fn` while holding queue.lock. The lock file is linked into place whole, so it always
  * names its holder, and a holder that died is cleared by the next caller.
@@ -135,8 +141,7 @@ export async function withLock<T>(fn: () => Promise<T>): Promise<T> {
       }
       // The holder may release the lock between the link and this read.
       const held = await readFile(lock, "utf8").catch(() => undefined);
-      const [pid = 0, start = 0] = held?.split(" ").map(Number) ?? [];
-      if (held !== undefined && !alive({ pid, start })) {
+      if (held !== undefined && !named(held)) {
         await clearDead(lock, tmp, held);
         continue;
       }
@@ -162,8 +167,12 @@ async function clearDead(lock: string, tmp: string, held: string): Promise<void>
   try {
     await link(tmp, marker);
   } catch (error) {
-    if (errorCode(error) === "EEXIST") return; // another waiter is clearing this holder
-    throw error;
+    if (errorCode(error) !== "EEXIST") throw error;
+    // Another waiter is clearing this holder, unless it died and left its marker: then the
+    // marker goes, and the next round clears the holder.
+    const clearer = await readFile(marker, "utf8").catch(() => undefined);
+    if (clearer !== undefined && !named(clearer)) await rm(marker, { force: true });
+    return;
   }
   try {
     // The winner of an earlier round may have cleared it, and someone else may hold it now.
