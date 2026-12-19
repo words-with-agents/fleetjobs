@@ -509,8 +509,12 @@ function touch(file: string): void {
 function changedSince(mirror: string, since: number): string {
   const lines: string[] = [];
   const walk = (dir: string, rel: string): void => {
+    // An install puts node_modules beside a package.json of the checkout, which is older than the
+    // job. One beside a package.json the job wrote, or beside none, is build output.
+    const manifest = statSync(join(dir, "package.json"), { throwIfNoEntry: false });
+    const installs = manifest !== undefined && manifest.mtimeMs < since;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name === "node_modules" || entry.name === ".git") continue;
+      if ((entry.name === "node_modules" && installs) || entry.name === ".git") continue;
       const path = join(dir, entry.name);
       const relPath = rel === "" ? entry.name : `${rel}/${entry.name}`;
       if (entry.isDirectory()) walk(path, relPath);
