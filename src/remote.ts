@@ -7,6 +7,7 @@ import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/prom
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import type { Host, Job, Mirror, QueueState, Sinks, Transport } from "./schema.ts";
+import { allHosts } from "whohosts/adapters";
 import { readConfig } from "./store.ts";
 import { localTransport, probeAnswer, sshTransport } from "./transport.ts";
 
@@ -104,8 +105,9 @@ function secretFile(root: string, depth = 0): string | undefined {
  * Names a login, a desktop, a terminal, systemd, a package manager or an agent session sets, or
  * fleetjobs' own settings. They describe this machine and session, not the job, so a host keeps its own.
  */
-const SESSION_ENV =
-  /^(HOME|USER|LOGNAME|PATH|SHELL|PWD|OLDPWD|SHLVL|_|HOSTNAME|HOSTTYPE|OSTYPE|MACHTYPE|MAIL|MOTD_SHOWN|TMPDIR|TMP|TEMP|LANG|LANGUAGE|LC_.*|SSH_.*|XDG_.*|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_.*|SESSION_MANAGER|DESKTOP_SESSION|GNOME_.*|GDM.*|KDE_.*|GTK_.*|QT_.*|GPG_.*|GIO_.*|TERM|TERM_.*|COLORTERM|COLUMNS|LINES|VTE_.*|KONSOLE_.*|TMUX.*|STY|WINDOW|LS_COLORS|LESS.*|PAGER|GIT_PAGER|EDITOR|VISUAL|GIT_EDITOR|HIST.*|PS[1-4]|PROMPT_COMMAND|INVOCATION_ID|JOURNAL_STREAM|MANAGERPID.*|SYSTEMD_.*|MEMORY_PRESSURE_.*|NOTIFY_SOCKET|LISTEN_.*|DOCKER_HOST|npm_.*|INIT_CWD|PNPM_HOME|NVM_.*|VOLTA_.*|FNM_.*|CLAUDECODE|CLAUDE_.*|ANTHROPIC_.*|CODEX_.*|AI_AGENT|MCP_.*|T3_.*|T3CODE_.*|VSCODE_.*|CURSOR_.*|FLEETJOBS_(?:CONFIG|DIR|MAX|LOCAL|REMOTE|SLICE|NO_SCOPE|OOM_WAIT|NIGHT_RUN|MAINTENANCE|ABANDON|HOST_[A-Z_]+))$/;
+const SESSION_ENV = new RegExp(
+  `^(HOME|USER|LOGNAME|PATH|SHELL|PWD|OLDPWD|SHLVL|_|HOSTNAME|HOSTTYPE|OSTYPE|MACHTYPE|MAIL|MOTD_SHOWN|TMPDIR|TMP|TEMP|LANG|LANGUAGE|LC_.*|SSH_.*|XDG_.*|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_.*|SESSION_MANAGER|DESKTOP_SESSION|GNOME_.*|GDM.*|KDE_.*|GTK_.*|QT_.*|GPG_.*|GIO_.*|TERM|TERM_.*|COLORTERM|COLUMNS|LINES|VTE_.*|KONSOLE_.*|TMUX.*|STY|WINDOW|LS_COLORS|LESS.*|PAGER|GIT_PAGER|EDITOR|VISUAL|GIT_EDITOR|HIST.*|PS[1-4]|PROMPT_COMMAND|INVOCATION_ID|JOURNAL_STREAM|MANAGERPID.*|SYSTEMD_.*|MEMORY_PRESSURE_.*|NOTIFY_SOCKET|LISTEN_.*|DOCKER_HOST|npm_.*|INIT_CWD|PNPM_HOME|NVM_.*|VOLTA_.*|FNM_.*|AI_AGENT|MCP_.*|VSCODE_.*|FLEETJOBS_(?:CONFIG|DIR|MAX|LOCAL|REMOTE|SLICE|NO_SCOPE|OOM_WAIT|NIGHT_RUN|MAINTENANCE|ABANDON|HOST_[A-Z_]+))$|^(?:${allHosts.flatMap((host) => host.envPrefixes ?? []).join("|")})`,
+);
 const SECRET_ENV = /TOKEN|SECRET|PASSWORD|PASSWD|KEY|AUTH|CREDENTIAL|COOKIE|SESSION/i;
 
 /**

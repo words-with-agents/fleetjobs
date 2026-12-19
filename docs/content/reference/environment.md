@@ -17,7 +17,7 @@ fleetjobs reads the first table from the `fj` call and the second from each host
 | `FLEETJOBS_DIR` | `~/.local/state/fleetjobs` | [Store](/reference/job#the-store) path |
 | `FLEETJOBS_CONFIG` | `~/.config/fleetjobs/config.json` | [Config file](/reference/config) path |
 | `FLEETJOBS_ABANDON` | `600` | Unwatched queued seconds before exit `75` (`fj submit`: 6x, `3600` s); running jobs never abandon |
-| `FLEETJOBS_SLICE` | `app-t3code-fleetjobs.slice` | Systemd slice for local job scopes |
+| `FLEETJOBS_SLICE` | `fleetjobs.slice`, or the slice the wrapper host names | Systemd slice for local job scopes |
 | `FLEETJOBS_NO_SCOPE` | unset | Non-empty value runs local jobs without a systemd scope |
 | `FLEETJOBS_OOM_WAIT` | `180` | Seconds to wait for memory before retrying an OOM kill |
 | `FLEETJOBS_MAINTENANCE` | unset | Any value (even empty) allows `store prune` instead of exit `64` |

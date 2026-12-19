@@ -123,7 +123,7 @@ exec "$@"
       choom: undefined,
       configFile: join(dir, "config.json"),
       storeDir: store,
-      env: { PATH: process.env.PATH },
+      env: { PATH: process.env.PATH, T3CODE_THREAD_ID: "thread" },
       uid: 1000,
       killAfterMs: 200,
       pollMs: 10,
