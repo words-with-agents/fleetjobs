@@ -305,8 +305,11 @@ export async function addWaiter(id: string): Promise<() => Promise<void>> {
 
 /** Whether a live process waits for the job. */
 export async function watched(id: string): Promise<boolean> {
-  // No folder: nobody ever waited.
-  const names = await readdir(waiterDir(id)).catch(() => []);
+  const names = await readdir(waiterDir(id)).catch((error: unknown) => {
+    // The first waiter creates the folder.
+    if (errorCode(error) === "ENOENT") return [];
+    throw error;
+  });
   return names.some((name) => {
     const [pid = 0, start = 0] = name.split("-", 2).map(Number);
     return alive({ pid, start });
