@@ -54,6 +54,7 @@ info The same command already runs or waits here as job 8cc19b0140; following it
 ```
 
 - **Shell timeouts.** Jobs outlive their client. After a timeout or interrupted `fj wait`, run `fj status` and `fj wait <id>` again.
+- **Night jobs.** Use `fj night show <id>` to inspect one job. `fj night run` takes no ID and starts all queued and accepted jobs.
 - **Environment scope.** Local jobs get the caller's full environment outside the [night queue](/guide/night). A job on a host gets the host's environment plus the variables you set, without session variables such as `HOME` or `SSH_*` ([Runs on a host](/reference/host-runs#environment-variables)).
 
 ## Leave these decisions to fleetjobs

@@ -56,6 +56,37 @@ async function until(check: () => Promise<boolean>): Promise<void> {
   for (let i = 0; i < 100 && !(await check()); i++) await sleep(50);
 }
 
+it.each([
+  ["--format", "bogus", "true"],
+  ["submit", "--max-chars", "invalid", "true"],
+])("rejects invalid output options before queueing %s %s %s", async (...args) => {
+  const { code } = await fj(args).done;
+  expect(await jobIds()).toEqual([]);
+  expect(code).toBe(2);
+});
+
+it.each([
+  ["list", "one"],
+  ["run", "one"],
+  ["accept", "one", "two"],
+  ["reject", "one", "two"],
+  ["show", "one", "two"],
+])("leaves the queue alone when night %s gets extra ids", async (...args) => {
+  const folder = join(dir, "store", "night", "one");
+  await mkdir(folder, { recursive: true });
+  const entry = JSON.stringify({
+    id: "one",
+    state: "queued",
+    argv: ["true"],
+    cwd: join(dir, "gone"),
+  });
+  const file = join(folder, "entry.json");
+  await writeFile(file, entry);
+  const { code } = await fj(["night", ...args]).done;
+  expect(await readFile(file, "utf8")).toBe(entry);
+  expect(code).toBe(2);
+});
+
 it("reads the value of a format flag before the command", async () => {
   const { code, stdout } = await fj(["--format", "json", "status"]).done;
   expect(code).toBe(0);
