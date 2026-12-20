@@ -114,7 +114,14 @@ async function lastLines(path: string, count: number): Promise<string[]> {
     while (end > 0 && count > 0) {
       const length = Math.min(end, 16 * 1024);
       end -= length;
-      const { buffer, bytesRead } = await file.read(Buffer.allocUnsafe(length), 0, length, end);
+      const buffer = Buffer.allocUnsafe(length);
+      let bytesRead = 0;
+      while (bytesRead < length) {
+        const result = await file.read(buffer, bytesRead, length - bytesRead, end + bytesRead);
+        if (!result.bytesRead) break;
+        bytesRead += result.bytesRead;
+      }
+      if (!bytesRead) continue;
       const stop = !chunks.length && buffer[bytesRead - 1] === 10 ? bytesRead - 1 : bytesRead;
       let start = stop;
       while (start > 0) {
