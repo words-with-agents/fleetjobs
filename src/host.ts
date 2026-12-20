@@ -509,7 +509,7 @@ function touch(file: string): void {
   utimesSync(file, now, now);
 }
 
-/** `<sha256>  <path>` for every file under `mirror` written since `since`, as sha256sum prints. */
+/** `<sha256>  <path>` for every file under `mirror` written since `since`, as sha256sum -z prints. */
 function changedSince(mirror: string, since: number): string {
   const lines: string[] = [];
   const walk = (dir: string, rel: string): void => {
@@ -531,7 +531,7 @@ function changedSince(mirror: string, since: number): string {
     }
   };
   walk(mirror, "");
-  return lines.map((line) => `${line}\n`).join("");
+  return lines.map((line) => `${line}\0`).join("");
 }
 
 // Last, so every declaration above is initialized when a mode runs.
