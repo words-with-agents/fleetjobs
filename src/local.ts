@@ -14,6 +14,7 @@ import { commandArgs, words } from "./remote.ts";
 import { addNight } from "./night.ts";
 import { configFile, readConfig } from "./store.ts";
 import { readPressure } from "./pressure.ts";
+import { HALF_LIFE } from "./policy.ts";
 
 export interface Machine {
   /** Where /proc is. */
@@ -72,7 +73,7 @@ const GB = 1024 * 1024;
 export const CANCELLED = 130;
 const OOM_EXIT = 137;
 const TIMEOUT_EXIT = 124;
-const HALF_LIFE = 1800;
+const USAGE_WINDOW = 8 * HALF_LIFE;
 const LONG_AFTER = 900;
 
 // --- the config file ---
@@ -192,12 +193,22 @@ export function classify(job: Job, logged: Job[]): Pick<Job, "class" | "estimate
   return { class: long ? "long" : "normal" };
 }
 
+/** Keep future records: they can start counting before the supervisor refreshes the log. */
+export function usageJobs(logged: Job[], now: number): Job[] {
+  return logged.filter(
+    (job) =>
+      job.lane === "heavy" &&
+      now - (job.endedAt ?? 0) <= USAGE_WINDOW &&
+      job.attempts.some((attempt) => attempt.where === "local"),
+  );
+}
+
 /** Each worktree's local heavy-slot seconds from finished jobs, halved every half hour. */
 export function usageFrom(logged: Job[], now: number): Record<string, number> {
   const usage = new Map<string, number>();
   for (const job of logged) {
     const age = now - (job.endedAt ?? 0);
-    if (job.lane !== "heavy" || age < 0 || age > 8 * HALF_LIFE) continue;
+    if (job.lane !== "heavy" || age < 0 || age > USAGE_WINDOW) continue;
     for (const attempt of job.attempts)
       if (attempt.where === "local")
         usage.set(

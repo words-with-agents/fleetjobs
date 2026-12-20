@@ -19,6 +19,7 @@ import {
   runLocal,
   systemMachine,
   usageFrom,
+  usageJobs,
 } from "./local.ts";
 import {
   eligibility,
@@ -55,7 +56,7 @@ import {
 } from "./trust.ts";
 
 const TICK_MS = 500;
-/** How long finished jobs in the log stay the basis of usage and classes before it is read again. */
+/** How long to reuse the log for fair-share usage. */
 const LOG_READ_SECONDS = 10;
 
 /** Set once the waiting line was printed, so only a job that queued says when it started. */
@@ -95,15 +96,24 @@ process.on("SIGTERM", cancel);
 process.on("SIGINT", cancel);
 
 let logged: { at: number; jobs: Job[] } | undefined;
-/** The finished jobs in the current log, read at most every ten seconds. */
-async function history(): Promise<Job[]> {
-  if (logged === undefined || now() - logged.at > LOG_READ_SECONDS)
-    // History improves estimates, but a failed read must not stop a job from starting.
-    logged = { at: now(), jobs: await loggedSince(0).catch(() => []) };
-  return logged.jobs;
+async function readHistory(): Promise<Job[]> {
+  const at = now();
+  // History improves estimates, but a failed read must not stop a job from starting.
+  const jobs = await loggedSince(0).catch(() => []);
+  logged = { at, jobs: usageJobs(jobs, at) };
+  return jobs;
 }
 
-job = { ...job, ...classify(job, await history()) };
+async function usage(): Promise<QueueState["usage"]> {
+  const at = now();
+  const jobs =
+    logged && at >= logged.at && at - logged.at <= LOG_READ_SECONDS
+      ? logged.jobs
+      : await readHistory();
+  return usageFrom(jobs, now());
+}
+
+job = { ...job, ...classify(job, await readHistory()) };
 const remoteConfig = await readRemoteConfig(machine.configFile, warn);
 const remote = eligibility(job, remoteConfig);
 // The scheduler places a job on a host only while its record allows it.
@@ -268,7 +278,7 @@ async function takeSlot(): Promise<boolean> {
         now: Date.now(),
         queued: jobs.filter((j) => j.state === "queued").map(ms),
         running: running.map(ms),
-        usage: usageFrom(await history(), now()),
+        usage: await usage(),
         local,
         hosts: withOurs(probed, running),
       };

@@ -14,6 +14,7 @@ import {
   readLocalConfig,
   runLocal,
   usageFrom,
+  usageJobs,
   type Machine,
 } from "../src/local.ts";
 import { addNight, decideNight, listNight, runNight, showNight } from "../src/night.ts";
@@ -301,6 +302,28 @@ describe("the scheduler's inputs", () => {
     expect(Math.round(usage.a!)).toBe(150);
     expect(usage).not.toHaveProperty("b");
     expect(usage).not.toHaveProperty("c");
+  });
+
+  it("keeps local retries and rechecks the usage window between log reads", () => {
+    const now = 20_000;
+    const remote = { where: "host", exit: 1, seconds: 100 };
+    const retry = done(
+      { worktree: "retry", attempts: [remote, { where: "local", exit: 0, seconds: 10 }] },
+      0,
+      now + 1,
+    );
+    const oldest = done({ worktree: "oldest" }, 100, now - 4 * 3600);
+    const logged = [
+      retry,
+      done({ lane: "light" }, 100, now),
+      done({ attempts: [remote] }, 0, now),
+      done({}, 100, now - 4 * 3600 - 1),
+      oldest,
+    ];
+    const kept = usageJobs(logged, now);
+    expect(kept).toEqual([retry, oldest]);
+    expect(usageFrom(kept, now)).toEqual(usageFrom(logged, now));
+    expect(usageFrom(kept, now + 1)).toEqual({ retry: 10 });
   });
 
   it("calls a job short after runs of 30 seconds or less and long after 15 minutes", () => {
