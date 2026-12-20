@@ -205,6 +205,15 @@ describe("queued jobs", () => {
     expect(await read("stderr")).toContain("run outside the queue");
   }, 10_000);
 
+  it("rejects a failed supervisor start and lets the caller retry", async () => {
+    const cwd = join(dir, "missing");
+    const options = { cwd, lane: "light" } as const;
+    await expect(submit(["true"], options)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readdir(join(dir, "store/keys"))).toEqual([]);
+    await mkdir(cwd);
+    expect(await wait(await submit(["true"], options))).toBe(0);
+  }, 10_000);
+
   it("follows directory symlinks before traversing a parent", async () => {
     await mkdir(join(dir, "real", "child"), { recursive: true });
     await symlink(join(dir, "real", "child"), join(dir, "link"));

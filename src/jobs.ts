@@ -1,5 +1,6 @@
 // The client side: start a job's supervisor, follow a job's output, list and cancel jobs.
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { closeSync, existsSync, openSync, realpathSync } from "node:fs";
 import { mkdir, open } from "node:fs/promises";
 import { dirname, extname, join, resolve, sep } from "node:path";
@@ -99,14 +100,20 @@ async function startSupervisor(spec: Omit<Job, "owner">): Promise<Job> {
   const dir = jobDir(spec.id);
   await mkdir(dir);
   const stdout = openSync(join(dir, "stdout"), "w");
-  const stderr = openSync(join(dir, "stderr"), "w");
-  const child = spawn(process.execPath, [supervisor, JSON.stringify(spec)], {
-    cwd: spec.cwd,
-    detached: true,
-    stdio: ["ignore", stdout, stderr, "pipe"],
-  });
-  closeSync(stdout);
-  closeSync(stderr);
+  let stderr: number | undefined;
+  let child;
+  try {
+    stderr = openSync(join(dir, "stderr"), "w");
+    child = spawn(process.execPath, [supervisor, JSON.stringify(spec)], {
+      cwd: spec.cwd,
+      detached: true,
+      stdio: ["ignore", stdout, stderr, "pipe"],
+    });
+  } finally {
+    closeSync(stdout);
+    if (stderr !== undefined) closeSync(stderr);
+  }
+  await once(child, "spawn");
   // SAFETY: stdio[3] is the "pipe" asked for above, which Node gives as a readable stream.
   const pipe = child.stdio[3] as Readable;
   const ready = await new Promise<boolean>((resolve) => {
