@@ -2,7 +2,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { closeSync, existsSync, openSync, realpathSync } from "node:fs";
-import { mkdir, open } from "node:fs/promises";
+import { mkdir, open, type FileHandle } from "node:fs/promises";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import type { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -141,15 +141,7 @@ function worktreeOf(cwd: string): string {
 /** Resolves with the job's exit code once it is done, passing its output on as it grows. */
 export async function follow(id: string, output?: Sinks): Promise<number> {
   if ((await readJob(id)) === undefined) throw new Error(`No job ${id}; fj status lists the jobs.`);
-  const streams = await Promise.all(
-    output === undefined
-      ? []
-      : (["stdout", "stderr"] as const).map(async (name) => ({
-          file: await open(join(jobDir(id), name)),
-          sink: output[name],
-        })),
-  );
-  const unwatch = await addWaiter(id);
+  const streams: { file: FileHandle; sink: Sinks[keyof Sinks] }[] = [];
   const buffer = Buffer.alloc(65536);
   const pump = async (): Promise<void> => {
     for (const { file, sink } of streams)
@@ -161,7 +153,12 @@ export async function follow(id: string, output?: Sinks): Promise<number> {
         sink(Buffer.from(buffer.subarray(0, bytesRead)));
       }
   };
+  const unwatch = await addWaiter(id);
   try {
+    if (output !== undefined) {
+      for (const name of ["stdout", "stderr"] as const)
+        streams.push({ file: await open(join(jobDir(id), name)), sink: output[name] });
+    }
     for (;;) {
       const job = (await readJob(id))!;
       await pump();
@@ -176,8 +173,7 @@ export async function follow(id: string, output?: Sinks): Promise<number> {
       await sleep(FOLLOW_MS);
     }
   } finally {
-    await unwatch();
-    await Promise.all(streams.map(({ file }) => file.close()));
+    await Promise.all([unwatch(), ...streams.map(({ file }) => file.close())]);
   }
 }
 

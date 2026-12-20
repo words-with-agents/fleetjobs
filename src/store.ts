@@ -279,10 +279,10 @@ async function readLog(file: string, since: number): Promise<Job[]> {
 
 const waiterDir = (id: string): string => join(jobDir(id), "waiters");
 
-/** Records this process as waiting for the job until the returned function is called. */
+/** Two calls in one process can stop waiting independently. */
 export async function addWaiter(id: string): Promise<() => Promise<void>> {
   const me = self();
-  const file = join(waiterDir(id), `${me.pid}-${me.start}`);
+  const file = join(waiterDir(id), `${me.pid}-${me.start}-${newId()}`);
   await mkdir(waiterDir(id), { recursive: true });
   await writeFile(file, "");
   return () => rm(file, { force: true });
@@ -293,7 +293,7 @@ export async function watched(id: string): Promise<boolean> {
   // No folder: nobody ever waited.
   const names = await readdir(waiterDir(id)).catch(() => []);
   return names.some((name) => {
-    const [pid = 0, start = 0] = name.split("-").map(Number);
+    const [pid = 0, start = 0] = name.split("-", 2).map(Number);
     return alive({ pid, start });
   });
 }

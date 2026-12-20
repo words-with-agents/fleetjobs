@@ -8,7 +8,16 @@ import { cancel, status, submit, wait } from "../src/index.ts";
 import { isServer, readLocalConfig, runLocal, type Machine } from "../src/local.ts";
 import { readRemoteConfig } from "../src/remote.ts";
 import { JOB_SCHEMA, type Job } from "../src/schema.ts";
-import { abandoned, ensureStore, loggedSince, withLock } from "../src/store.ts";
+import {
+  abandoned,
+  addWaiter,
+  ensureStore,
+  jobDir,
+  loggedSince,
+  watched,
+  withLock,
+  writeJob,
+} from "../src/store.ts";
 
 let dir: string;
 
@@ -75,6 +84,25 @@ describe("a config file that does not parse", () => {
     expect(warnings).toHaveLength(2);
     expect(warnings[1]).toContain("last good copy");
   });
+});
+
+it("keeps the other waiter in this process when an output sink throws", async () => {
+  const { id } = job();
+  await mkdir(jobDir(id), { recursive: true });
+  await writeJob(job());
+  await writeFile(join(jobDir(id), "stdout"), "one line");
+  await writeFile(join(jobDir(id), "stderr"), "");
+  const stop = await addWaiter(id);
+  const output = {
+    stdout() {
+      throw new Error("sink closed");
+    },
+    stderr() {},
+  };
+  await expect(wait(id, { output })).rejects.toThrow("sink closed");
+  expect(await watched(id)).toBe(true);
+  await stop();
+  expect(await watched(id)).toBe(false);
 });
 
 describe("the log", () => {
