@@ -22,6 +22,7 @@ import { JOB_SCHEMA, type Job } from "./schema.ts";
 /** The process that owns a record or the lock. */
 export type Owner = Job["owner"];
 
+const ROLLED_LOG = /^jobs\.jsonl\.(\d+)-\d+$/;
 const LOG_ROLL_BYTES = 2 * 1024 * 1024;
 const LOG_KEEP_SECONDS = 30 * 24 * 3600;
 const JOB_KEEP_SECONDS = 24 * 3600;
@@ -237,17 +238,33 @@ async function appendLog(job: Job): Promise<void> {
     await rename(file, `${file}.${now}-${process.pid}`);
     const dir = join(storeDir(), "log");
     for (const name of await readdir(dir)) {
-      const rolled = /^jobs\.jsonl\.(\d+)-\d+$/.exec(name);
+      const rolled = ROLLED_LOG.exec(name);
       if (rolled && now - Number(rolled[1]) > LOG_KEEP_SECONDS) await rm(join(dir, name));
     }
   }
   await appendFile(file, `${JSON.stringify(job)}\n`);
 }
 
-/** The final records in the current log that ended at or after `since`. */
-export async function loggedSince(since: number): Promise<Job[]> {
+/** The supervisor samples only the current log. Status also needs jobs from before a roll. */
+export async function loggedSince(
+  since: number,
+  scope: "current" | "all" = "current",
+): Promise<Job[]> {
+  const jobs = await readLog(logFile(), since);
+  if (scope === "all") {
+    const dir = join(storeDir(), "log");
+    for (const name of await readdir(dir)) {
+      const rolled = ROLLED_LOG.exec(name);
+      if (rolled && Number(rolled[1]) >= Math.floor(since))
+        jobs.push(...(await readLog(join(dir, name), since)));
+    }
+  }
+  return jobs;
+}
+
+async function readLog(file: string, since: number): Promise<Job[]> {
   // No log yet until the first job ends.
-  const text = await readFile(logFile(), "utf8").catch(() => "");
+  const text = await readFile(file, "utf8").catch(() => "");
   return text
     .split("\n")
     .flatMap((line) => {
