@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { cancel, status, submit, wait } from "../src/index.ts";
-import { readJob } from "../src/store.ts";
+import { jobDir, readJob } from "../src/store.ts";
 import {
   localOnly,
   readTrust,
@@ -13,6 +13,7 @@ import {
   rerunClass,
   trustKey,
 } from "../src/trust.ts";
+import { settle } from "./settle.ts";
 
 let dir: string;
 
@@ -61,6 +62,16 @@ describe("which remote results run here again", () => {
 });
 
 describe("the table", () => {
+  it.skipIf(process.getuid?.() === 0)("never replaces a table it cannot read", async () => {
+    const file = join(dir, "store", "trust.json");
+    await recordConfirmation("old", 1, 0, 1000);
+    const before = await readFile(file, "utf8");
+    await chmod(file, 0o200);
+    await expect(recordRemote("new", 0)).rejects.toMatchObject({ code: "EACCES" });
+    await chmod(file, 0o600);
+    expect(await readFile(file, "utf8")).toBe(before);
+  });
+
   it("counts a disagreement and keeps the command here for a day", async () => {
     await recordRemote("k", 1);
     expect(await recordConfirmation("k", 1, 0, 1000)).toBe(true);
@@ -119,6 +130,7 @@ describe("a job with a host", () => {
 
   afterEach(async () => {
     await Promise.all((await status()).filter((j) => j.state !== "done").map((j) => cancel(j.id)));
+    await settle(join(dir, "store"));
     process.env.HOME = before;
     for (const name of ["HOST_MIN_DISK_GB", "HOST_MIN_MEM_GB", "HOST_MAX_OTHERS", "NO_SCOPE"])
       delete process.env[`FLEETJOBS_${name}`];
@@ -126,6 +138,25 @@ describe("a job with a host", () => {
 
   const rootCommit = (): string =>
     execFileSync("git", ["-C", repo(), "rev-list", "--max-parents=0", "HEAD"]).toString().trim();
+
+  it("keeps the job local when it cannot read the trust table", async () => {
+    await mkdir(join(dir, "store", "trust.json"));
+    const id = await submit(["sh", "-c", "exit 7"], { cwd: repo(), remote: "any" });
+    expect(await wait(id)).toBe(7);
+    expect((await readJob(id))?.attempts.map((a) => a.where)).toEqual(["local"]);
+    expect(await readFile(join(jobDir(id), "stderr"), "utf8")).toContain("trust.json");
+  }, 30_000);
+
+  it("confirms a host failure if the table becomes unreadable during the run", async () => {
+    // The test host shares the store's filesystem, but only the local checkout has .git.
+    await writeFile(
+      join(repo(), "run.sh"),
+      `test -d .git && exit 0\nmkdir "${join(dir, "store", "trust.json")}"\nexit 9\n`,
+    );
+    const id = await submit(["sh", "run.sh"], { cwd: repo(), remote: "any" });
+    expect(await wait(id)).toBe(0);
+    expect((await readJob(id))?.attempts.map((a) => a.where)).toEqual(["h1", "local"]);
+  }, 30_000);
 
   it("runs a plain failure once, and a confirmed disagreement keeps the next run here", async () => {
     const plain = await submit(["sh", "-c", "exit 5"], { cwd: repo(), remote: "any" });

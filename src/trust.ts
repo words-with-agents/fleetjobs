@@ -1,9 +1,9 @@
 // The trust table: what each command did on hosts compared with this machine. A remote failure
 // is only worth a local rerun when it looks like the mirror's fault, so most are not rerun.
-import { readFile, rename, writeFile } from "node:fs/promises";
+import { rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { TrustEntry } from "./schema.ts";
-import { storeDir, withLock } from "./store.ts";
+import { readIfPresent, storeDir, withLock } from "./store.ts";
 
 /** Share of remote passes that are rerun here to catch a host that passes what it should not. */
 const SAMPLE_RATE = 0.02;
@@ -21,7 +21,8 @@ export const trustKey = (rootCommit: string, argv: readonly string[]): string =>
 
 export async function readTrust(): Promise<Record<string, TrustEntry>> {
   // No file until the first remote result.
-  const text = await readFile(trustFile(), "utf8").catch(() => "{}");
+  const text = await readIfPresent(trustFile());
+  if (text === undefined) return {};
   const table: unknown = JSON.parse(text);
   if (typeof table !== "object" || table === null || Array.isArray(table))
     throw new Error(`${trustFile()} is not a trust table`);
