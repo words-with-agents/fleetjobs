@@ -45,7 +45,8 @@ const RSYNC_FILTERS = [
   "--include=.nuxt/",
   // Git decides what else is ignored, from the list passed on stdin. rsync's own ':- .gitignore'
   // filter has no '!' negation, which once left a tracked symlink dangling on the mirror.
-  "--exclude-from=-",
+  // Hide these paths only on the sender so --delete removes stale copies on a reused mirror.
+  "--filter=merge,-s -",
   "--exclude=.output/",
   "--exclude=.wrangler/",
   "--exclude=.data/",

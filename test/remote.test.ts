@@ -246,12 +246,21 @@ describe("a run on a host", () => {
   });
 
   it("treats ignored names as literal paths, including line breaks and pattern characters", async () => {
-    await writeFile(join(repo(), ".gitignore"), "private*\n");
     const ignored = ["private\na.txt", "private\\name", "private]", "private[?*\\]"];
     for (const name of ignored) await writeFile(join(repo(), name), "ignored");
-    await localTransport(hosts()).sync(host(), mirrorOf(job()));
+    const transport = localTransport(hosts());
+    await transport.sync(host(), mirrorOf(job()));
     const mirror = join(hosts(), "h1", "overflow", `mirror${repo()}`);
+    for (const name of ignored) expect(existsSync(join(mirror, name))).toBe(true);
+    const caches = ["node_modules", ".cache"];
+    for (const folder of caches) {
+      await mkdir(join(mirror, folder));
+      await writeFile(join(mirror, folder, "keep"), "cached");
+    }
+    await writeFile(join(repo(), ".gitignore"), "private*\n");
+    await transport.sync(host(), mirrorOf(job()));
     for (const name of ignored) expect(existsSync(join(mirror, name))).toBe(false);
+    for (const folder of caches) expect(existsSync(join(mirror, folder, "keep"))).toBe(true);
     expect(existsSync(join(mirror, "src", "a.txt"))).toBe(true);
   });
 
