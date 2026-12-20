@@ -472,6 +472,21 @@ describe("a job killed for memory", () => {
     expect(await readdir(join(m.storeDir, "night"))).toHaveLength(1);
   });
 
+  it.each([
+    [21.5, 137],
+    [21, 0],
+  ])(
+    "requires the peak without extra headroom outside a wrapper at %s GB used",
+    async (used, exit) => {
+      const m = await fakeMachine(dir, {}, { FLEETJOBS_OOM_WAIT: "0.2" });
+      await state(m, "Result", "oom-kill\n");
+      await state(m, "MemoryPeak", String(GB * 1024));
+      await state(m, "ControlGroup", "/fleetjobs.slice\n");
+      await fakeSlice(join(m.cgroup, "fleetjobs.slice"), 0, used);
+      expect((await run(m, { argv: ["sh", "-c", counted] }).done).exit).toBe(exit);
+    },
+  );
+
   it("retries during a stall when memory is free", async () => {
     const m = await fakeMachine(dir, { memFull: 40 }, { FLEETJOBS_OOM_WAIT: "5" });
     await state(m, "Result", "oom-kill\n");

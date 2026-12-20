@@ -417,7 +417,7 @@ function memoryShort(machine: Machine, parent: string): boolean {
 
 /**
  * Whether a slice has room for `kb` more: its memory full-stall avg10 is under `maxStall` or
- * memory isn't short, and `kb` still leaves 512 MB below MemoryMax, where the wrapper host's guard kills; with no wrapper host there is no headroom to keep.
+ * memory isn't short, and `kb` fits under MemoryMax. Reserve 512 MB for the wrapper host's guard.
  * True when the slice isn't running.
  */
 function sliceHasRoom(machine: Machine, slice: string, kb: number, maxStall: number): boolean {
@@ -431,7 +431,8 @@ function sliceHasRoom(machine: Machine, slice: string, kb: number, maxStall: num
     Number(/^full .*avg10=([\d.]+)/m.exec(cgroupFile(dir, "memory.pressure") ?? "")?.[1]),
   );
   if (full >= maxStall && memoryShort(machine, dir)) return false;
-  return resourcesOf(machine.env) === undefined || roomKb(dir, "memory.max") >= kb + 512 * 1024;
+  const reserveKb = resourcesOf(machine.env) === undefined ? 0 : 512 * 1024;
+  return roomKb(dir, "memory.max") >= kb + reserveKb;
 }
 
 /** Half the stall at which the wrapper host's guard kills, so jobs stop joining before it starts. */
