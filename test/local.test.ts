@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { settle } from "./settle.ts";
 import { cancel, status, submit, wait } from "../src/index.ts";
 import {
@@ -654,6 +654,48 @@ describe("the night queue", () => {
     expect((await showNight(night(), rejected))[0]).toMatch(/\[rejected\]$/);
     expect((await showNight(night(), gone))[0]).toMatch(/\[skipped\]$/);
     await expect(decideNight(night(), queued, "reject")).rejects.toThrow("is done already");
+  });
+
+  it("honours a rejection while an earlier job runs", async () => {
+    let first: string;
+    let next: string;
+    try {
+      vi.setSystemTime(new Date(2026, 0, 1, 1, 0, 0));
+      first = await addNight(night(), job({}), {});
+      vi.setSystemTime(Date.now() + 1000);
+      next = await addNight(night(), job({}), {});
+    } finally {
+      vi.useRealTimers();
+    }
+    const cli = [
+      process.execPath,
+      "--input-type=module",
+      "-e",
+      `import { decideNight } from "${new URL("../src/night.ts", import.meta.url).href}";
+       console.log(await decideNight(process.argv[1], process.argv[2], "reject"));`,
+      night(),
+      next,
+    ];
+    expect(await runNight(night(), { env: { HOME: dir }, cli })).toBe(1);
+    expect((await showNight(night(), first))[1]).toContain(`${next} rejected`);
+    expect((await showNight(night(), next))[0]).toMatch(/\[rejected\]$/);
+  });
+
+  it("runs a job only once when two night runs start together", async () => {
+    const id = await addNight(night(), job({}), {});
+    const counts = await Promise.all([runNight(night(), base()), runNight(night(), base())]);
+    expect(counts.toSorted((a, b) => a - b)).toEqual([0, 1]);
+    expect((await showNight(night(), id))[0]).toMatch(/\[done 0\]$/);
+  });
+
+  it("allows overlapping runs to forget the same expired rejection", async () => {
+    const id = await addNight(night(), job({}), {});
+    await decideNight(night(), id, "reject");
+    await utimes(join(night(), id), 0, 0);
+    expect(await Promise.all([runNight(night(), base()), runNight(night(), base())])).toEqual([
+      0, 0,
+    ]);
+    expect(await listNight(night())).toEqual([]);
   });
 
   it("starts a light job with --light", async () => {
