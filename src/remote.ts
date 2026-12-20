@@ -58,7 +58,30 @@ const REMOTE_WORDS =
 // The same flag can take a value in one command and stand alone in another.
 const WRAPPER_OPTIONS = new Map([
   ["env", ["-C", "--chdir", "-u", "--unset"]],
-  ["pnpm", ["-C", "--dir", "-F", "--filter", "--filter-prod"]],
+  [
+    "pnpm",
+    [
+      "-C",
+      "--dir",
+      "-F",
+      "--filter",
+      "--filter-prod",
+      "--env-file",
+      "--store-dir",
+      "--state-dir",
+      "--npmrc-auth-file",
+      "--workspace-packages",
+      "--registry",
+      "--https-proxy",
+      "--http-proxy",
+      "--no-proxy",
+      "--reporter",
+      "--loglevel",
+      "--test-pattern",
+      "--changed-files-ignore-pattern",
+      "--workspace-concurrency",
+    ],
+  ],
   ["git", ["-C"]],
   ["npm", ["-C", "--prefix"]],
   ["sudo", ["-u", "--user"]],
@@ -88,7 +111,8 @@ export function commandArgs(argv: readonly string[]): string[] {
       // A shell owns even a flag-like $0. A test or commit can name a path like test/bash.
       const name = basename(arg);
       if (!runner && /^(?:ba|da|z|k)?sh$/.test(name)) return args.concat(argv.slice(i));
-      wrapper = WRAPPER_OPTIONS.get(name);
+      if (!/^(recursive|multi|m)$/.test(arg) || wrapper !== WRAPPER_OPTIONS.get("pnpm"))
+        wrapper = WRAPPER_OPTIONS.get(name);
       runner ||=
         /^(?:test(?::.*)?|commit)$/.test(arg) || /^(?:vitest|jest|mocha)(?:\.[cm]?js)?$/.test(name);
     }
