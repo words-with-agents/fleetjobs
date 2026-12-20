@@ -57,17 +57,54 @@ const REMOTE_WORDS =
   /^(tsc|vue-tsc|tsgo|typecheck|type-check|typecheck:.*|vitest|test|test:.*|lint|lint:.*|eslint|oxlint|biome|knip|build|build:.*|pack|generate|check|check:.*|--noEmit|.*#(build|test|typecheck|lint|check)|.*typecheck.*\.(mjs|js|ts))$/;
 const VALUE_FLAGS = new Set(["-t", "--testNamePattern", "-g", "--grep", "-m", "--message"]);
 
+/** Locate the executable behind env assignments and timeout durations. */
+function commandIndex(argv: readonly string[]): number {
+  let i = 0;
+  while (i < argv.length) {
+    const name = argv[i]!.split("/").pop();
+    if (name !== "env" && name !== "timeout") break;
+    i++;
+    while (argv[i]?.startsWith("-")) {
+      const option = argv[i++]!;
+      if (option === "--") break;
+      if (
+        ["-u", "--unset", "-C", "--chdir", "-s", "--signal", "-k", "--kill-after"].includes(option)
+      )
+        i++;
+    }
+    if (name === "timeout") i++;
+    else while (argv[i]?.includes("=")) i++;
+  }
+  return i;
+}
+
+/** Shell flags such as -m take no message. Stop at the script, since later arguments may be test flags. */
+function shellScript(argv: readonly string[], start: number): number | undefined {
+  let command = false;
+  for (let i = start + 1; i < argv.length; i++) {
+    const flag = argv[i]!;
+    if (flag === "--") return command ? i + 1 : undefined;
+    if (!/^[-+]/.test(flag)) return command ? i : undefined;
+    if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(flag)) command = true;
+    if (/^[-+][a-zA-Z]*[oO]$/.test(flag) || flag === "--rcfile" || flag === "--init-file") i++;
+  }
+}
+
 /** Drop each test name or message before splitting its words could change placement. */
 export function commandArgs(argv: readonly string[]): string[] {
   const args: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
-    // A shell may follow a wrapper. Its -m takes no message, so keep the script for words().
-    if (
-      /(?:^|\/)(?:ba|da|z|k)?sh$/.test(arg) &&
-      (i === 0 || argv.slice(i + 1).some((flag) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(flag)))
-    )
-      return args.concat(argv.slice(i));
+    if (/(?:^|\/)(?:ba|da|z|k)?sh$/.test(arg)) {
+      // A real shell owns all positional arguments, including a flag-like $0.
+      if (i === commandIndex(argv)) return args.concat(argv.slice(i));
+      const script = shellScript(argv, i);
+      if (script !== undefined) {
+        args.push(...argv.slice(i, script + 1));
+        i = script;
+        continue;
+      }
+    }
     if (VALUE_FLAGS.has(arg)) {
       i++;
       continue;
