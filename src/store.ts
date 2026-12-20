@@ -332,7 +332,11 @@ const reported = new Map<string, string>();
 export async function readConfig(file: string, warn?: (message: string) => void): Promise<unknown> {
   try {
     const text = await readIfPresent(file);
-    if (text === undefined) return {};
+    if (text === undefined) {
+      lastGood.delete(file);
+      reported.delete(file);
+      return {};
+    }
     const parsed: unknown = JSON.parse(text);
     lastGood.set(file, parsed);
     reported.delete(file);

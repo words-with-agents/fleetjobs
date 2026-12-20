@@ -83,6 +83,12 @@ describe("config reloads", () => {
     await rm(file, { recursive: true });
     expect((await readLocalConfig(file, warn)).heavy).toBe(2);
     expect(warnings).toHaveLength(1);
+    await mkdir(file);
+    expect((await readRemoteConfig(file, warn)).hosts).toEqual([]);
+    expect((await readLocalConfig(file, warn)).heavy).toBe(2);
+    expect(warnings).toHaveLength(2);
+    expect(warnings[1]).toContain("using the defaults");
+    await rm(file, { recursive: true });
     await writeFile(file, '{"local":{"heavy":1}}');
     expect((await readLocalConfig(file, warn)).heavy).toBe(1);
   });
