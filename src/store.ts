@@ -326,15 +326,13 @@ const lastGood = new Map<string, unknown>();
 const reported = new Map<string, string>();
 
 /**
- * The config file as parsed: `{}` without a file. A file that does not parse (it may be half
- * written) gives the last good parse, or `{}` if there was none, and `warn` hears of each distinct
- * parse error once, not on every tick.
+ * The file is optional. If a reload fails, keep the last good settings and warn once per
+ * distinct error so a waiting job doesn't repeat the same warning on every tick.
  */
 export async function readConfig(file: string, warn?: (message: string) => void): Promise<unknown> {
-  // No file: the defaults.
-  const text = await readFile(file, "utf8").catch(() => undefined);
-  if (text === undefined) return {};
   try {
+    const text = await readIfPresent(file);
+    if (text === undefined) return {};
     const parsed: unknown = JSON.parse(text);
     lastGood.set(file, parsed);
     reported.delete(file);
@@ -343,8 +341,9 @@ export async function readConfig(file: string, warn?: (message: string) => void)
     const reason = error instanceof Error ? error.message : String(error);
     if (reported.get(file) !== reason) {
       reported.set(file, reason);
+      const problem = error instanceof SyntaxError ? "does not parse" : "cannot be read";
       warn?.(
-        `${file} does not parse (${reason}); using ${lastGood.has(file) ? "its last good copy" : "the defaults"}.`,
+        `${file} ${problem} (${reason}); using ${lastGood.has(file) ? "its last good copy" : "the defaults"}.`,
       );
     }
     return lastGood.get(file) ?? {};

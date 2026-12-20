@@ -5,7 +5,7 @@ navigation.order: 2
 icon: i-lucide-settings
 ---
 
-`~/.config/fleetjobs/config.json` and all its fields are optional. [`FLEETJOBS_CONFIG`](/reference/environment) overrides the path. Waiting jobs reread `local` and `hosts` every 0.5 s. Parse errors warn once per distinct error and use the last good copy or defaults.
+`~/.config/fleetjobs/config.json` and its fields are optional. [`FLEETJOBS_CONFIG`](/reference/environment) overrides the path. Waiting jobs reread `local` and `hosts` every 0.5 s. Read or parse errors warn once per distinct error and use the last good copy or defaults.
 
 ```json [~/.config/fleetjobs/config.json]
 {

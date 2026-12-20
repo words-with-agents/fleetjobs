@@ -65,7 +65,28 @@ function job(patch: Partial<Job> = {}): Job {
   };
 }
 
-describe("a config file that does not parse", () => {
+describe("config reloads", () => {
+  it("keeps closed slots and hosts when a read fails, but uses defaults for a missing file", async () => {
+    const file = join(dir, "config.json");
+    const warnings: string[] = [];
+    const warn = (message: string): void => void warnings.push(message);
+    await writeFile(file, '{"local":{"heavy":0,"idle":0},"hosts":[{"name":"a","address":"a"}]}');
+    expect((await readRemoteConfig(file, warn)).hosts).toHaveLength(1);
+    await rm(file);
+    await mkdir(file);
+    for (let tick = 0; tick < 3; tick++) {
+      expect(await readLocalConfig(file, warn)).toMatchObject({ heavy: 0, idle: 0 });
+      expect((await readRemoteConfig(file, warn)).hosts).toHaveLength(1);
+    }
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("last good copy");
+    await rm(file, { recursive: true });
+    expect((await readLocalConfig(file, warn)).heavy).toBe(2);
+    expect(warnings).toHaveLength(1);
+    await writeFile(file, '{"local":{"heavy":1}}');
+    expect((await readLocalConfig(file, warn)).heavy).toBe(1);
+  });
+
   it("keeps the last good config, or the defaults, and reports each error once", async () => {
     const file = join(dir, "config.json");
     const warnings: string[] = [];
