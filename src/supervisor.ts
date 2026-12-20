@@ -34,6 +34,7 @@ import type { Host, Job, Mirror, QueueState } from "./schema.ts";
 import {
   abandoned,
   endJob,
+  errorCode,
   liveJobs,
   loggedSince,
   parseJob,
@@ -62,13 +63,18 @@ let waited = false;
 const now = (): number => Date.now() / 1000;
 const machine = systemMachine(storeDir());
 const say = (line: string): void => void process.stderr.write(`fleetjobs: ${line}\n`);
-/** Config warnings are rendered once when the job ends. */
+/** Warnings are rendered once when the job ends. */
 const out = createOut({ tool: "fleetjobs", stderrOnly: true });
 let warned = false;
 const warn = (message: string): void => {
   warned = true;
   out.warn(message);
 };
+function trustFailure(error: unknown): undefined {
+  const code = errorCode(error);
+  warn(`Could not use trust.json: ${typeof code === "string" ? code : "invalid table"}`);
+  return undefined;
+}
 /** The job left the queue because nobody waited for it. */
 const ABANDONED = 75;
 /** Jobs shorter than this end without a line about their time. */
@@ -110,10 +116,13 @@ const stays =
   remoteConfig.hosts.length > 0
     ? remote.local
     : undefined;
+// An unreadable table could be keeping this command local after a disagreement.
+async function mustStayLocal(key: string): Promise<boolean> {
+  const table = await readTrust().catch(trustFailure);
+  return table === undefined || localOnly(table[key], now());
+}
 const trustId = mirror === undefined ? "" : trustKey(mirror.rootCommit, job.argv);
-// A command that disagreed with this machine stays here until its window ends.
-if (mirror === undefined || localOnly((await readTrust())[trustId], now()))
-  job = { ...job, remote: "never" };
+if (mirror === undefined || (await mustStayLocal(trustId))) job = { ...job, remote: "never" };
 await writeJob(job);
 try {
   writeSync(3, "ready\n");
@@ -157,7 +166,9 @@ while (await takeSlot()) {
     ran = result.attempts.at(-1)?.seconds;
     timedOut = result.timedOut;
     if (remoteExit !== undefined && exit !== CANCELLED) {
-      const disagreed = await recordConfirmation(trustId, remoteExit, exit, now());
+      const disagreed = await recordConfirmation(trustId, remoteExit, exit, now()).catch(
+        trustFailure,
+      );
       if (disagreed)
         say("it disagreed with the run on the host, so this command stays here for a day.");
     }
@@ -190,10 +201,10 @@ while (await takeSlot()) {
     say(`it did not start on ${host.name}, so it goes back to its place in the queue here.`);
     job = { ...requeued(job), remote: "never" };
   } else {
-    await recordRemote(trustId, result.exit);
-    const again = rerunClass((await readTrust())[trustId], {
+    const table = await recordRemote(trustId, result.exit).then(readTrust).catch(trustFailure);
+    const again = rerunClass(table?.[trustId], {
       exit: result.exit,
-      environment: result.rerun === "environment",
+      environment: result.rerun === "environment" || table === undefined,
       roll: Math.random(),
       idle: localState(machine.proc).idle,
     });

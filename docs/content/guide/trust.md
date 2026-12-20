@@ -5,14 +5,14 @@ navigation.order: 7
 icon: i-lucide-shield-check
 ---
 
-A host can fail because its copy of the checkout (the mirror) lacks a tool or file, or pass what fails here. `trust.json` reruns only suspect failures and a sample of passes.
+A host can lack a tool or file in its mirror, or pass what fails here. Fleetjobs checks `trust.json` before sending work.
 
 ## When a host result reruns
 
 | Host result | Action |
 | --- | --- |
 | Fails with an environment error (exit `206`: output matches `not a git repository` or `/tmp/claude-<number>/`) | Prints `fleetjobs: the job needs git metadata or local /tmp files that the mirror lacks; running it locally instead` and reruns locally as `confirm` |
-| Fails and this command disagreed before | Reruns locally as class `confirm` |
+| Fails after a disagreement or while the table is unavailable | Reruns locally as class `confirm` |
 | Fails for any other reason | Host exit code stands |
 | Passes | Stands; about 2% rerun locally as class `sample` while this machine is idle |
 
@@ -35,7 +35,7 @@ A disagreement happens when host and local pass/fail outcomes differ, adding `1`
 }
 ```
 
-`remotePass` and `remoteFail` count host outcomes. `localOnlyUntil` is epoch seconds, absent until a disagreement. Delete a key or `trust.json` to reset; a missing file reads as empty.
+`remotePass` and `remoteFail` count host outcomes. A disagreement sets `localOnlyUntil` in epoch seconds. Delete a key or the file to reset. A missing file starts empty. An unreadable one keeps jobs local.
 
 ## Related
 
