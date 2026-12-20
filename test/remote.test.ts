@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { cancel, status, submit, wait } from "../src/index.ts";
 import { callerEnv, eligibility, hostStates, runRemote, type RemoteConfig } from "../src/remote.ts";
 import { JOB_SCHEMA, type Host, type Job, type Mirror, type Transport } from "../src/schema.ts";
@@ -278,6 +278,49 @@ describe("a run on a host", () => {
     expect(result.stderr).toContain("broken");
   });
 
+  it("delivers the last bytes of a failing command to a slow reader", async () => {
+    await localTransport(hosts()).sync(host(), mirrorOf(job()));
+    const child = spawn(
+      process.execPath,
+      [
+        join(import.meta.dirname, "../src/host.ts"),
+        "run",
+        "1",
+        repo(),
+        ".",
+        "",
+        "",
+        "none",
+        "--",
+        "sh",
+        "-c",
+        "head -c 2097152 /dev/zero; echo end; exit 9",
+      ],
+      { env: { ...process.env, HOME: join(hosts(), "h1") } },
+    );
+    child.stdin.write("{}\n");
+    const closed = new Promise((resolve) => child.on("close", resolve));
+    const output: Buffer[] = [];
+    for await (const chunk of child.stdout) {
+      output.push(chunk);
+      await sleep(10);
+    }
+    expect(await closed).toBe(9);
+    const bytes = Buffer.concat(output);
+    expect(bytes.length).toBe(2097152 + 4);
+    expect(bytes.subarray(-4).toString()).toBe("end\n");
+  });
+
+  it("only retries for a mirror error in the last million characters", async () => {
+    const result = await runOn([
+      "sh",
+      "-c",
+      "echo 'not a git repository'; head -c 1000000 /dev/zero; exit 9",
+    ]);
+    expect(result.exit).toBe(9);
+    expect(result.rerun).toBeUndefined();
+  });
+
   it("asks for a local run when the output shows the mirror lacked git metadata", async () => {
     const result = await runOn(["sh", "-c", "echo 'fatal: not a git repository' >&2; exit 128"]);
     expect(result.rerun).toBe("environment");
@@ -308,6 +351,32 @@ describe("a run on a host", () => {
     await writeFile(join(repo(), "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n# changed\n");
     await runOn(["sh", "-c", "true"]);
     expect(await installs()).toBe(2);
+  });
+
+  it.each(["finishes", "fails"])("honours cancellation before copy-in %s", async (outcome) => {
+    const j = job();
+    const run = vi.fn(async () => ({ started: true, exit: 0 }));
+    const remote = runRemote({
+      store: join(dir, "store"),
+      job: j,
+      host: host(),
+      mirror: mirrorOf(j),
+      transport: {
+        ...localTransport(hosts()),
+        sync: async () => {
+          if (outcome === "fails") throw new Error("copy failed");
+        },
+        run,
+      },
+      out: { stdout: vi.fn(), stderr: vi.fn() },
+      say: vi.fn(),
+    });
+    remote.stop();
+    const result = await remote.done;
+    expect(run).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ exit: 130, attempt: { why: "cancelled" } });
+    expect(result.rerun).toBeUndefined();
+    expect(result.ran).toBeUndefined();
   });
 
   it("stops the job at its time limit", async () => {
