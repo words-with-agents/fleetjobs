@@ -232,7 +232,7 @@ describe("a stall for lack of memory in the slice jobs share with the agents", (
   const other = job({ where: "local", slot: "heavy-1", state: "running" });
 
   it("keeps a job from joining another while the slice stalls or is nearly full", async () => {
-    const m = await fakeMachine(dir);
+    const m = await fakeMachine(dir, {}, { T3CODE_THREAD_ID: "thread" });
     await writeFile(join(m.env.FAKE_STATE!, "ControlGroup"), "/agents\n");
     const slice = join(m.cgroup, "agents");
     await fakeSlice(slice, 9.9, 21.2);
@@ -244,7 +244,7 @@ describe("a stall for lack of memory in the slice jobs share with the agents", (
   });
 
   it("ignores a stall while memory is free, as disk throttling causes", async () => {
-    const m = await fakeMachine(dir);
+    const m = await fakeMachine(dir, {}, { T3CODE_THREAD_ID: "thread" });
     await writeFile(join(m.env.FAKE_STATE!, "ControlGroup"), "/agents\n");
     const slice = join(m.cgroup, "agents");
     await fakeSlice(slice, 60);
@@ -264,7 +264,7 @@ describe("a stall for lack of memory in the slice jobs share with the agents", (
   });
 
   it("lets a job start when only dev servers and jobs on hosts run, or when it has no scope", async () => {
-    const m = await fakeMachine(dir);
+    const m = await fakeMachine(dir, {}, { T3CODE_THREAD_ID: "thread" });
     await writeFile(join(m.env.FAKE_STATE!, "ControlGroup"), "/agents\n");
     await fakeSlice(join(m.cgroup, "agents"), 60, 21.2);
     const server = job({ where: "local", state: "running" });
@@ -346,18 +346,28 @@ describe("one systemd scope per job", () => {
     expect(log).toContain("--user --scope --quiet --slice=app-test-fleetjobs.slice --collect true");
     expect(log).toMatch(
       new RegExp(
-        `--user --scope --quiet --slice=app-test-fleetjobs.slice --unit=fleetjobs-${process.pid}-\\d+\\.scope -- .* sh -c exit 3`,
+        `--user --scope --quiet --slice=app-test-fleetjobs.slice --unit=fleetjobs-${process.pid}-\\d+\\.scope -- sh -c exit 3`,
       ),
     );
   });
 
   it("binds the scope to the caller's, and raises the job's oom score with choom", async () => {
     const cgroup = "/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code-x.scope";
-    const m = await fakeMachine(dir, { cgroup });
+    const m = await fakeMachine(dir, { cgroup }, { T3CODE_THREAD_ID: "thread" });
     expect((await run(m, {}).done).exit).toBe(0);
+    expect(await logOf(m)).toContain(`--slice=app-t3code-fleetjobs.slice --unit=`);
     expect(await logOf(m)).toContain(
       `-p BindsTo=app-t3code-x.scope -p After=app-t3code-x.scope -- ${m.choom} -n 1000 -- true`,
     );
+  });
+
+  it("uses fleetjobs.slice and leaves oom scores alone outside a wrapper host", async () => {
+    const cgroup = "/user.slice/user-1000.slice/user@1000.service/app.slice/app-x.scope";
+    const m = await fakeMachine(dir, { cgroup });
+    expect((await run(m, {}).done).exit).toBe(0);
+    const log = await logOf(m);
+    expect(log).toContain("--slice=fleetjobs.slice --unit=");
+    expect(log).not.toContain("choom");
   });
 
   it("runs the job plain with FLEETJOBS_NO_SCOPE or without a user manager", async () => {
@@ -462,6 +472,21 @@ describe("a job killed for memory", () => {
     expect(await readdir(join(m.storeDir, "night"))).toHaveLength(1);
   });
 
+  it.each([
+    [21.5, 137],
+    [21, 0],
+  ])(
+    "requires the peak without extra headroom outside a wrapper at %s GB used",
+    async (used, exit) => {
+      const m = await fakeMachine(dir, {}, { FLEETJOBS_OOM_WAIT: "0.2" });
+      await state(m, "Result", "oom-kill\n");
+      await state(m, "MemoryPeak", String(GB * 1024));
+      await state(m, "ControlGroup", "/fleetjobs.slice\n");
+      await fakeSlice(join(m.cgroup, "fleetjobs.slice"), 0, used);
+      expect((await run(m, { argv: ["sh", "-c", counted] }).done).exit).toBe(exit);
+    },
+  );
+
   it("retries during a stall when memory is free", async () => {
     const m = await fakeMachine(dir, { memFull: 40 }, { FLEETJOBS_OOM_WAIT: "5" });
     await state(m, "Result", "oom-kill\n");
@@ -483,7 +508,7 @@ describe("a job killed for memory", () => {
   });
 
   it("recognises t3-oom-guard's marker, removes it, and does not queue a night run again", async () => {
-    const m = await fakeMachine(dir, {}, { FLEETJOBS_NIGHT_RUN: "1" });
+    const m = await fakeMachine(dir, {}, { FLEETJOBS_NIGHT_RUN: "1", T3CODE_THREAD_ID: "thread" });
     const mark = `mkdir -p "${m.storeDir}/oom"; echo 2097152 > "${m.storeDir}/oom/$FAKE_UNIT"; exit 1`;
     const lines: string[] = [];
     const { exit } = await run(m, { argv: ["sh", "-c", mark] }, lines).done;
