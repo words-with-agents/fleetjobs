@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import type { Host, Job, Mirror, QueueState, Sinks, Transport } from "./schema.ts";
 import { allHosts } from "whohosts/adapters";
 import { readConfig } from "./store.ts";
@@ -55,42 +55,44 @@ const LOCAL_WORDS =
 /** Builds, tests, typechecks and lint read the checkout and report, so a mirror serves them. */
 const REMOTE_WORDS =
   /^(tsc|vue-tsc|tsgo|typecheck|type-check|typecheck:.*|vitest|test|test:.*|lint|lint:.*|eslint|oxlint|biome|knip|build|build:.*|pack|generate|check|check:.*|--noEmit|.*#(build|test|typecheck|lint|check)|.*typecheck.*\.(mjs|js|ts))$/;
-const WRAPPER_OPTIONS = new Set([
-  "-C",
-  "--chdir",
-  "--dir",
-  "-u",
-  "--unset",
-  "-F",
-  "--filter",
-  "--filter-prod",
+// The same flag can take a value in one command and stand alone in another.
+const WRAPPER_OPTIONS = new Map([
+  ["env", ["-C", "--chdir", "-u", "--unset"]],
+  ["pnpm", ["-C", "--dir", "-F", "--filter", "--filter-prod"]],
+  ["git", ["-C"]],
+  ["npm", ["-C", "--prefix"]],
+  ["sudo", ["-u", "--user"]],
+  ["runuser", ["-u", "--user"]],
+  ["systemd-run", ["-u", "--unit"]],
 ]);
 const VALUE_FLAGS = new Set(["-t", "--testNamePattern", "-g", "--grep", "-m", "--message"]);
 
 /** Drop each test name or message before splitting its words could change placement. */
 export function commandArgs(argv: readonly string[]): string[] {
   const args: string[] = [];
+  let wrapper: string[] | undefined;
+  let runner = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
-    const equals = arg.indexOf("=");
-    // A shell owns even a flag-like $0. A test or commit can name a path like
-    // test/bash instead, and a test runner can use -c for its config.
-    if (
-      /(?:^|\/)(?:ba|da|z|k)?sh$/.test(arg) &&
-      !WRAPPER_OPTIONS.has(args.at(-1) ?? "") &&
-      (equals < 0 || !WRAPPER_OPTIONS.has(arg.slice(0, equals))) &&
-      !args.some(
-        (word, at) =>
-          /^(?:test(?::.*)?|commit|(?:[^=]*\/)?(?:vitest|jest|mocha)(?:\.[cm]?js)?)$/.test(word) &&
-          !WRAPPER_OPTIONS.has(args[at - 1] ?? ""),
-      )
-    )
-      return args.concat(argv.slice(i));
+    if (wrapper?.includes(arg) && i + 1 < argv.length) {
+      args.push(arg, argv[++i]!);
+      continue;
+    }
     if (VALUE_FLAGS.has(arg)) {
       i++;
       continue;
     }
-    if (equals < 0 || !VALUE_FLAGS.has(arg.slice(0, equals))) args.push(arg);
+    const equals = arg.indexOf("=");
+    if (equals >= 0 && VALUE_FLAGS.has(arg.slice(0, equals))) continue;
+    if (!arg.startsWith("-") && !/^[^/]*=/.test(arg)) {
+      // A shell owns even a flag-like $0. A test or commit can name a path like test/bash.
+      const name = basename(arg);
+      if (!runner && /^(?:ba|da|z|k)?sh$/.test(name)) return args.concat(argv.slice(i));
+      wrapper = WRAPPER_OPTIONS.get(name);
+      runner ||=
+        /^(?:test(?::.*)?|commit)$/.test(arg) || /^(?:vitest|jest|mocha)(?:\.[cm]?js)?$/.test(name);
+    }
+    args.push(arg);
   }
   return args;
 }

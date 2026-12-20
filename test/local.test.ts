@@ -332,6 +332,9 @@ describe("the scheduler's inputs", () => {
     }
     for (const prefix of [
       ["nice", "bash", "-t"],
+      ["unshare", "-u", "bash"],
+      ["env", "-u", "test", "unshare", "-C", "bash"],
+      ["sudo", "-u", "test", "bash"],
       ["pnpm", "--filter", "./packages/jest", "exec", "bash"],
       ["pnpm", "--dir", "./packages/jest", "exec", "bash"],
       ["pnpm", "--filter-prod", "mocha", "exec", "bash"],
@@ -350,6 +353,7 @@ describe("the scheduler's inputs", () => {
     expect(isServer(["pnpm", "test:unit", "test/bash", "-t", "dev"])).toBe(false);
     expect(isServer(["pnpm", "--dir", "test/bash", "exec", "jest", "-t", "dev"])).toBe(false);
     expect(isServer(["pnpm", "--dir=./test/bash", "exec", "jest", "-t", "dev"])).toBe(false);
+    expect(isServer(["env", "-u", "bash", "jest", "-t", "dev"])).toBe(false);
     expect(isServer(["jest", "test/bash", "-t", "dev"])).toBe(false);
     for (const extra of [["test/api"], ["--reporter", "spec"]])
       expect(isServer(["mocha", "test/bash", ...extra, "--grep", "dev"])).toBe(false);
