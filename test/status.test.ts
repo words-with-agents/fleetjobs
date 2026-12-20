@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,10 +9,16 @@ import { endJob, ensureStore, jobDir, loggedSince, self, setKey, writeJob } from
 
 let after: ((op: string, path: string) => Promise<void>) | undefined;
 
+vi.mock("node:fs", { spy: true });
 vi.mock("node:fs/promises", async (importOriginal) => {
   const real = await importOriginal<typeof import("node:fs/promises")>();
   return {
     ...real,
+    async readFile(path: string, encoding: "utf8") {
+      const value = await real.readFile(path, encoding);
+      await after?.("readFile", path);
+      return value;
+    },
     async unlink(path: string) {
       await real.unlink(path);
       await after?.("unlink", path);
@@ -43,11 +49,11 @@ afterEach(async () => {
   await fs.rm(dir, { recursive: true, force: true });
 });
 
-async function running(): Promise<Job> {
+async function running(n = 1): Promise<Job> {
   const job: Job = {
     schema: JOB_SCHEMA,
-    id: "j1",
-    key: "k1",
+    id: `j${n}`,
+    key: `k${n}`,
     cwd: dir,
     argv: ["true"],
     lane: "heavy",
@@ -67,6 +73,38 @@ async function running(): Promise<Job> {
 }
 
 describe("status while a job ends", () => {
+  it("removes stale keys without losing live jobs on either side", async () => {
+    const first = await running();
+    const last = await running(99);
+    for (let n = 2; n < 20; n++) await setKey(`k${n}`, `missing${n}`);
+    expect(await listJobs()).toEqual([first, last]);
+    expect((await fs.readdir(join(dir, "keys"))).sort()).toEqual([first.key, last.key]);
+  });
+
+  it("keeps a live job's key after a read error", async () => {
+    const job = await running();
+    after = async (op, path) => {
+      if (op === "readFile" && path === join(dir, "keys", job.key))
+        throw Object.assign(new Error("key read failed"), { code: "EIO" });
+    };
+    await expect(listJobs()).rejects.toThrow("key read failed");
+    after = undefined;
+    expect(await listJobs()).toEqual([job]);
+  });
+
+  it("keeps a job when reading its owner's process fails", async () => {
+    const job = await running();
+    after = async (op, path) => {
+      if (op === "readFile" && path === join(jobDir(job.id), "job.json"))
+        vi.mocked(readFileSync).mockImplementationOnce(() => {
+          throw Object.assign(new Error("process read failed"), { code: "EMFILE" });
+        });
+    };
+    await expect(listJobs()).rejects.toThrow("process read failed");
+    after = undefined;
+    expect(await listJobs()).toEqual([job]);
+  });
+
   it("lists the job once when it ends right after the live jobs are read", async () => {
     const job = await running();
     let ended = false;
@@ -110,6 +148,7 @@ describe("status while a job ends", () => {
     const job = await running();
     const held: Record<string, boolean> = {};
     after = async (op, path) => {
+      if (op === "readFile") return;
       if (
         path.startsWith(join(dir, "jobs")) ||
         path.startsWith(join(dir, "keys")) ||

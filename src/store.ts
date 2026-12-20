@@ -26,6 +26,7 @@ export const ROLLED_LOG = /^jobs\.jsonl\.(\d+)-\d+$/;
 const LOG_ROLL_BYTES = 2 * 1024 * 1024;
 const LOG_KEEP_SECONDS = 30 * 24 * 3600;
 const JOB_KEEP_SECONDS = 24 * 3600;
+const KEY_BATCH = 8;
 
 /** `$FLEETJOBS_DIR`, read on every call so each test and each supervisor sees its own. */
 export function storeDir(): string {
@@ -65,8 +66,10 @@ function startTime(pid: number): number | undefined {
   let stat: string;
   try {
     stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-  } catch {
-    return undefined; // no such process
+  } catch (error) {
+    // A process can exit before the open or during the read.
+    if (errorCode(error) === "ENOENT" || errorCode(error) === "ESRCH") return undefined;
+    throw error;
   }
   // The command name in field 2 may hold spaces, so the fields are counted after its ")".
   const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
@@ -185,9 +188,15 @@ async function clearDead(lock: string, tmp: string, held: string): Promise<void>
 
 /** The job a live key points at. Call it under the lock. */
 export async function keyedJob(key: string): Promise<Job | undefined> {
-  // No key file: no live job runs this command.
-  const id = await readFile(keyFile(key), "utf8").catch(() => undefined);
-  const job = id === undefined ? undefined : await readJob(id);
+  let id: string;
+  try {
+    id = await readFile(keyFile(key), "utf8");
+  } catch (error) {
+    // A read failure must not make a live key look stale.
+    if (errorCode(error) === "ENOENT") return undefined;
+    throw error;
+  }
+  const job = await readJob(id);
   return job !== undefined && live(job) ? job : undefined;
 }
 
@@ -218,10 +227,15 @@ export async function endJob(job: Job): Promise<void> {
 export async function liveJobs(): Promise<Job[]> {
   const keys = await readdir(join(storeDir(), "keys"));
   const jobs: Job[] = [];
-  for (const key of keys) {
-    const job = await keyedJob(key);
-    if (job === undefined) await unlink(keyFile(key));
-    else jobs.push(job);
+  // Bound open files and finish the reads before removing stale keys under the lock.
+  for (let i = 0; i < keys.length; i += KEY_BATCH) {
+    const batch = keys.slice(i, i + KEY_BATCH);
+    const results = await Promise.allSettled(batch.map(keyedJob));
+    for (const [index, result] of results.entries()) {
+      if (result.status === "rejected") throw result.reason;
+      if (result.value === undefined) await unlink(keyFile(batch[index]!));
+      else jobs.push(result.value);
+    }
   }
   return jobs;
 }
