@@ -57,6 +57,27 @@ const REMOTE_WORDS =
   /^(tsc|vue-tsc|tsgo|typecheck|type-check|typecheck:.*|vitest|test|test:.*|lint|lint:.*|eslint|oxlint|biome|knip|build|build:.*|pack|generate|check|check:.*|--noEmit|.*#(build|test|typecheck|lint|check)|.*typecheck.*\.(mjs|js|ts))$/;
 const VALUE_FLAGS = new Set(["-t", "--testNamePattern", "-g", "--grep", "-m", "--message"]);
 
+/** Locate the executable behind env assignments and timeout durations. */
+function commandIndex(argv: readonly string[]): number {
+  let i = 0;
+  while (i < argv.length) {
+    const name = argv[i]!.split("/").pop();
+    if (name !== "env" && name !== "timeout") break;
+    i++;
+    while (argv[i]?.startsWith("-")) {
+      const option = argv[i++]!;
+      if (option === "--") break;
+      if (
+        ["-u", "--unset", "-C", "--chdir", "-s", "--signal", "-k", "--kill-after"].includes(option)
+      )
+        i++;
+    }
+    if (name === "timeout") i++;
+    else while (argv[i]?.includes("=")) i++;
+  }
+  return i;
+}
+
 /** Shell flags such as -m take no message. Stop at the script, since later arguments may be test flags. */
 function shellScript(argv: readonly string[], start: number): number | undefined {
   let command = false;
@@ -75,6 +96,8 @@ export function commandArgs(argv: readonly string[]): string[] {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (/(?:^|\/)(?:ba|da|z|k)?sh$/.test(arg)) {
+      // A real shell owns all positional arguments, including a flag-like $0.
+      if (i === commandIndex(argv)) return args.concat(argv.slice(i));
       const script = shellScript(argv, i);
       if (script !== undefined) {
         args.push(...argv.slice(i, script + 1));

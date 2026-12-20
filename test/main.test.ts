@@ -81,6 +81,8 @@ describe("refused commands", () => {
 
   it("checks the script after shell options even when -m enables job control", () => {
     for (const prefix of [[], ["env"], ["timeout", "20"], ["env", "CI=1", "timeout", "20"]]) {
+      const positional = [...prefix, "bash", "-c", 'eval "$1"', "-t", "pnpm store prune"];
+      expect(refusal(positional, {})).toBeDefined();
       const shell = [...prefix, "bash", "-c", "-m"];
       expect(refusal([...shell, "pnpm store prune"], {})).toBeDefined();
       expect(refusal([...shell, 'vitest -t "mentions pnpm store prune"'], {})).toBeUndefined();
