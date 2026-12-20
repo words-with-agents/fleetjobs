@@ -449,18 +449,21 @@ export function runRemote(run: {
       seconds: (Date.now() - started) / 1000,
       ...(why === undefined ? {} : { why }),
     });
+    const cancelled = () => ({ exit: 130, attempt: attempt(130, "cancelled") });
     say(
       `this runs on ${h.name}, which finishes it first: a mirror of ${mirror.root} with your uncommitted changes, without node_modules, .git and .env files. Files it writes are copied back.`,
     );
     try {
       await transport.sync(h, mirror);
     } catch (error) {
+      if (stopped) return cancelled();
       say(
         `copying the checkout to ${h.name} failed: ${error instanceof Error ? error.message : String(error)}`,
       );
       return { exit: 208, attempt: attempt(208, "copy failed"), rerun: "not started" };
     }
     await writeAtomic(syncFile(store, h.name), String((Date.now() - started) / 1000));
+    if (stopped) return cancelled();
     const ranAt = Date.now();
     void onRun?.(ranAt / 1000);
     let timedOut = false;
@@ -475,10 +478,10 @@ export function runRemote(run: {
     clearTimeout(limit);
     const ran = (Date.now() - ranAt) / 1000;
     await onRun?.(undefined);
-    const rerun = stopped ? undefined : rerunFor(result.started, result.exit);
+    if (stopped) return { ...cancelled(), ran };
+    const rerun = rerunFor(result.started, result.exit);
     if (rerun !== undefined)
       return { exit: result.exit, attempt: attempt(result.exit, rerun), rerun, ran };
-    if (stopped) return { exit: 130, attempt: attempt(130, "cancelled"), ran };
     if (timedOut) {
       say(
         `stopped after ${job.max}s because FLEETJOBS_MAX is ${job.max}s. If it needs longer, rerun with a higher FLEETJOBS_MAX; if it hung, find out why.`,

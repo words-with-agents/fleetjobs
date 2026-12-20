@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { cancel, status, submit, wait } from "../src/index.ts";
 import { callerEnv, eligibility, hostStates, runRemote, type RemoteConfig } from "../src/remote.ts";
 import { JOB_SCHEMA, type Host, type Job, type Mirror, type Transport } from "../src/schema.ts";
@@ -257,6 +257,32 @@ describe("a run on a host", () => {
     await writeFile(join(repo(), "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n# changed\n");
     await runOn(["sh", "-c", "true"]);
     expect(await installs()).toBe(2);
+  });
+
+  it.each(["finishes", "fails"])("honours cancellation before copy-in %s", async (outcome) => {
+    const j = job();
+    const run = vi.fn(async () => ({ started: true, exit: 0 }));
+    const remote = runRemote({
+      store: join(dir, "store"),
+      job: j,
+      host: host(),
+      mirror: mirrorOf(j),
+      transport: {
+        ...localTransport(hosts()),
+        sync: async () => {
+          if (outcome === "fails") throw new Error("copy failed");
+        },
+        run,
+      },
+      out: { stdout: vi.fn(), stderr: vi.fn() },
+      say: vi.fn(),
+    });
+    remote.stop();
+    const result = await remote.done;
+    expect(run).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ exit: 130, attempt: { why: "cancelled" } });
+    expect(result.rerun).toBeUndefined();
+    expect(result.ran).toBeUndefined();
   });
 
   it("stops the job at its time limit", async () => {
