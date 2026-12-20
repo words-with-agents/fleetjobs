@@ -552,6 +552,16 @@ describe("the night queue", () => {
     await expect(decideNight(night(), "nope", "accept")).rejects.toThrow("No night job nope");
   });
 
+  it("shows the last 60 lines even when output ends without a newline", async () => {
+    const id = await addNight(night(), job({}), {});
+    const file = join(night(), id, "out");
+    const lines = [...Array.from({ length: 58 }, (_, i) => String(i)), "", "終".repeat(6000)];
+    for (const ending of ["", "\n"]) {
+      await writeFile(file, `older\n${lines.join("\n")}${ending}`);
+      expect((await showNight(night(), id)).slice(1)).toEqual(lines);
+    }
+  });
+
   it("runs queued and accepted jobs with FLEETJOBS_NIGHT_RUN and the kept environment, and skips the rest", async () => {
     const env = {
       PATH: process.env.PATH,
