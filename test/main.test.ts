@@ -49,6 +49,21 @@ it("replays a log as JSON", async () => {
   expect(JSON.parse(text)).toMatchObject({ schema: "fleetjobs/replay@2", parsed: { jobs: 2 } });
 });
 
+it.each([
+  { bounds: ["--from", "2026-02-29"], code: 2 },
+  { bounds: ["--to", "2026-2-01"], code: 2 },
+  { bounds: ["--from", "2026-12-02", "--to", "2026-12-01"], code: 2 },
+  { bounds: ["--from", "2024-02-29", "--to", "2024-02-29"], code: 0 },
+])("exits $code for replay $bounds", async ({ bounds, code }) => {
+  const log = new URL("fixtures/jobs.jsonl", import.meta.url).pathname;
+  const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  try {
+    expect(await main(["replay", "--log", log, "--json", ...bounds])).toBe(code);
+  } finally {
+    stdout.mockRestore();
+  }
+});
+
 describe("refused commands", () => {
   it.each([
     ["run", ["pnpm", "store", "prune"]],
