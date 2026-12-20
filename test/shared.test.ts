@@ -1,4 +1,5 @@
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readdir,
@@ -339,4 +340,26 @@ describe("queued jobs", () => {
     expect(abandoned(job(), 3599, {})).toBe(false);
     expect(abandoned(job(), 3600, {})).toBe(true);
   });
+
+  it.skipIf(process.getuid?.() === 0)(
+    "keeps a job when it cannot check who is waiting",
+    async () => {
+      process.env.FLEETJOBS_ABANDON = "1";
+      const id = await submit(["true"], { cwd: dir, blocking: true });
+      const folder = join(jobDir(id), "waiters");
+      // The client can add and remove its marker, but the supervisor cannot list the folder.
+      await mkdir(folder, { mode: 0o300 });
+      try {
+        const following = wait(id);
+        await sleep(2200);
+        await config({ heavy: 2 });
+        expect(await following).toBe(0);
+        const stderr = await readFile(join(jobDir(id), "stderr"), "utf8");
+        expect(stderr.match(/EACCES/g)).toHaveLength(1);
+      } finally {
+        await chmod(folder, 0o700);
+      }
+    },
+    15_000,
+  );
 });

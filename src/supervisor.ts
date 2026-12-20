@@ -237,10 +237,22 @@ async function takeSlot(): Promise<boolean> {
     return true;
   }
   let announced = false;
+  let warnedWaiter = false;
   let watchedAt = now();
   for (;;) {
     if (cancelled) return false;
-    if (await watched(job.id)) watchedAt = now();
+    const waiting = await watched(job.id).catch((error: unknown) => {
+      // Only count time we know the job spent without a waiter.
+      if (!warnedWaiter) {
+        const code = errorCode(error);
+        say(
+          `cannot check who is waiting for job ${job.id} (${typeof code === "string" ? code : "read failed"}), keeping it in the queue.`,
+        );
+        warnedWaiter = true;
+      }
+      return true;
+    });
+    if (waiting) watchedAt = now();
     else if (abandoned(job, now() - watchedAt, process.env)) {
       say(
         `nobody waited for this job in ${Math.round((now() - watchedAt) / 60)} minutes, so it left the queue (exit ${ABANDONED}). Run it again if you still need it.`,
