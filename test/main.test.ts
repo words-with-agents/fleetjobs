@@ -101,7 +101,15 @@ describe("refused commands", () => {
     }
     for (const prefix of [
       ["nice", "bash", "-t"],
+      ["unshare", "-u", "bash"],
+      ["env", "-u", "test", "unshare", "-C", "bash"],
       ["pnpm", "--filter", "./packages/jest", "exec", "bash"],
+      ["pnpm", "--reporter", "silent", "--filter", "test", "exec", "bash"],
+      ["pnpm", "--workspace-concurrency", "2", "--filter-prod", "test", "exec", "bash"],
+      ["pnpm", "--store-dir", "foo", "-F", "test", "exec", "bash"],
+      ["pnpm", "recursive", "-F", "test", "exec", "bash"],
+      ["pnpm", "--dir", "./packages/jest", "exec", "bash"],
+      ["pnpm", "--filter-prod", "mocha", "exec", "bash"],
       ["pnpm", "-F", "mocha", "exec", "bash"],
     ])
       expect(
@@ -129,7 +137,11 @@ describe("refused commands", () => {
     expect(
       refusal(["mocha", "test/bash", "test/api", "--grep", "mentions pnpm store prune"], {}),
     ).toBeUndefined();
+    expect(
+      refusal(["pnpm", "-C", "test/bash", "exec", "jest", "-t", "mentions pnpm store prune"], {}),
+    ).toBeUndefined();
     expect(refusal(["vitest", "-t", "refuses pnpm store prune"], {})).toBeUndefined();
+    expect(refusal(["env", "-u", "bash", "jest", "-t", "pnpm store prune"], {})).toBeUndefined();
     expect(refusal(["vitest", "--testNamePattern=refuses pnpm store prune"], {})).toBeUndefined();
   });
 
