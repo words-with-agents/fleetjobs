@@ -205,6 +205,11 @@ describe("queued jobs", () => {
     expect(await read("stderr")).toContain("run outside the queue");
   }, 10_000);
 
+  it("resolves a relative working directory once, before starting the supervisor", async () => {
+    const id = await submit(["test", "-f", "settle.ts"], { cwd: "test", lane: "light" });
+    expect(await wait(id)).toBe(0);
+  }, 10_000);
+
   it("names the job in the line it prints while it waits", async () => {
     const id = await submit(["sh", "-c", "exit 0"], { cwd: dir });
     await sleep(1500);

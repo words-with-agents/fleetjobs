@@ -2,7 +2,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, openSync } from "node:fs";
 import { mkdir, open } from "node:fs/promises";
-import { dirname, extname, join } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 import type { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -64,7 +64,7 @@ export async function submitJob(
   argv: string[],
   options: SubmitOptions = {},
 ): Promise<{ job: Job; followed: boolean }> {
-  const cwd = options.cwd ?? process.cwd();
+  const cwd = resolve(options.cwd ?? process.cwd());
   const lane = options.lane ?? "heavy";
   const key = jobKey(cwd, argv);
   const env = process.env;
