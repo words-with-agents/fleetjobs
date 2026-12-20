@@ -94,6 +94,12 @@ describe("refused commands", () => {
 
   it("does not mistake a test name for a store command", () => {
     expect(refusal(["vitest", "test/bash", "-t", "mentions pnpm store prune"], {})).toBeUndefined();
+    expect(
+      refusal(
+        ["vitest", "test/bash", "-c", "vitest.config.ts", "-t", "mentions pnpm store prune"],
+        {},
+      ),
+    ).toBeUndefined();
     expect(refusal(["vitest", "-t", "refuses pnpm store prune"], {})).toBeUndefined();
     expect(refusal(["vitest", "--testNamePattern=refuses pnpm store prune"], {})).toBeUndefined();
   });

@@ -331,6 +331,7 @@ describe("the scheduler's inputs", () => {
     expect(isServer(["node", "node_modules/.bin/vite", "preview"])).toBe(true);
     expect(isServer(["pnpm", "build"])).toBe(false);
     expect(isServer(["vitest", "run", "-t", "dev handler"])).toBe(false);
+    expect(isServer(["vitest", "test/bash", "-c", "vitest.config.ts", "-t", "dev"])).toBe(false);
     expect(isServer(["git", "commit", "-m", "start"])).toBe(false);
     expect(isServer(["vitest", "--testNamePattern=routes/preview"])).toBe(false);
     expect(isServer(["vitest", "-t", "-g", "--watch"])).toBe(true);
