@@ -26,6 +26,9 @@ const SSH_OPTIONS = [
   "ServerAliveCountMax=4",
 ];
 
+// Whole-second comparisons miss same-size edits between runs, in either direction.
+const RSYNC_COPY = ["-a", "--modify-window=-1"];
+
 /**
  * Left out of the mirror: what an install makes, git metadata, secrets, caches and build output
  * the job makes again. dist and .nuxt go along, because a typecheck or test may read them.
@@ -164,7 +167,7 @@ function scriptTransport(reach: Reach): Transport {
       const rsync = spawn(
         "rsync",
         [
-          "-a",
+          ...RSYNC_COPY,
           "--delete",
           "--max-size=50m",
           ...target.options,
@@ -220,7 +223,7 @@ function scriptTransport(reach: Reach): Transport {
       const source = await reach.mirror(h, m.root);
       const rsync = spawn(
         "rsync",
-        ["-a", "--files-from=-", ...source.options, source.path, `${m.root}/`],
+        [...RSYNC_COPY, "--files-from=-", ...source.options, source.path, `${m.root}/`],
         { stdio: ["pipe", "pipe", "pipe"] },
       );
       rsync.stdin!.end(list.map(({ path }) => `${path}\n`).join(""));

@@ -15,7 +15,7 @@ Install [`fj`](/guide/installation), `ssh` and `rsync` locally. SSH has 4 second
 | --- | --- |
 | SSH server | Accepts your key without a password prompt |
 | `node` | 22.20 or later, to run the host script |
-| `rsync` | Copies the checkout in and written files back |
+| `rsync` | 3.1.3 or later on both machines to detect edits within a second |
 | `bwrap` | Required over SSH; mounts the host's copy of the checkout (its mirror) at the checkout's own path |
 | `git` and project tools | Package manager and build or test tools your jobs invoke |
 
