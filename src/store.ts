@@ -98,7 +98,7 @@ export function parseJob(text: string): Job {
   return value as Job;
 }
 
-const errorCode = (error: unknown): unknown =>
+export const errorCode = (error: unknown): unknown =>
   typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
 
 /** Another process can remove the file between reads. Other failures must reach the caller. */
@@ -278,7 +278,8 @@ export async function loggedSince(
 
 async function readLog(file: string, since: number): Promise<Job[]> {
   // No log yet until the first job ends.
-  const text = await readFile(file, "utf8").catch(() => "");
+  const text = await readIfPresent(file);
+  if (text === undefined) return [];
   return text
     .split("\n")
     .flatMap((line) => {

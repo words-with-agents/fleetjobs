@@ -29,6 +29,19 @@ it("reports a line that holds no final job", () => {
   expect(parseJobs("", "x").jobs).toEqual([]);
 });
 
+it("reports a log folder it cannot list but allows a missing one", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "fleetjobs-log-"));
+  vi.stubEnv("FLEETJOBS_DIR", dir);
+  try {
+    expect(defaultLogFiles()).toEqual([]);
+    await copyFile(fixture("jobs.jsonl"), join(dir, "log"));
+    expect(defaultLogFiles).toThrow(expect.objectContaining({ code: "ENOTDIR" }));
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 it("selects only the current and rolled job logs for replay by default", async () => {
   const dir = await mkdtemp(join(tmpdir(), "fleetjobs-log-"));
   vi.stubEnv("FLEETJOBS_DIR", dir);
