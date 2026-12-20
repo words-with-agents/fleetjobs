@@ -62,7 +62,7 @@ let waited = false;
 const now = (): number => Date.now() / 1000;
 const machine = systemMachine(storeDir());
 const say = (line: string): void => void process.stderr.write(`fleetjobs: ${line}\n`);
-/** The config files' parse errors, rendered once when the job ends. */
+/** Config warnings are rendered once when the job ends. */
 const out = createOut({ tool: "fleetjobs", stderrOnly: true });
 let warned = false;
 const warn = (message: string): void => {
