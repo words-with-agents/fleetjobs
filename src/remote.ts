@@ -74,10 +74,13 @@ export function commandArgs(argv: readonly string[]): string[] {
 
 /** A shell command such as `sh -c "vitest -t deploy"` can contain its own flags. */
 export function words(argv: readonly string[]): string[] {
-  const all = commandArgs(argv)
+  // Keep quoted and escaped fragments together until the shell flags have consumed their values.
+  const tokens = commandArgs(argv).flatMap(
+    (arg) => arg.match(/(?:[^\s'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+/g) ?? [],
+  );
+  return commandArgs(tokens)
     .flatMap((arg) => arg.split(/\s+/))
-    .filter(Boolean);
-  return commandArgs(all).map((word) => word.slice(word.lastIndexOf("/") + 1));
+    .map((word) => word.slice(word.lastIndexOf("/") + 1));
 }
 
 function offloadable(argv: readonly string[]): boolean {
