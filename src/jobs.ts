@@ -177,7 +177,7 @@ export async function listJobs(): Promise<Job[]> {
   await ensureStore();
   // Hold the lock across both reads so a job cannot move between them.
   const jobs = await withLock(async () => [
-    ...(await loggedSince(Date.now() / 1000 - RECENT_SECONDS)),
+    ...(await loggedSince(Date.now() / 1000 - RECENT_SECONDS, "all")),
     ...(await liveJobs()),
   ]);
   return jobs.sort((a, b) => a.submittedAt - b.submittedAt);

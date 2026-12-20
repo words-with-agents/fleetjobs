@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { listJobs } from "../src/jobs.ts";
 import { JOB_SCHEMA, type Job } from "../src/schema.ts";
-import { endJob, ensureStore, jobDir, self, setKey, writeJob } from "../src/store.ts";
+import { endJob, ensureStore, jobDir, loggedSince, self, setKey, writeJob } from "../src/store.ts";
 
 let after: ((op: string, path: string) => Promise<void>) | undefined;
 
@@ -79,6 +79,31 @@ describe("status while a job ends", () => {
     expect(ended).toBe(true);
     expect(first.map((j) => j.state)).toEqual(["running"]);
     expect((await listJobs()).map((j) => j.state)).toEqual(["done"]);
+  });
+
+  it("keeps recent jobs across log rotations and filters older records in the same file", async () => {
+    const job = await running();
+    const now = Date.now() / 1000;
+    const log = join(dir, "log/jobs.jsonl");
+    const line = (id: string, age: number) =>
+      JSON.stringify({
+        ...job,
+        id,
+        state: "done",
+        submittedAt: now - age - 1,
+        endedAt: now - age,
+        exit: 0,
+      });
+    await fs.writeFile(
+      `${log}.${Math.floor(now - 30)}-1`,
+      [line("old", 700), line("first", 60)].join("\n"),
+    );
+    await fs.writeFile(`${log}.${Math.floor(now)}-2`, line("second", 20));
+    await fs.writeFile(`${log}.bak`, line("backup", 5));
+    await endJob({ ...job, state: "done", endedAt: now, exit: 0 });
+
+    expect((await listJobs()).map((j) => j.id)).toEqual(["first", "second", job.id]);
+    expect((await loggedSince(0)).map((j) => j.id)).toEqual([job.id]);
   });
 
   it("publishes the final record, the key's removal and the log line while it holds the lock", async () => {
