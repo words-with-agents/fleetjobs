@@ -112,6 +112,35 @@ async function runOn(
 describe("a run on a host", () => {
   beforeEach(() => mkdir(join(dir, "store", "hosts"), { recursive: true }));
 
+  it("sends a same-size edit made half a second after the previous sync", async () => {
+    const file = join(repo(), "src", "a.txt");
+    const stamp = 1_700_000_000;
+    await utimes(file, stamp, stamp);
+    await localTransport(hosts()).sync(host(), mirrorOf(job()));
+    await writeFile(file, "edited\n");
+    await utimes(file, stamp + 0.5, stamp + 0.5);
+    const result = await runOn(["cat", "src/a.txt"]);
+    expect(result.stdout).toBe("edited\n");
+  });
+
+  it("brings back same-size output rewritten within the same second", async () => {
+    const file = join(repo(), "out", "a.txt");
+    const stamp = Math.floor(Date.now() / 1000) + 60;
+    await mkdir(dirname(file));
+    await writeFile(file, "old");
+    await utimes(file, stamp, stamp);
+    const result = await runOn([
+      "node",
+      "-e",
+      `const fs = require("node:fs");
+       fs.mkdirSync("out");
+       fs.writeFileSync("out/a.txt", "new");
+       fs.utimesSync("out/a.txt", ${stamp}, ${stamp + 0.5});`,
+    ]);
+    expect(result.exit).toBe(0);
+    expect(await readFile(file, "utf8")).toBe("new");
+  });
+
   it("runs the job on the mirror and brings back the files it wrote, checksums matching", async () => {
     const result = await runOn([
       "sh",
