@@ -85,6 +85,8 @@ describe("refused commands", () => {
       ["env"],
       ["nice"],
       ["env", "-C", "test"],
+      ["env", "-u", "test"],
+      ["env", "--unset", "test"],
       ["env", "TEST_DIR=/project/test"],
       ["pnpm", "exec"],
       ["timeout", "20"],

@@ -55,6 +55,7 @@ const LOCAL_WORDS =
 /** Builds, tests, typechecks and lint read the checkout and report, so a mirror serves them. */
 const REMOTE_WORDS =
   /^(tsc|vue-tsc|tsgo|typecheck|type-check|typecheck:.*|vitest|test|test:.*|lint|lint:.*|eslint|oxlint|biome|knip|build|build:.*|pack|generate|check|check:.*|--noEmit|.*#(build|test|typecheck|lint|check)|.*typecheck.*\.(mjs|js|ts))$/;
+const WRAPPER_OPTIONS = new Set(["-C", "--chdir", "-u", "--unset"]);
 const VALUE_FLAGS = new Set(["-t", "--testNamePattern", "-g", "--grep", "-m", "--message"]);
 
 /** Drop each test name or message before splitting its words could change placement. */
@@ -68,9 +69,8 @@ export function commandArgs(argv: readonly string[]): string[] {
       /(?:^|\/)(?:ba|da|z|k)?sh$/.test(arg) &&
       !args.some(
         (word, at) =>
-          /^(?:test|commit|(?:[^=]*\/)?vitest(?:\.mjs)?)$/.test(word) &&
-          args[at - 1] !== "-C" &&
-          args[at - 1] !== "--chdir",
+          /^(?:test(?::.*)?|commit|(?:[^=]*\/)?vitest(?:\.mjs)?)$/.test(word) &&
+          !WRAPPER_OPTIONS.has(args[at - 1] ?? ""),
       )
     )
       return args.concat(argv.slice(i));

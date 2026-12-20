@@ -336,6 +336,7 @@ describe("the scheduler's inputs", () => {
     for (const runner of [["vitest"], ["pnpm", "exec", "--", "vitest"], ["vp", "test"]])
       expect(isServer([...runner, "test/bash", "-c", "vitest.config.ts", "-t", "dev"])).toBe(false);
     expect(isServer(["pnpm", "-r", "test", "test/bash", "-t", "dev"])).toBe(false);
+    expect(isServer(["pnpm", "test:unit", "test/bash", "-t", "dev"])).toBe(false);
     expect(isServer(["git", "commit", "-m", "start"])).toBe(false);
     expect(isServer(["git", "commit", "test/bash", "-m", "start"])).toBe(false);
     expect(isServer(["vitest", "--testNamePattern=routes/preview"])).toBe(false);
