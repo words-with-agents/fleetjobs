@@ -314,6 +314,21 @@ describe("the scheduler's inputs", () => {
     expect(classify(job({ key: "k2" }), logged)).toEqual({ class: "long", estimate: 1200 });
   });
 
+  it("estimates from the last five matching runs that actually started", () => {
+    const logged = [
+      ...[900, 900, 900, 1, 2, 3, 4, 5].map((s) => done({}, s)),
+      done({ key: "another" }, 1000),
+      done({ attempts: [] }, 0),
+    ];
+    expect(classify(job(), logged)).toEqual({ class: "short", estimate: 3 });
+  });
+
+  it("keeps spaces inside arguments when matching a command's history", () => {
+    const logged = [done({ key: "old", argv: ["node", "build project.mjs"] }, 1500)];
+    const next = job({ argv: ["node", "build", "project.mjs"], max: 1200 });
+    expect(classify(next, logged)).toEqual({ class: "normal" });
+  });
+
   it("takes the history of the same first three words, or a raised limit, for a long job", () => {
     const logged = [done({ key: "old", argv: ["pnpm", "run", "audit", "--config", "a"] }, 1500)];
     const next = job({ key: "new", argv: ["pnpm", "run", "audit", "--config", "b"] });

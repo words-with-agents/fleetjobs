@@ -156,21 +156,16 @@ export function admit(
 
 // --- classes and fair-share usage from the log ---
 
-const median = (values: number[]): number | undefined => {
-  const sorted = values.toSorted((a, b) => a - b);
-  return sorted.length === 0 ? undefined : sorted[Math.floor((sorted.length + 1) / 2) - 1];
-};
-
-const ran = (job: Job): number => job.attempts.reduce((sum, a) => sum + a.seconds, 0);
-
 /** The median of the last five runs among `logged` that `match`. */
 function recent(logged: Job[], match: (job: Job) => boolean): number | undefined {
-  return median(
-    logged
-      .filter((j) => j.exit !== undefined && j.attempts.length > 0 && match(j))
-      .slice(-5)
-      .map(ran),
-  );
+  const times: number[] = [];
+  for (let i = logged.length - 1; i >= 0 && times.length < 5; i--) {
+    const job = logged[i]!;
+    if (job.exit === undefined || !job.attempts.length || !match(job)) continue;
+    times.push(job.attempts.reduce((sum, a) => sum + a.seconds, 0));
+  }
+  times.sort((a, b) => a - b);
+  return times.length === 0 ? undefined : times[Math.floor((times.length - 1) / 2)];
 }
 
 /**
@@ -185,8 +180,14 @@ export function classify(job: Job, logged: Job[]): Pick<Job, "class" | "estimate
     return { class: "normal", ...(estimate === undefined ? {} : { estimate }) };
   if (estimate !== undefined)
     return { class: estimate >= LONG_AFTER ? "long" : "normal", estimate };
-  const words = job.argv.slice(0, 3).join(" ");
-  const family = recent(logged, (j) => j.cwd === job.cwd && j.argv.slice(0, 3).join(" ") === words);
+  const family = recent(
+    logged,
+    (j) =>
+      j.cwd === job.cwd &&
+      j.argv[0] === job.argv[0] &&
+      j.argv[1] === job.argv[1] &&
+      j.argv[2] === job.argv[2],
+  );
   const long = family === undefined ? job.max === 0 || job.max > 1200 : family >= LONG_AFTER;
   return { class: long ? "long" : "normal" };
 }
