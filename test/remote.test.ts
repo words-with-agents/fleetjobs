@@ -141,6 +141,18 @@ describe("a run on a host", () => {
     expect(await readFile(file, "utf8")).toBe("new");
   });
 
+  it("brings back names containing line breaks or starting with rsync comment markers", async () => {
+    const names = ["#report", ";summary", "two\nlines", "café\rdata"];
+    const result = await runOn([
+      "node",
+      "-e",
+      'for (const name of process.argv.slice(1)) require("node:fs").writeFileSync(name, name)',
+      ...names,
+    ]);
+    expect(result.exit).toBe(0);
+    for (const name of names) expect(await readFile(join(repo(), name), "utf8")).toBe(name);
+  });
+
   it("runs the job on the mirror and brings back the files it wrote, checksums matching", async () => {
     const result = await runOn([
       "sh",
@@ -155,7 +167,7 @@ describe("a run on a host", () => {
     expect(result.attempt).toMatchObject({ where: "h1", exit: 0 });
     const mirrored = join(hosts(), "h1", "overflow", `mirror${repo()}`);
     expect(await readFile(join(mirrored, ".fleetjobs-changed"), "utf8")).toMatch(
-      /^[0-9a-f]{64} {2}out\/b\.txt\n$/,
+      /^[0-9a-f]{64} {2}out\/b\.txt\0$/,
     );
   });
 
@@ -231,6 +243,25 @@ describe("a run on a host", () => {
     const result = await runOn(["sh", "-c", "ls -a; test -e out || echo no out"]);
     expect(result.stdout).not.toContain(".git\n");
     expect(result.stdout).toContain("no out");
+  });
+
+  it("treats ignored names as literal paths, including line breaks and pattern characters", async () => {
+    const ignored = ["private\na.txt", "private\\name", "private]", "private[?*\\]"];
+    for (const name of ignored) await writeFile(join(repo(), name), "ignored");
+    const transport = localTransport(hosts());
+    await transport.sync(host(), mirrorOf(job()));
+    const mirror = join(hosts(), "h1", "overflow", `mirror${repo()}`);
+    for (const name of ignored) expect(existsSync(join(mirror, name))).toBe(true);
+    const caches = ["node_modules", ".cache"];
+    for (const folder of caches) {
+      await mkdir(join(mirror, folder));
+      await writeFile(join(mirror, folder, "keep"), "cached");
+    }
+    await writeFile(join(repo(), ".gitignore"), "private*\n");
+    await transport.sync(host(), mirrorOf(job()));
+    for (const name of ignored) expect(existsSync(join(mirror, name))).toBe(false);
+    for (const folder of caches) expect(existsSync(join(mirror, folder, "keep"))).toBe(true);
+    expect(existsSync(join(mirror, "src", "a.txt"))).toBe(true);
   });
 
   it("runs the job with the caller's variables over the host's own", async () => {

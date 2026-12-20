@@ -27,7 +27,7 @@ const SSH_OPTIONS = [
 ];
 
 // Whole-second comparisons miss same-size edits between runs, in either direction.
-const RSYNC_COPY = ["-a", "--modify-window=-1"];
+const RSYNC_COPY = ["-a", "--modify-window=-1", "--from0"];
 
 /**
  * Left out of the mirror: what an install makes, git metadata, secrets, caches and build output
@@ -45,7 +45,8 @@ const RSYNC_FILTERS = [
   "--include=.nuxt/",
   // Git decides what else is ignored, from the list passed on stdin. rsync's own ':- .gitignore'
   // filter has no '!' negation, which once left a tracked symlink dangling on the mirror.
-  "--exclude-from=-",
+  // Hide these paths only on the sender so --delete removes stale copies on a reused mirror.
+  "--filter=merge,-s -",
   "--exclude=.output/",
   "--exclude=.wrangler/",
   "--exclude=.data/",
@@ -161,8 +162,9 @@ function scriptTransport(reach: Reach): Transport {
       const excludes = ignored
         .split("\0")
         .filter((path) => path !== "" && !/(^|\/)(dist|\.nuxt)\/$/.test(path))
-        .map((path) => `/${path.replace(/[[\]*?\\]/g, "\\$&")}`)
-        .join("\n");
+        // rsync reads backslashes literally unless the pattern contains a wildcard.
+        .map((path) => `/${/[[*?]/.test(path) ? path.replace(/[[*?\\]/g, "\\$&") : path}`)
+        .join("\0");
       const target = await reach.mirror(h, m.root);
       const rsync = spawn(
         "rsync",
@@ -216,7 +218,7 @@ function scriptTransport(reach: Reach): Transport {
 
     async fetch(h, m) {
       const list = (await call(h, ["changed", m.root]))
-        .split("\n")
+        .split("\0")
         .filter((line) => line !== "")
         .map((line) => ({ sum: line.slice(0, 64), path: line.slice(66) }));
       if (list.length === 0) return { ok: true, files: 0 };
@@ -226,13 +228,15 @@ function scriptTransport(reach: Reach): Transport {
         [...RSYNC_COPY, "--files-from=-", ...source.options, source.path, `${m.root}/`],
         { stdio: ["pipe", "pipe", "pipe"] },
       );
-      rsync.stdin!.end(list.map(({ path }) => `${path}\n`).join(""));
+      // rsync treats a leading # or ; as a comment even with --from0.
+      rsync.stdin!.end(list.map(({ path }) => `./${path}\0`).join(""));
       const { code } = await collect(rsync);
       const files = list.length;
       if (code !== 0) return { ok: false, files };
       // Build output can exceed both the open-file limit and the supervisor's memory.
       const buffer = Buffer.alloc(256 * 1024);
       for (const { sum, path } of list) {
+        // A missing or unreadable file counts as a failed copy.
         const actual = await checksum(join(m.root, path), buffer).catch(() => undefined);
         if (actual !== sum) return { ok: false, files };
       }
@@ -267,8 +271,8 @@ export function probeAnswer(value: unknown): { free: number; busy?: string } | u
 function collect(child: ChildProcess): Promise<{ code: number; stdout: string; stderr: string }> {
   let stdout = "";
   let stderr = "";
-  child.stdout!.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
-  child.stderr!.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+  child.stdout!.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+  child.stderr!.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
   return new Promise((resolve) => {
     child.on("error", (error) => resolve({ code: 127, stdout, stderr: error.message }));
     child.on("close", (code) => resolve({ code: code ?? 137, stdout, stderr }));
