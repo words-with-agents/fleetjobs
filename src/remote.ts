@@ -74,11 +74,10 @@ export function commandArgs(argv: readonly string[]): string[] {
 
 /** A shell command such as `sh -c "vitest -t deploy"` can contain its own flags. */
 export function words(argv: readonly string[]): string[] {
-  // Keep quoted and escaped fragments together until the shell flags have consumed their values.
-  const tokens = commandArgs(argv).flatMap(
-    (arg) => arg.match(/(?:[^\s'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+/g) ?? [],
-  );
-  return commandArgs(tokens)
+  // Shell options such as bash -m take no message. Only filter flags within each script.
+  const args = /(?:^|\/)(?:ba|da|z|k)?sh$/.test(argv[0] ?? "") ? argv : commandArgs(argv);
+  return args
+    .flatMap((arg) => commandArgs(arg.match(/(?:[^\s'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+/g) ?? []))
     .flatMap((arg) => arg.split(/\s+/))
     .map((word) => word.slice(word.lastIndexOf("/") + 1));
 }

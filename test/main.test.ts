@@ -79,6 +79,14 @@ describe("refused commands", () => {
     }
   });
 
+  it("checks the script after shell options even when -m enables job control", () => {
+    expect(refusal(["bash", "-c", "-m", "pnpm store prune"], {})).toBeDefined();
+    expect(refusal(["/bin/bash", "-m", "-lc", "pnpm store prune"], {})).toBeDefined();
+    expect(
+      refusal(["bash", "-c", "-m", 'vitest -t "mentions pnpm store prune"'], {}),
+    ).toBeUndefined();
+  });
+
   it("does not mistake a test name for a store command", () => {
     expect(refusal(["vitest", "-t", "refuses pnpm store prune"], {})).toBeUndefined();
     expect(refusal(["vitest", "--testNamePattern=refuses pnpm store prune"], {})).toBeUndefined();
