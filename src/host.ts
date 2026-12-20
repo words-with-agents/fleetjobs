@@ -45,6 +45,7 @@ const mirrors = join(base, "mirror");
 const USED = ".fleetjobs-mirror-used";
 /** Matches what a mirror lacks: .git, and the caller's own /tmp files. */
 const ENVIRONMENT_ERROR = /not a git repository|\/tmp\/claude-\d+\//;
+const TAIL_LENGTH = 1_000_000;
 const KILL_AFTER_MS = 30_000;
 
 // `node host.ts <mode> ...` and `node -e <code> host <mode> ...` both leave the mode at argv[2].
@@ -432,10 +433,12 @@ async function run(a: RunArgs): Promise<number> {
   });
   let tail = "";
   const keep = (chunk: Buffer): void => {
-    tail = (tail + chunk.toString()).slice(-1_000_000);
+    // Trimming every chunk would copy the whole window for each write.
+    tail += chunk.toString();
+    if (tail.length >= 2 * TAIL_LENGTH) tail = tail.slice(-TAIL_LENGTH);
   };
-  child.stdout.on("data", (chunk: Buffer) => (keep(chunk), process.stdout.write(chunk)));
-  child.stderr.on("data", (chunk: Buffer) => (keep(chunk), process.stderr.write(chunk)));
+  child.stdout.on("data", keep).pipe(process.stdout);
+  child.stderr.on("data", keep).pipe(process.stderr);
   // The caller keeps stdin open while it waits; end of input means it went away or gave up.
   const stop = (): void => {
     signalGroup(child.pid!, "SIGTERM");
@@ -449,10 +452,11 @@ async function run(a: RunArgs): Promise<number> {
     });
     child.on("close", (status, signal) => resolve(status ?? 128 + (signal === "SIGKILL" ? 9 : 15)));
   });
-  process.stdin.off("end", stop).pause();
+  // The caller keeps stdin open until we exit. Let the output pipes drain before then.
+  process.stdin.off("end", stop).destroy();
 
   writeFileSync(join(mirror, ".fleetjobs-changed"), changedSince(mirror, started));
-  if (code !== 0 && ENVIRONMENT_ERROR.test(tail)) {
+  if (code !== 0 && ENVIRONMENT_ERROR.test(tail.slice(-TAIL_LENGTH))) {
     process.stderr.write(
       "fleetjobs: the job needs git metadata or local /tmp files that the mirror lacks; running it locally instead\n",
     );
@@ -547,19 +551,16 @@ if (mode === "probe") {
       (pair): pair is [string, string] => typeof pair[1] === "string",
     ),
   );
-  // stdin stays open while the caller waits, so the process ends here and not when it closes.
-  process.exit(
-    await run({
-      slots: Number(slots),
-      root: root!,
-      rel: rel!,
-      lockHash: lockHash!,
-      install: install === "" ? [] : install!.split(" "),
-      wrap: wrap === "bwrap",
-      argv,
-      env,
-    }),
-  );
+  process.exitCode = await run({
+    slots: Number(slots),
+    root: root!,
+    rel: rel!,
+    lockHash: lockHash!,
+    install: install === "" ? [] : install!.split(" "),
+    wrap: wrap === "bwrap",
+    argv,
+    env,
+  });
 } else if (mode === "changed") {
   const file = join(base, `mirror${args[0]}`, ".fleetjobs-changed");
   process.stdout.write(existsSync(file) ? readFileSync(file, "utf8") : "");
