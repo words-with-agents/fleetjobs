@@ -57,12 +57,27 @@ const REMOTE_WORDS =
   /^(tsc|vue-tsc|tsgo|typecheck|type-check|typecheck:.*|vitest|test|test:.*|lint|lint:.*|eslint|oxlint|biome|knip|build|build:.*|pack|generate|check|check:.*|--noEmit|.*#(build|test|typecheck|lint|check)|.*typecheck.*\.(mjs|js|ts))$/;
 const VALUE_FLAGS = new Set(["-t", "--testNamePattern", "-g", "--grep", "-m", "--message"]);
 
-/** The command's words, `sh -c` strings split too, without test names and messages. */
+/** Drop each test name or message before splitting its words could change placement. */
+export function commandArgs(argv: readonly string[]): string[] {
+  const args: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (VALUE_FLAGS.has(arg)) {
+      i++;
+      continue;
+    }
+    const equals = arg.indexOf("=");
+    if (equals < 0 || !VALUE_FLAGS.has(arg.slice(0, equals))) args.push(arg);
+  }
+  return args;
+}
+
+/** A shell command such as `sh -c "vitest -t deploy"` can contain its own flags. */
 export function words(argv: readonly string[]): string[] {
-  const all = argv.flatMap((arg) => arg.split(/\s+/)).filter((word) => word !== "");
-  return all
-    .filter((word, i) => !VALUE_FLAGS.has(word) && !(i > 0 && VALUE_FLAGS.has(all[i - 1]!)))
-    .map((word) => word.slice(word.lastIndexOf("/") + 1));
+  const all = commandArgs(argv)
+    .flatMap((arg) => arg.split(/\s+/))
+    .filter(Boolean);
+  return commandArgs(all).map((word) => word.slice(word.lastIndexOf("/") + 1));
 }
 
 function offloadable(argv: readonly string[]): boolean {

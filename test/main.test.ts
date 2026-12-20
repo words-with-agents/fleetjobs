@@ -79,6 +79,11 @@ describe("refused commands", () => {
     }
   });
 
+  it("does not mistake a test name for a store command", () => {
+    expect(refusal(["vitest", "-t", "refuses pnpm store prune"], {})).toBeUndefined();
+    expect(refusal(["vitest", "--testNamePattern=refuses pnpm store prune"], {})).toBeUndefined();
+  });
+
   it("lets the maintenance timer through", () => {
     expect(refusal(["pnpm", "store", "prune"], { FLEETJOBS_MAINTENANCE: "1" })).toBeUndefined();
     expect(refusal(["pnpm", "store", "status"], {})).toBeUndefined();

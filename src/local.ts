@@ -10,7 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { detectHost } from "whohosts";
 import { allHosts } from "whohosts/adapters";
 import type { Job, QueueState } from "./schema.ts";
-import { words } from "./remote.ts";
+import { commandArgs, words } from "./remote.ts";
 import { addNight } from "./night.ts";
 import { configFile, readConfig } from "./store.ts";
 import { readPressure } from "./pressure.ts";
@@ -210,17 +210,10 @@ export function usageFrom(logged: Job[], now: number): Record<string, number> {
 // --- dev servers and watchers ---
 
 const SERVER_WORDS = /^(dev|serve|preview|start|watch|--watch|dev:.*|serve:.*|preview:.*)$/;
-/** Flags whose value is a test name or a message, not a command word. */
-const VALUE_FLAGS = new Set(["-t", "--testNamePattern", "-g", "--grep", "-m", "--message"]);
 
 /** Dev servers and watchers hold memory, not CPU, and would keep a slot for their whole life. */
 export function isServer(argv: readonly string[]): boolean {
-  return argv.some(
-    (word, i) =>
-      !(i > 0 && VALUE_FLAGS.has(argv[i - 1]!)) &&
-      !VALUE_FLAGS.has(word) &&
-      SERVER_WORDS.test(word.slice(word.lastIndexOf("/") + 1)),
-  );
+  return commandArgs(argv).some((word) => SERVER_WORDS.test(word.slice(word.lastIndexOf("/") + 1)));
 }
 
 // --- commands fleetjobs refuses ---
