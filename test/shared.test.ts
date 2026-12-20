@@ -322,9 +322,9 @@ describe("queued jobs", () => {
   it("leaves the queue with exit 75 when nobody waits for it, and not while someone does", async () => {
     process.env.FLEETJOBS_ABANDON = "1";
     const watched = await submit(["sh", "-c", "exit 0", "a"], { cwd: dir, blocking: true });
+    const following = wait(watched);
     const dropped = await submit(["sh", "-c", "exit 0", "b"], { cwd: dir, blocking: true });
     const submitted = await submit(["sh", "-c", "exit 0", "c"], { cwd: dir });
-    const following = wait(watched);
     await sleep(2500);
     const states = Object.fromEntries((await status()).map((j) => [j.id, j.state]));
     expect(states).toMatchObject({ [watched]: "queued", [dropped]: "done", [submitted]: "queued" });
