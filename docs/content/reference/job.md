@@ -86,4 +86,4 @@ The store lives at `$FLEETJOBS_DIR` (default `~/.local/state/fleetjobs`).
 | `hosts/<name>.json` | Last host probe |
 | `trust.json` | The [trust table](/guide/trust) |
 | `night/<id>/` | [Night queue](/guide/night) `entry.json` and `out`; deleted 14 days after last change on `fj night run` |
-| `log/jobs.jsonl` | Finished jobs (`fj status` reads only the current file); rolls at 2 MB to `jobs.jsonl.<epoch>-<pid>`, deleted after 30 days on roll |
+| `log/jobs.jsonl` | Finished jobs; rolls at 2 MB to `jobs.jsonl.<epoch>-<pid>`, deleted after 30 days on roll |

@@ -62,7 +62,7 @@ const report = replay(readLogs(defaultLogFiles()), {
 | `localPressure(proc)` | Reads `/proc/pressure` under `proc`; returns `{ cpuSome, ioFull, memoryFull }`, each a percentage or `null` (gates treat `null` as `100`) |
 | `SLOTS`, `HALF_LIFE` | Local slot names and usage half-life (`1800` s) |
 | `replay(logs, options?)` | Simulates `schedule()` over `Logs`; returns `ReplayReport` (`fleetjobs/replay@2`) |
-| `readLogs(files)`, `defaultLogFiles()` | Read logs and list store `log/jobs.jsonl*` (`Logs`: `jobs` in epoch s with `slot` as local slot, `remote-<host>`, `slotless`, or `none`; `unparsed` `{ file, line, text }[]`) |
+| `readLogs(files)`, `defaultLogFiles()` | Read logs and list the current and rolled job logs (`Logs`: `jobs` in epoch s with `slot` as local slot, `remote-<host>`, `slotless`, or `none`; `unparsed` `{ file, line, text }[]`) |
 | `parseJobs(text, file, logs?)` | Parses one log file into `Logs` (appends to `logs` if given) |
 
 ```ts [Replay types]

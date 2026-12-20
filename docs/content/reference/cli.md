@@ -117,7 +117,7 @@ fj replay [--log <file>] [--from <day>] [--to <day>] [--host <name:slots>] [--js
 
 | Flag | Default | Effect |
 | --- | --- | --- |
-| `--log <file>` | `log/jobs.jsonl*` | Log file to read; repeatable |
+| `--log <file>` | current and rolled job logs | Log file to read; repeatable |
 | `--from <day>`, `--to <day>` | earliest / latest | Day bounds (`YYYY-MM-DD`, local time) |
 | `--host <name:slots>` | none | Host for replay; repeatable (speed from commands passing on host and locally, copy included) |
 | `--json` | off | Print `fleetjobs/replay@2` |

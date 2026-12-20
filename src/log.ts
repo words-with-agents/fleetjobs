@@ -1,8 +1,8 @@
 // Reads the job log, `log/jobs.jsonl` in the store, into the shape the replay works from.
-import { readdirSync, readFileSync } from "node:fs";
+import { type Dirent, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { JOB_SCHEMA, type Job } from "./schema.ts";
-import { storeDir } from "./store.ts";
+import { ROLLED_LOG, storeDir } from "./store.ts";
 
 /** One finished job. Times are epoch seconds. */
 export interface LoggedJob {
@@ -106,17 +106,19 @@ function isFinalJob(job: unknown): job is Job & { endedAt: number; exit: number 
 /** The store's job logs, the current one and the rolled ones. */
 export function defaultLogFiles(): string[] {
   const dir = join(storeDir(), "log");
-  let names: string[];
+  let entries: Dirent[];
   try {
-    names = readdirSync(dir);
+    entries = readdirSync(dir, { withFileTypes: true });
   } catch {
     // A store that never finished a job has no log folder.
     return [];
   }
-  return names
-    .filter((name) => name.startsWith("jobs.jsonl"))
-    .sort()
-    .map((name) => join(dir, name));
+  return entries
+    .filter(
+      (entry) => entry.isFile() && (entry.name === "jobs.jsonl" || ROLLED_LOG.test(entry.name)),
+    )
+    .map((entry) => join(dir, entry.name))
+    .sort();
 }
 
 /** Reads the given job logs. Records come back in file order. */

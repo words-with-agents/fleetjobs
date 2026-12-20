@@ -22,7 +22,7 @@ import { JOB_SCHEMA, type Job } from "./schema.ts";
 /** The process that owns a record or the lock. */
 export type Owner = Job["owner"];
 
-const ROLLED_LOG = /^jobs\.jsonl\.(\d+)-\d+$/;
+export const ROLLED_LOG = /^jobs\.jsonl\.(\d+)-\d+$/;
 const LOG_ROLL_BYTES = 2 * 1024 * 1024;
 const LOG_KEEP_SECONDS = 30 * 24 * 3600;
 const JOB_KEEP_SECONDS = 24 * 3600;
