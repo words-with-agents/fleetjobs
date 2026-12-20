@@ -102,6 +102,8 @@ describe("refused commands", () => {
     for (const prefix of [
       ["nice", "bash", "-t"],
       ["pnpm", "--filter", "./packages/jest", "exec", "bash"],
+      ["pnpm", "--dir", "./packages/jest", "exec", "bash"],
+      ["pnpm", "--filter-prod", "mocha", "exec", "bash"],
       ["pnpm", "-F", "mocha", "exec", "bash"],
     ])
       expect(
@@ -128,6 +130,9 @@ describe("refused commands", () => {
     ).toBeUndefined();
     expect(
       refusal(["mocha", "test/bash", "test/api", "--grep", "mentions pnpm store prune"], {}),
+    ).toBeUndefined();
+    expect(
+      refusal(["pnpm", "-C", "test/bash", "exec", "jest", "-t", "mentions pnpm store prune"], {}),
     ).toBeUndefined();
     expect(refusal(["vitest", "-t", "refuses pnpm store prune"], {})).toBeUndefined();
     expect(refusal(["vitest", "--testNamePattern=refuses pnpm store prune"], {})).toBeUndefined();

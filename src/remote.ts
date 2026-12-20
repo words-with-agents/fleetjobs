@@ -55,7 +55,16 @@ const LOCAL_WORDS =
 /** Builds, tests, typechecks and lint read the checkout and report, so a mirror serves them. */
 const REMOTE_WORDS =
   /^(tsc|vue-tsc|tsgo|typecheck|type-check|typecheck:.*|vitest|test|test:.*|lint|lint:.*|eslint|oxlint|biome|knip|build|build:.*|pack|generate|check|check:.*|--noEmit|.*#(build|test|typecheck|lint|check)|.*typecheck.*\.(mjs|js|ts))$/;
-const WRAPPER_OPTIONS = new Set(["-C", "--chdir", "-u", "--unset", "-F", "--filter"]);
+const WRAPPER_OPTIONS = new Set([
+  "-C",
+  "--chdir",
+  "--dir",
+  "-u",
+  "--unset",
+  "-F",
+  "--filter",
+  "--filter-prod",
+]);
 const VALUE_FLAGS = new Set(["-t", "--testNamePattern", "-g", "--grep", "-m", "--message"]);
 
 /** Drop each test name or message before splitting its words could change placement. */
@@ -67,6 +76,7 @@ export function commandArgs(argv: readonly string[]): string[] {
     // test/bash instead, and a test runner can use -c for its config.
     if (
       /(?:^|\/)(?:ba|da|z|k)?sh$/.test(arg) &&
+      !WRAPPER_OPTIONS.has(args.at(-1) ?? "") &&
       !args.some(
         (word, at) =>
           /^(?:test(?::.*)?|commit|(?:[^=]*\/)?(?:vitest|jest|mocha)(?:\.[cm]?js)?)$/.test(word) &&
