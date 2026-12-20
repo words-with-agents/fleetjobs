@@ -257,7 +257,13 @@ async function run(out: Out, cmd: string[], lane: Job["lane"]): Promise<number> 
 function showStatus(out: Out, jobs: Job[]): number {
   out.set({ schema: STATUS_SCHEMA, jobs });
   const now = Date.now() / 1000;
-  const lines = jobs.map((job) => {
+  const live = jobs.filter((job) => job.state !== "done");
+  // The agent report drops trailing lines when it reaches its character limit.
+  const rows =
+    out.profile.format === "agent" && !out.profile.full
+      ? [...live, ...jobs.filter((job) => job.state === "done")]
+      : jobs;
+  const lines = rows.map((job) => {
     const since = job.endedAt ?? job.startedAt ?? job.submittedAt;
     const state = job.state === "done" ? `exit ${job.exit}` : job.state;
     const against =
@@ -267,8 +273,9 @@ function showStatus(out: Out, jobs: Job[]): number {
     return `${job.id}  ${state.padEnd(9)} ${against.padStart(6)}  ${job.lane.padEnd(5)}  ${job.cwd}  ${job.argv.join(" ")}`;
   });
   out.write(lines.length === 0 ? "No jobs.\n" : `${lines.join("\n")}\n`);
-  const live = jobs.filter((job) => job.state !== "done").length;
-  return out.end({ summary: `${live} live, ${jobs.length - live} done in the last 10 minutes` });
+  return out.end({
+    summary: `${live.length} live, ${jobs.length - live.length} done in the last 10 minutes`,
+  });
 }
 
 function replayCommand(

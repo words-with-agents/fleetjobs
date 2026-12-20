@@ -24,7 +24,7 @@ Many agents share one machine. `fj` puts your command in a queue and runs it whe
    - `130`: the job was cancelled.
    - `137`: the job may have been killed for memory or forcibly stopped after a local timeout. Check what fleetjobs reports; the code alone does not mean the job is in the night queue.
 
-4. To see the queue, run `fj status`, or `fj status --json` for the records. To stop a job, run `fj cancel <id>`.
+4. Run `fj status` for the queue (live jobs first for agents), `fj status --json` for job records or `fj cancel <id>` to stop a job.
 
 Do not:
 

@@ -53,7 +53,7 @@ fleetjobs run: ok. 1 info job 8cc19b0140 exited 0.
 info The same command already runs or waits here as job 8cc19b0140; following its output instead of running it twice. Files changed after it started are not in its result.
 ```
 
-- **Shell timeouts.** Jobs outlive their client. After a timeout or interrupted `fj wait`, run `fj status` and `fj wait <id>` again.
+- **Shell timeouts.** Jobs outlive their client. Check `fj status` (live jobs first for agents) and resume with `fj wait <id>`.
 - **Night jobs.** Use `fj night show <id>` to inspect one job. `fj night run` takes no ID and starts all queued and accepted jobs.
 - **Environment scope.** Local jobs get the caller's full environment outside the [night queue](/guide/night). A job on a host gets the host's environment plus the variables you set, without session variables such as `HOME` or `SSH_*` ([Runs on a host](/reference/host-runs#environment-variables)).
 
