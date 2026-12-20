@@ -38,7 +38,7 @@ redirected to stdin gets a warning; pipes are not checked.
 
 Options:
   --light          use the light lane
-  --log <file>     with replay, a job log to read; repeatable (default: the store's log/jobs.jsonl*)
+  --log <file>     with replay, a job log to read; repeatable (default: current and rolled job logs)
   --from <day>     with replay, the first day to replay, YYYY-MM-DD
   --to <day>       with replay, the last day to replay, YYYY-MM-DD
   --host <h:n>     with replay, a host with n slots the scheduler may use; repeatable

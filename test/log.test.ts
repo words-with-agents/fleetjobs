@@ -1,6 +1,9 @@
+import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, it } from "vite-plus/test";
-import { parseJobs, readLogs } from "../src/log.ts";
+import { expect, it, vi } from "vite-plus/test";
+import { defaultLogFiles, parseJobs, readLogs } from "../src/log.ts";
 
 const fixture = (name: string) => fileURLToPath(new URL(`fixtures/${name}`, import.meta.url));
 const logs = readLogs([fixture("jobs.jsonl")]);
@@ -24,4 +27,21 @@ it("reports a line that holds no final job", () => {
   expect(logs.unparsed).toEqual([{ file: fixture("jobs.jsonl"), line: 3, text: "not json" }]);
   expect(parseJobs('{"schema":"other@1"}\n', "x").unparsed).toHaveLength(1);
   expect(parseJobs("", "x").jobs).toEqual([]);
+});
+
+it("selects only the current and rolled job logs for replay by default", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "fleetjobs-log-"));
+  vi.stubEnv("FLEETJOBS_DIR", dir);
+  try {
+    const log = join(dir, "log/jobs.jsonl");
+    const rolled = `${log}.1796112070-42`;
+    await mkdir(`${log}.1796112071-43`, { recursive: true });
+    for (const file of [log, rolled, `${log}.bak`, `${rolled}.bak`])
+      await copyFile(fixture("jobs.jsonl"), file);
+    expect(defaultLogFiles()).toEqual([log, rolled]);
+    expect(readLogs([`${log}.bak`]).jobs).toEqual(logs.jobs);
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
