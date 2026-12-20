@@ -2,7 +2,15 @@
 import { fstatSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { createOut, failure, FailureError, readerFlags, type Out, type Renderer } from "readerly";
+import {
+  createOut,
+  failure,
+  FailureError,
+  readerFlags,
+  resolveProfile,
+  type Out,
+  type Renderer,
+} from "readerly";
 import { duration, limitText, notFound, refusal } from "./local.ts";
 import { cancelJob, canOffload, follow, listJobs, submitJob } from "./jobs.ts";
 import { defaultLogFiles, readLogs } from "./log.ts";
@@ -20,7 +28,8 @@ Usage:
   fj wait <id>                  wait for a job and return its exit code
   fj cancel <id>                stop a job
   fj status [--json]            list queued, running and recent jobs
-  fj night [list|accept|reject|show|run]  manage the night queue
+  fj night [list|run]           list the night queue or run all queued and accepted jobs
+  fj night <accept|reject|show> <id>  manage one night job
   fj replay [--log <file>] [--host <h:n>] [--json]  run the scheduler over the job log
 
 A job outlives the fleetjobs that started it: Ctrl-C cancels it, a killed fleetjobs leaves it
@@ -103,6 +112,8 @@ export async function main(argv: readonly string[]): Promise<number> {
     stderrOnly: name !== "status" && name !== "replay" && name !== "night",
   });
   try {
+    // createOut saves a bad flag for out.end(), which may run after a job starts or never run.
+    resolveProfile({ tool: "fleetjobs", flags, detection: out.profile.detection });
     let parsed;
     try {
       parsed = parseArgs({ args: flags.rest, options, allowPositionals: true, strict: true });
@@ -170,12 +181,11 @@ export async function main(argv: readonly string[]): Promise<number> {
 }
 
 /** `fleetjobs night [list|accept <id>|reject <id>|show <id>|run]`. */
-async function night(out: Out, [sub = "list", id]: string[]): Promise<number> {
+async function night(out: Out, [sub = "list", ...ids]: string[]): Promise<number> {
   const dir = join(storeDir(), "night");
-  const needId = (): string => {
-    if (id === undefined) throw usageError(`fleetjobs night ${sub} takes a job id.`);
-    return id;
-  };
+  if ((sub === "run" || sub === "list") && ids.length)
+    throw usageError(`fleetjobs night ${sub} takes no job id.`);
+  const needId = () => onlyId(ids, `night ${sub}`);
   try {
     switch (sub) {
       case "list": {

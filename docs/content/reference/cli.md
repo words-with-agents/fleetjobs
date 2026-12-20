@@ -103,6 +103,8 @@ fj night [list | accept <id> | reject <id> | show <id> | run]
 
 | Error | Exit | Message |
 | --- | --- | --- |
+| ID given to `list` or `run` | `2` | `fleetjobs night <command> takes no job id.` |
+| Missing or extra ID with `accept`, `reject`, or `show` | `2` | `fleetjobs night <command> takes one job id.` |
 | Unknown night ID | `2` | `No night job <id>; fj night list shows them.` |
 
 ## `fj replay`
