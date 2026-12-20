@@ -1,4 +1,13 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -14,6 +23,8 @@ import {
   ensureStore,
   jobDir,
   loggedSince,
+  pruneJobs,
+  self,
   watched,
   withLock,
   writeJob,
@@ -103,6 +114,24 @@ it("keeps the other waiter in this process when an output sink throws", async ()
   expect(await watched(id)).toBe(true);
   await stop();
   expect(await watched(id)).toBe(false);
+});
+
+it("keeps live and recent folders when supervisors prune together", async () => {
+  const now = Date.now() / 1000;
+  const old = now - 2 * 86400;
+  await ensureStore();
+  for (const id of ["live", "recent", "done", "missing"]) await mkdir(jobDir(id));
+  await writeJob(job({ id: "done" }));
+  await writeJob(job({ id: "recent" }));
+  try {
+    await writeJob(job({ id: "live", state: "running", owner: self() }));
+    for (const id of ["live", "done", "missing"]) await utimes(jobDir(id), old, old);
+    await Promise.all([pruneJobs(now), pruneJobs(now)]);
+    expect((await readdir(join(dir, "store/jobs"))).sort()).toEqual(["live", "recent"]);
+  } finally {
+    // settle() waits for each owner to exit, including this test process.
+    await rm(jobDir("live"), { recursive: true, force: true });
+  }
 });
 
 describe("the log", () => {

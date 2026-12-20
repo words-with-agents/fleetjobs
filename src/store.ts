@@ -1,7 +1,7 @@
 // The job store on disk. A job's supervisor is the only writer of its job.json; every other
 // change to shared state (keys, the log) happens while one process holds queue.lock.
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import {
   appendFile,
   link,
@@ -358,12 +358,15 @@ export async function readConfig(file: string, warn?: (message: string) => void)
 export async function pruneJobs(now: number): Promise<void> {
   const root = join(storeDir(), "jobs");
   for (const id of await readdir(root)) {
-    const modified = await stat(join(root, id)).then(
-      (s) => s.mtimeMs / 1000,
-      () => now,
-    );
-    if (now - modified < JOB_KEEP_SECONDS) continue;
+    // The detached supervisor has no work left. Avoid a thread pool round trip per folder.
+    const dir = join(root, id);
+    try {
+      if (now - statSync(dir).mtimeMs / 1000 < JOB_KEEP_SECONDS) continue;
+    } catch {
+      // Another supervisor may have removed it. Never prune a folder of unknown age.
+      continue;
+    }
     const job = await readJob(id);
-    if (job === undefined || !live(job)) await rm(join(root, id), { recursive: true, force: true });
+    if (job === undefined || !live(job)) await rm(dir, { recursive: true, force: true });
   }
 }
