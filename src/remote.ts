@@ -72,11 +72,13 @@ export function commandArgs(argv: readonly string[]): string[] {
   const args: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
+    const equals = arg.indexOf("=");
     // A shell owns even a flag-like $0. A test or commit can name a path like
     // test/bash instead, and a test runner can use -c for its config.
     if (
       /(?:^|\/)(?:ba|da|z|k)?sh$/.test(arg) &&
       !WRAPPER_OPTIONS.has(args.at(-1) ?? "") &&
+      (equals < 0 || !WRAPPER_OPTIONS.has(arg.slice(0, equals))) &&
       !args.some(
         (word, at) =>
           /^(?:test(?::.*)?|commit|(?:[^=]*\/)?(?:vitest|jest|mocha)(?:\.[cm]?js)?)$/.test(word) &&
@@ -88,7 +90,6 @@ export function commandArgs(argv: readonly string[]): string[] {
       i++;
       continue;
     }
-    const equals = arg.indexOf("=");
     if (equals < 0 || !VALUE_FLAGS.has(arg.slice(0, equals))) args.push(arg);
   }
   return args;
