@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -203,6 +203,13 @@ describe("queued jobs", () => {
       readFile(join(dir, "store/jobs", id, name), "utf8");
     expect(await read("stdout")).toBe("dev.example\n");
     expect(await read("stderr")).toContain("run outside the queue");
+  }, 10_000);
+
+  it("follows directory symlinks before traversing a parent", async () => {
+    await mkdir(join(dir, "real", "child"), { recursive: true });
+    await symlink(join(dir, "real", "child"), join(dir, "link"));
+    const id = await submit(["test", "-d", "child"], { cwd: `${dir}/link/..`, lane: "light" });
+    expect(await wait(id)).toBe(0);
   }, 10_000);
 
   it("resolves a relative working directory once, before starting the supervisor", async () => {
