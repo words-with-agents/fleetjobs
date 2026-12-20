@@ -266,6 +266,18 @@ describe("which jobs may leave", () => {
     expect(why(job({ remote: "any", argv: ["echo"] }))).toBeUndefined();
   });
 
+  it("ignores the whole test name or message when deciding where a job runs", async () => {
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "");
+    const reason = (argv: string[]) => why(job({ remote: "auto", argv }));
+    expect(reason(["vitest", "-t", "does not deploy"])).toBeUndefined();
+    expect(reason(["git", "commit", "-m", "repair the build"])).toBeDefined();
+    expect(reason(["pnpm", "test", "--grep", "name", "--watch"])).toBeDefined();
+    expect(reason(["sh", "-c", "vitest -t deploy"])).toBeUndefined();
+    expect(reason(["sh", "-c", 'git commit -m "repair the build today"'])).toBeDefined();
+    expect(reason(["sh", "-c", "vitest --grep='does not deploy today'"])).toBeUndefined();
+    expect(reason(["sh", "-c", "vitest -t 'a test' --watch"])).toBeDefined();
+  });
+
   it("keeps checkouts with secrets and commands that name /tmp here", async () => {
     expect(why(job({ argv: ["cat", "/tmp/x/y"] }))).toBe("it names files outside the checkout");
     await writeFile(join(repo(), "src", ".env.example"), "");
