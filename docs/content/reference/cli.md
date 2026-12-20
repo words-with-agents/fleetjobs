@@ -5,7 +5,7 @@ navigation.order: 1
 icon: i-lucide-terminal
 ---
 
-`fj` and `fleetjobs` are the same program. Put `fj` flags before `<cmd>` (`fj --light pnpm test --run` passes `--run` to `pnpm`). Any first word other than `submit`, `wait`, `cancel`, `status`, `night`, or `replay` starts `<cmd>`.
+`fj` and `fleetjobs` are identical. Put `fj` flags first. In `fj --format text pnpm test --json`, only `pnpm` gets `--json`. Except for `submit`, `wait`, `cancel`, `status`, `night`, and `replay`, `fj` runs the command as a job.
 
 | Global flag | Effect |
 | --- | --- |

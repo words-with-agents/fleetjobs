@@ -33,6 +33,7 @@ Options:
   --from <day>     with replay, the first day to replay, YYYY-MM-DD
   --to <day>       with replay, the last day to replay, YYYY-MM-DD
   --host <h:n>     with replay, a host with n slots the scheduler may use; repeatable
+  --format <fmt>   choose text, agent, json or jsonl
   --json           print the document as JSON
   --version        print the version
 `;
@@ -55,10 +56,24 @@ function usageError(message: string, fix = "Run fleetjobs --help for the options
   return new FailureError(failure("usage", message, { fix }));
 }
 
-/** Splits before the first word that is not a flag, so the command's own flags stay its own. */
+const valueFlags = [
+  "--format",
+  "--input",
+  "--max-chars",
+  ...Object.entries(options)
+    .filter(([, option]) => option.type === "string")
+    .map(([key]) => `--${key}`),
+];
+
+/** Skip option values before the command, then leave all of the job's arguments alone. */
 function splitAtCommand(args: readonly string[]): [string[], string[]] {
-  const at = args.findIndex((arg) => !arg.startsWith("-"));
-  return at === -1 ? [[...args], []] : [args.slice(0, at), args.slice(at)];
+  let at = 0;
+  while (args[at]?.startsWith("-")) {
+    const flag = args[at++]!;
+    if (flag === "--") break;
+    if (valueFlags.includes(flag) && !args[at]?.startsWith("--")) at++;
+  }
+  return [args.slice(0, at), args.slice(at)];
 }
 
 /** Runs one invocation and returns its exit code. */
@@ -82,7 +97,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     version: version(),
     schema:
       name === "status" ? STATUS_SCHEMA : name === "replay" ? REPLAY_SCHEMA : "fleetjobs/result@1",
-    argv,
+    argv: ownArgs,
     renderers: { json },
     // run, submit and wait print the job's output or id on stdout; fleetjobs' own lines go to stderr.
     stderrOnly: name !== "status" && name !== "replay" && name !== "night",
