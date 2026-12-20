@@ -87,10 +87,12 @@ function isFinalJob(job: unknown): job is Job & { endedAt: number; exit: number 
     Number.isFinite(job.endedAt) &&
     Number.isFinite(job.exit) &&
     Number.isFinite(job.submittedAt) &&
-    (job.startedAt === undefined || Number.isFinite(job.startedAt)) &&
+    (job.startedAt === undefined
+      ? job.where === undefined && job.slot === undefined
+      : Number.isFinite(job.startedAt) &&
+        typeof job.where === "string" &&
+        (job.slot === undefined || typeof job.slot === "string")) &&
     (job.estimate === undefined || Number.isFinite(job.estimate)) &&
-    (job.slot === undefined || typeof job.slot === "string") &&
-    (typeof job.where === "string" || (job.startedAt === undefined && job.where === undefined)) &&
     (job.lane === "heavy" || job.lane === "light") &&
     typeof job.cwd === "string" &&
     typeof job.worktree === "string" &&
