@@ -330,6 +330,12 @@ describe("the scheduler's inputs", () => {
       expect(isServer([...prefix, "bash", "-c", 'pnpm "$1"', "-t", "dev"])).toBe(true);
       expect(isServer([...prefix, "bash", "start.sh", "-t", "dev"])).toBe(true);
     }
+    for (const prefix of [
+      ["nice", "bash", "-t"],
+      ["pnpm", "--filter", "./packages/jest", "exec", "bash"],
+      ["pnpm", "-F", "mocha", "exec", "bash"],
+    ])
+      expect(isServer([...prefix, "-c", 'pnpm "$1"', "-t", "dev"])).toBe(true);
     expect(isServer(["pnpm", "run", "dev:docs"])).toBe(true);
     expect(isServer(["vitest", "--watch"])).toBe(true);
     expect(isServer(["node", "node_modules/.bin/vite", "preview"])).toBe(true);
@@ -341,7 +347,8 @@ describe("the scheduler's inputs", () => {
     expect(isServer(["pnpm", "-r", "test", "test/bash", "-t", "dev"])).toBe(false);
     expect(isServer(["pnpm", "test:unit", "test/bash", "-t", "dev"])).toBe(false);
     expect(isServer(["jest", "test/bash", "-t", "dev"])).toBe(false);
-    expect(isServer(["mocha", "test/bash", "--grep", "dev"])).toBe(false);
+    for (const extra of [["test/api"], ["--reporter", "spec"]])
+      expect(isServer(["mocha", "test/bash", ...extra, "--grep", "dev"])).toBe(false);
     expect(isServer(["git", "commit", "-m", "start"])).toBe(false);
     expect(isServer(["git", "commit", "test/bash", "-m", "start"])).toBe(false);
     expect(isServer(["vitest", "--testNamePattern=routes/preview"])).toBe(false);

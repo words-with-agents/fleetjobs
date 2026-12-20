@@ -55,36 +55,25 @@ const LOCAL_WORDS =
 /** Builds, tests, typechecks and lint read the checkout and report, so a mirror serves them. */
 const REMOTE_WORDS =
   /^(tsc|vue-tsc|tsgo|typecheck|type-check|typecheck:.*|vitest|test|test:.*|lint|lint:.*|eslint|oxlint|biome|knip|build|build:.*|pack|generate|check|check:.*|--noEmit|.*#(build|test|typecheck|lint|check)|.*typecheck.*\.(mjs|js|ts))$/;
-const WRAPPER_OPTIONS = new Set(["-C", "--chdir", "-u", "--unset"]);
+const WRAPPER_OPTIONS = new Set(["-C", "--chdir", "-u", "--unset", "-F", "--filter"]);
 const VALUE_FLAGS = new Set(["-t", "--testNamePattern", "-g", "--grep", "-m", "--message"]);
-
-/** A test path can end in "bash". A shell script or -c owns the arguments after it. */
-function hasShellInput(argv: readonly string[], start: number): boolean {
-  for (let i = start; i < argv.length; i++) {
-    const option = argv[i]!;
-    if (option === "--" || !/^[-+]/.test(option) || /^-[a-zA-Z]*c[a-zA-Z]*$/.test(option))
-      return true;
-    // In bash -m enables job control. It takes no message.
-    if (option !== "-m" && VALUE_FLAGS.has(option.split("=", 1)[0]!)) return false;
-  }
-  return false;
-}
 
 /** Drop each test name or message before splitting its words could change placement. */
 export function commandArgs(argv: readonly string[]): string[] {
   const args: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
-    if (/(?:^|\/)(?:ba|da|z|k)?sh$/.test(arg)) {
-      if (i === 0) return argv.slice();
-      // Test runners and git commit also take -c with a value.
-      const runner = args.some(
+    // A shell owns even a flag-like $0. A test or commit can name a path like
+    // test/bash instead, and a test runner can use -c for its config.
+    if (
+      /(?:^|\/)(?:ba|da|z|k)?sh$/.test(arg) &&
+      !args.some(
         (word, at) =>
-          /^(?:test(?::.*)?|commit|(?:[^=]*\/)?(?:vitest|jest)(?:\.[cm]?js)?)$/.test(word) &&
+          /^(?:test(?::.*)?|commit|(?:[^=]*\/)?(?:vitest|jest|mocha)(?:\.[cm]?js)?)$/.test(word) &&
           !WRAPPER_OPTIONS.has(args[at - 1] ?? ""),
-      );
-      if (!runner && hasShellInput(argv, i + 1)) return args.concat(argv.slice(i));
-    }
+      )
+    )
+      return args.concat(argv.slice(i));
     if (VALUE_FLAGS.has(arg)) {
       i++;
       continue;
