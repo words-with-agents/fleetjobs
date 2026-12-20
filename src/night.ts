@@ -3,10 +3,11 @@
 // variables and its state) and `out`, the output of its run.
 import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
-import { mkdir, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Job } from "./schema.ts";
+import { readIfPresent, withLock } from "./store.ts";
 
 interface NightEntry {
   id: string;
@@ -49,17 +50,26 @@ function isEntry(value: unknown): value is NightEntry {
   );
 }
 
-async function readEntry(dir: string, id: string): Promise<NightEntry> {
-  // No entry file: the id names no queued job.
-  const text = await readFile(entryFile(dir, id), "utf8").catch(() => undefined);
-  if (text === undefined) throw new Error(`No night job ${id}; fj night list shows them.`);
+async function findEntry(dir: string, id: string): Promise<NightEntry | undefined> {
+  const text = await readIfPresent(entryFile(dir, id));
+  if (text === undefined) return;
   const value: unknown = JSON.parse(text);
   if (!isEntry(value)) throw new Error(`Night job ${id} has a damaged entry.json.`);
   return value;
 }
 
-const writeEntry = (dir: string, entry: NightEntry): Promise<void> =>
-  writeFile(entryFile(dir, entry.id), `${JSON.stringify(entry)}\n`);
+async function readEntry(dir: string, id: string): Promise<NightEntry> {
+  const entry = await findEntry(dir, id);
+  if (!entry) throw new Error(`No night job ${id}; fj night list shows them.`);
+  return entry;
+}
+
+async function writeEntry(dir: string, entry: NightEntry): Promise<void> {
+  const file = entryFile(dir, entry.id);
+  const tmp = `${file}.${process.pid}`;
+  await writeFile(tmp, `${JSON.stringify(entry)}\n`);
+  await rename(tmp, file);
+}
 
 /** Queues `job` for tonight and returns its id. */
 export async function addNight(dir: string, job: Job, env: NodeJS.ProcessEnv): Promise<string> {
@@ -81,15 +91,18 @@ export async function addNight(dir: string, job: Job, env: NodeJS.ProcessEnv): P
   return id;
 }
 
-async function entries(dir: string): Promise<NightEntry[]> {
+async function entryIds(dir: string): Promise<string[]> {
   // No night folder yet: nothing was queued.
   const ids = await readdir(dir).catch(() => []);
-  return Promise.all(ids.toSorted((a, b) => a.localeCompare(b)).map((id) => readEntry(dir, id)));
+  return ids.toSorted((a, b) => a.localeCompare(b));
 }
 
 /** One line per queued job: id, state, when, command. */
 export async function listNight(dir: string): Promise<string[]> {
-  return (await entries(dir)).map((e) => `${e.id}  ${e.state.padEnd(10)} ${what(e)}`);
+  const entries = await Promise.all((await entryIds(dir)).map((id) => findEntry(dir, id)));
+  return entries
+    .filter((e) => e !== undefined)
+    .map((e) => `${e.id}  ${e.state.padEnd(10)} ${what(e)}`);
 }
 
 /** Accepting or rejecting a job that already ran, or runs now, changes nothing. */
@@ -98,11 +111,14 @@ export async function decideNight(
   id: string,
   decision: "accept" | "reject",
 ): Promise<string> {
-  const entry = await readEntry(dir, id);
-  if (!["queued", "accepted", "rejected"].includes(entry.state))
-    throw new Error(`Night job ${id} is ${entry.state} already.`);
-  await writeEntry(dir, { ...entry, state: decision === "accept" ? "accepted" : "rejected" });
-  return `${id} ${decision}ed: ${entry.cwd}: ${entry.argv.join(" ")}`;
+  await mkdir(dirname(dir), { recursive: true });
+  return withLock(async () => {
+    const entry = await readEntry(dir, id);
+    if (!["queued", "accepted", "rejected"].includes(entry.state))
+      throw new Error(`Night job ${id} is ${entry.state} already.`);
+    await writeEntry(dir, { ...entry, state: decision === "accept" ? "accepted" : "rejected" });
+    return `${id} ${decision}ed: ${entry.cwd}: ${entry.argv.join(" ")}`;
+  }, dirname(dir));
 }
 
 async function lastLines(path: string, count: number): Promise<string[]> {
@@ -157,14 +173,26 @@ export async function runNight(
   base: { env: NodeJS.ProcessEnv; cli?: string[] },
 ): Promise<number> {
   let ran = 0;
-  for (const entry of await entries(dir)) {
-    if (entry.state !== "queued" && entry.state !== "accepted") continue;
+  for (const id of await entryIds(dir)) {
+    // A decision or another runner can get here while the previous job runs.
+    const entry = await withLock(async () => {
+      const current = await findEntry(dir, id);
+      if (!current) return; // another runner removed an expired entry
+      if (current.state !== "queued" && current.state !== "accepted") {
+        const path = join(dir, id);
+        if (Date.now() - (await stat(path)).mtimeMs > KEEP_SECONDS * 1000)
+          await rm(path, { recursive: true });
+        return;
+      }
+      await writeEntry(dir, { ...current, state: "running" });
+      return current;
+    }, dirname(dir));
+    if (!entry) continue;
     const stat_ = await stat(entry.cwd).catch(() => undefined);
     if (!stat_?.isDirectory()) {
       await writeEntry(dir, { ...entry, state: "skipped", why: `${entry.cwd} is gone` });
       continue;
     }
-    await writeEntry(dir, { ...entry, state: "running" });
     const out = openSync(join(dir, entry.id, "out"), "w");
     const argv = entry.lane === "light" ? ["--light", ...entry.argv] : entry.argv;
     const [command, ...args] = [...(base.cli ?? [process.execPath, cli]), ...argv];
@@ -186,11 +214,6 @@ export async function runNight(
     closeSync(out);
     await writeEntry(dir, { ...entry, state: "done", exit });
     ran++;
-  }
-  const now = Date.now() / 1000;
-  for (const entry of await entries(dir)) {
-    const modified = (await stat(join(dir, entry.id))).mtimeMs / 1000;
-    if (now - modified > KEEP_SECONDS) await rm(join(dir, entry.id), { recursive: true });
   }
   return ran;
 }

@@ -136,8 +136,8 @@ function named(text: string): boolean {
  * Runs `fn` while holding queue.lock. The lock file is linked into place whole, so it always
  * names its holder, and a holder that died is cleared by the next caller.
  */
-export async function withLock<T>(fn: () => Promise<T>): Promise<T> {
-  const lock = join(storeDir(), "queue.lock");
+export async function withLock<T>(fn: () => Promise<T>, dir = storeDir()): Promise<T> {
+  const lock = join(dir, "queue.lock");
   const me = self();
   const tmp = `${lock}.${me.pid}.${randomBytes(3).toString("hex")}`;
   await writeFile(tmp, `${me.pid} ${me.start}`);
