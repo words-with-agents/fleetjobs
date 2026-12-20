@@ -308,12 +308,16 @@ function scopeFor(machine: Machine, unit: string): Scope | undefined {
   const { env } = machine;
   if (env.FLEETJOBS_NO_SCOPE) return undefined;
   const base = [machine.systemdRun, "--user", "--scope", "--quiet", `--slice=${sliceOf(env)}`];
-  const probe = spawnSync(base[0]!, [...base.slice(1), "--collect", "true"], {
+  // systemd 259 expands scope arguments by default. Probe with $$ so older versions
+  // that lack --expand-environment keep their scopes too.
+  const probe = spawnSync(base[0]!, [...base.slice(1), "--collect", "echo", "$$"], {
     env: runtimeEnv(machine),
-    stdio: "ignore",
+    stdio: ["ignore", "pipe", "ignore"],
+    encoding: "utf8",
   });
   if (probe.status !== 0) return undefined; // no user manager: systemd-run fails before the job starts
   const post: string[] = [];
+  if (probe.stdout.trim() === "$") post.push("--expand-environment=no");
   // Stopping the session still stops its job, as when they shared a cgroup. After= only for a
   // scope: a oneshot service stays "activating" until its script ends, so a job ordered after it
   // would never start.

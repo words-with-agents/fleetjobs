@@ -99,7 +99,10 @@ for a; do
   [ "$a" = -- ] && found=1
   case "$a" in --unit=*) export FAKE_UNIT="\${a#--unit=}" ;; esac
 done
-[ -z "$found" ] && exit 0
+if [ -z "$found" ]; then
+  case "$*" in *'--collect echo $$') echo "$FAKE_DOLLARS" ;; esac
+  exit 0
+fi
 while [ "$1" != -- ]; do shift; done
 shift
 exec "$@"
@@ -414,13 +417,27 @@ describe("one systemd scope per job", () => {
     const { exit } = await run(m, { argv: ["sh", "-c", "exit 3"] }).done;
     expect(exit).toBe(3);
     const log = await logOf(m);
-    expect(log).toContain("--user --scope --quiet --slice=app-test-fleetjobs.slice --collect true");
+    expect(log).toContain(
+      "--user --scope --quiet --slice=app-test-fleetjobs.slice --collect echo $$",
+    );
     expect(log).toMatch(
       new RegExp(
         `--user --scope --quiet --slice=app-test-fleetjobs.slice --unit=fleetjobs-${process.pid}-\\d+\\.scope -- sh -c exit 3`,
       ),
     );
   });
+
+  it.each(["$", "$$"])(
+    "keeps literal arguments when the scope probe prints %s",
+    async (dollars) => {
+      const m = await fakeMachine(dir, {}, { FAKE_DOLLARS: dollars });
+      const { exit } = await run(m, { argv: ["true", "${NAME}", "$$"] }).done;
+      expect(exit).toBe(0);
+      const command = (await logOf(m)).split("\n").find((line) => line.includes("--unit="))!;
+      expect(command).toContain("-- true ${NAME} $$");
+      expect(command.includes("--expand-environment=no")).toBe(dollars === "$");
+    },
+  );
 
   it("binds the scope to the caller's, and raises the job's oom score with choom", async () => {
     const cgroup = "/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code-x.scope";
