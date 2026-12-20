@@ -326,13 +326,18 @@ describe("the scheduler's inputs", () => {
 
   it("knows dev servers and watchers, but not a test named dev", () => {
     expect(isServer(["pnpm", "dev"])).toBe(true);
+    for (const prefix of [["nice"], ["pnpm", "exec"]])
+      expect(isServer([...prefix, "bash", "-c", 'pnpm "$1"', "-t", "dev"])).toBe(true);
     expect(isServer(["pnpm", "run", "dev:docs"])).toBe(true);
     expect(isServer(["vitest", "--watch"])).toBe(true);
     expect(isServer(["node", "node_modules/.bin/vite", "preview"])).toBe(true);
     expect(isServer(["pnpm", "build"])).toBe(false);
     expect(isServer(["vitest", "run", "-t", "dev handler"])).toBe(false);
-    expect(isServer(["vitest", "test/bash", "-c", "vitest.config.ts", "-t", "dev"])).toBe(false);
+    for (const runner of [["vitest"], ["pnpm", "exec", "--", "vitest"], ["vp", "test"]])
+      expect(isServer([...runner, "test/bash", "-c", "vitest.config.ts", "-t", "dev"])).toBe(false);
+    expect(isServer(["pnpm", "-r", "test", "test/bash", "-t", "dev"])).toBe(false);
     expect(isServer(["git", "commit", "-m", "start"])).toBe(false);
+    expect(isServer(["git", "commit", "test/bash", "-m", "start"])).toBe(false);
     expect(isServer(["vitest", "--testNamePattern=routes/preview"])).toBe(false);
     expect(isServer(["vitest", "-t", "-g", "--watch"])).toBe(true);
   });
