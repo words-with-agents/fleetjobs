@@ -3,7 +3,7 @@
 // variables and its state) and `out`, the output of its run.
 import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Job } from "./schema.ts";
@@ -105,13 +105,38 @@ export async function decideNight(
   return `${id} ${decision}ed: ${entry.cwd}: ${entry.argv.join(" ")}`;
 }
 
+async function lastLines(path: string, count: number): Promise<string[]> {
+  const file = await open(path).catch(() => undefined); // not run yet
+  if (!file) return [];
+  try {
+    let end = (await file.stat()).size;
+    const chunks: Buffer[] = [];
+    while (end > 0 && count > 0) {
+      const length = Math.min(end, 16 * 1024);
+      end -= length;
+      const { buffer, bytesRead } = await file.read(Buffer.allocUnsafe(length), 0, length, end);
+      const stop = !chunks.length && buffer[bytesRead - 1] === 10 ? bytesRead - 1 : bytesRead;
+      let start = stop;
+      while (start > 0) {
+        if (buffer[start - 1] === 10 && --count === 0) break;
+        start--;
+      }
+      chunks.push(buffer.subarray(start, stop));
+    }
+    // A block boundary can fall in the middle of a UTF-8 character.
+    return chunks.length ? Buffer.concat(chunks.reverse()).toString("utf8").split("\n") : [];
+  } finally {
+    await file.close();
+  }
+}
+
 /** The job's state line and the last 60 lines of its output. */
 export async function showNight(dir: string, id: string): Promise<string[]> {
   const entry = await readEntry(dir, id);
-  const out = await readFile(join(dir, id, "out"), "utf8").catch(() => ""); // not run yet
+  const lines = await lastLines(join(dir, id, "out"), 60);
   return [
     `${what(entry)} [${entry.state}${entry.exit === undefined ? "" : ` ${entry.exit}`}]`,
-    ...out.split("\n").slice(-61, -1),
+    ...lines,
   ];
 }
 
