@@ -99,6 +99,14 @@ describe("refused commands", () => {
       expect(refusal([...shell, 'vitest -t "mentions pnpm store prune"'], {})).toBeUndefined();
       expect(refusal([...shell, 'git commit -m "mentions pnpm store prune"'], {})).toBeUndefined();
     }
+    for (const prefix of [
+      ["nice", "bash", "-t"],
+      ["pnpm", "--filter", "./packages/jest", "exec", "bash"],
+      ["pnpm", "-F", "mocha", "exec", "bash"],
+    ])
+      expect(
+        refusal([...prefix, "-c", 'pnpm "$1" "$2"', "-t", "store", "prune"], {}),
+      ).toBeDefined();
     expect(
       refusal(["env", "bash", "-o", "pipefail", "-c", "-m", "pnpm store prune"], {}),
     ).toBeDefined();
@@ -106,12 +114,20 @@ describe("refused commands", () => {
   });
 
   it("does not mistake a test name for a store command", () => {
-    expect(refusal(["vitest", "test/bash", "-t", "mentions pnpm store prune"], {})).toBeUndefined();
+    for (const [runner, flag] of [
+      ["vitest", "-t"],
+      ["jest", "-t"],
+      ["mocha", "--grep"],
+    ] as const)
+      expect(refusal([runner, "test/bash", flag, "mentions pnpm store prune"], {})).toBeUndefined();
     expect(
       refusal(
         ["vitest", "test/bash", "-c", "vitest.config.ts", "-t", "mentions pnpm store prune"],
         {},
       ),
+    ).toBeUndefined();
+    expect(
+      refusal(["mocha", "test/bash", "test/api", "--grep", "mentions pnpm store prune"], {}),
     ).toBeUndefined();
     expect(refusal(["vitest", "-t", "refuses pnpm store prune"], {})).toBeUndefined();
     expect(refusal(["vitest", "--testNamePattern=refuses pnpm store prune"], {})).toBeUndefined();

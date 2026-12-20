@@ -55,7 +55,7 @@ const LOCAL_WORDS =
 /** Builds, tests, typechecks and lint read the checkout and report, so a mirror serves them. */
 const REMOTE_WORDS =
   /^(tsc|vue-tsc|tsgo|typecheck|type-check|typecheck:.*|vitest|test|test:.*|lint|lint:.*|eslint|oxlint|biome|knip|build|build:.*|pack|generate|check|check:.*|--noEmit|.*#(build|test|typecheck|lint|check)|.*typecheck.*\.(mjs|js|ts))$/;
-const WRAPPER_OPTIONS = new Set(["-C", "--chdir", "-u", "--unset"]);
+const WRAPPER_OPTIONS = new Set(["-C", "--chdir", "-u", "--unset", "-F", "--filter"]);
 const VALUE_FLAGS = new Set(["-t", "--testNamePattern", "-g", "--grep", "-m", "--message"]);
 
 /** Drop each test name or message before splitting its words could change placement. */
@@ -64,12 +64,12 @@ export function commandArgs(argv: readonly string[]): string[] {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     // A shell owns even a flag-like $0. A test or commit can name a path like
-    // test/bash instead, and Vitest uses -c for its config.
+    // test/bash instead, and a test runner can use -c for its config.
     if (
       /(?:^|\/)(?:ba|da|z|k)?sh$/.test(arg) &&
       !args.some(
         (word, at) =>
-          /^(?:test(?::.*)?|commit|(?:[^=]*\/)?vitest(?:\.mjs)?)$/.test(word) &&
+          /^(?:test(?::.*)?|commit|(?:[^=]*\/)?(?:vitest|jest|mocha)(?:\.[cm]?js)?)$/.test(word) &&
           !WRAPPER_OPTIONS.has(args[at - 1] ?? ""),
       )
     )
