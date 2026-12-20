@@ -156,6 +156,19 @@ describe("the queue lock", () => {
     );
     expect(overlaps).toBe(0);
   });
+
+  it("takes the lock from a dead holder whose clearer died too", async () => {
+    await ensureStore();
+    // Pids above the kernel's maximum name no process.
+    await writeFile(join(dir, "store/queue.lock"), "4194305 1");
+    await writeFile(join(dir, "store/queue.lock.clearing-4194305-1"), "4194306 1");
+    const gaveUp = Symbol("gave up");
+    const result = await Promise.race([
+      withLock(async () => "locked"),
+      sleep(2000).then(() => gaveUp),
+    ]);
+    expect(result).toBe("locked");
+  });
 });
 
 describe("queued jobs", () => {
