@@ -145,6 +145,8 @@ while (await takeSlot()) {
     );
   waited = false;
   if (job.where === "local") {
+    // Only a remote attempt can return to the queue and need this history again.
+    logged = undefined;
     const local = runLocal(job, machine, say, commandTiming);
     run = local;
     if (cancelled) local.stop();
