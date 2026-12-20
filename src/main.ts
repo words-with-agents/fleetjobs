@@ -275,6 +275,19 @@ function replayCommand(
   out: Out,
   values: ReturnType<typeof parseArgs<{ options: typeof options }>>["values"],
 ): number {
+  for (const flag of ["from", "to"] as const) {
+    const day = values[flag];
+    if (day === undefined) continue;
+    const date = new Date(day);
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(day) ||
+      !Number.isFinite(date.getTime()) ||
+      date.toISOString().slice(0, 10) !== day
+    )
+      throw usageError(`--${flag} needs a calendar date in YYYY-MM-DD format.`);
+  }
+  if (values.from !== undefined && values.to !== undefined && values.from > values.to)
+    throw usageError("--from must be on or before --to.");
   const hosts = (values.host ?? []).map((spec) => {
     const match = /^([^:]+):(\d+)$/.exec(spec);
     if (!match) throw usageError(`--host takes name:slots, not "${spec}".`);
