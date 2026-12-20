@@ -1,8 +1,8 @@
 // The client side: start a job's supervisor, follow a job's output, list and cancel jobs.
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, openSync } from "node:fs";
+import { closeSync, existsSync, openSync, realpathSync } from "node:fs";
 import { mkdir, open } from "node:fs/promises";
-import { dirname, extname, join } from "node:path";
+import { dirname, extname, join, resolve, sep } from "node:path";
 import type { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -64,7 +64,9 @@ export async function submitJob(
   argv: string[],
   options: SubmitOptions = {},
 ): Promise<{ job: Job; followed: boolean }> {
-  const cwd = options.cwd ?? process.cwd();
+  const input = options.cwd ?? process.cwd();
+  // Let the filesystem follow symlinks before stepping up to a parent.
+  const cwd = input.split(sep).includes("..") ? realpathSync.native(input) : resolve(input);
   const lane = options.lane ?? "heavy";
   const key = jobKey(cwd, argv);
   const env = process.env;
