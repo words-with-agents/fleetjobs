@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -71,6 +72,38 @@ async function running(n = 1): Promise<Job> {
   await setKey(job.key, job.id);
   return job;
 }
+
+it("shows live jobs before finished jobs can fill the agent report", async () => {
+  const job = await running();
+  const finished = Array.from({ length: 20 }, (_, i) =>
+    JSON.stringify({
+      ...job,
+      id: `done${i}`,
+      submittedAt: job.submittedAt - 30 + i,
+      state: "done",
+      endedAt: job.submittedAt,
+      exit: 0,
+    }),
+  );
+  await fs.writeFile(join(dir, "log/jobs.jsonl"), finished.join("\n"));
+  const status = (...args: string[]) =>
+    execFileSync(
+      process.execPath,
+      [join(import.meta.dirname, "../src/cli.ts"), "status", ...args],
+      {
+        encoding: "utf8",
+      },
+    );
+  const report = status("--format", "agent", "--max-chars", "400");
+  expect(report).toContain("hidden:");
+  expect(report).toContain("j1  running");
+  expect(status("--format", "text")).toMatch(/done0 .*j1  running/s);
+  expect(status("--format", "agent", "--full")).toMatch(/done0 .*j1  running/s);
+  expect(JSON.parse(status("--json"))).toEqual({
+    schema: "fleetjobs/status@1",
+    jobs: await listJobs(),
+  });
+});
 
 describe("status with a stale queue lock", () => {
   it.each([

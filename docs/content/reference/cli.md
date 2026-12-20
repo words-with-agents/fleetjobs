@@ -76,7 +76,7 @@ fj cancel <id>
 
 ## `fj status`
 
-Lists queued, running, and recent (10 min) jobs, oldest first, or `No jobs.` ([job records](/reference/job)). Columns: ID, state (`exit <code>`), time in state (elapsed of limit while running), lane, folder, command. The time limit counts a host's install, but not the copy to or from a host or the wait before a memory retry.
+Lists [jobs](/reference/job) oldest first or prints `No jobs.` Agent output puts queued and running jobs before recent completions (10 min) unless you pass `--full`. Each row shows ID, state (`exit <code>`), time in state (elapsed/limit while running), lane, folder and command. The limit includes host installs but excludes transfers and memory retry waits.
 
 ```sh
 fj status [--json]
