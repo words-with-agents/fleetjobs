@@ -62,6 +62,12 @@ export function commandArgs(argv: readonly string[]): string[] {
   const args: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
+    // A shell may follow a wrapper. Its -m takes no message, so keep the script for words().
+    if (
+      /(?:^|\/)(?:ba|da|z|k)?sh$/.test(arg) &&
+      (i === 0 || argv.slice(i + 1).some((flag) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(flag)))
+    )
+      return args.concat(argv.slice(i));
     if (VALUE_FLAGS.has(arg)) {
       i++;
       continue;
@@ -74,9 +80,7 @@ export function commandArgs(argv: readonly string[]): string[] {
 
 /** A shell command such as `sh -c "vitest -t deploy"` can contain its own flags. */
 export function words(argv: readonly string[]): string[] {
-  // Shell options such as bash -m take no message. Only filter flags within each script.
-  const args = /(?:^|\/)(?:ba|da|z|k)?sh$/.test(argv[0] ?? "") ? argv : commandArgs(argv);
-  return args
+  return commandArgs(argv)
     .flatMap((arg) => commandArgs(arg.match(/(?:[^\s'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+/g) ?? []))
     .flatMap((arg) => arg.split(/\s+/))
     .map((word) => word.slice(word.lastIndexOf("/") + 1));
