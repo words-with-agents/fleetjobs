@@ -101,13 +101,19 @@ export function parseJob(text: string): Job {
 const errorCode = (error: unknown): unknown =>
   typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
 
-export async function readJob(id: string): Promise<Job | undefined> {
+/** Another process can remove the file between reads. Other failures must reach the caller. */
+async function readIfPresent(file: string): Promise<string | undefined> {
   try {
-    return parseJob(await readFile(jobFile(id), "utf8"));
+    return await readFile(file, "utf8");
   } catch (error) {
     if (errorCode(error) === "ENOENT") return undefined;
     throw error;
   }
+}
+
+export async function readJob(id: string): Promise<Job | undefined> {
+  const text = await readIfPresent(jobFile(id));
+  return text === undefined ? undefined : parseJob(text);
 }
 
 /** Replaces job.json in one rename, so a reader never sees half a record. Owner only. */
@@ -144,7 +150,7 @@ export async function withLock<T>(fn: () => Promise<T>): Promise<T> {
         if (errorCode(error) !== "EEXIST") throw error;
       }
       // The holder may release the lock between the link and this read.
-      const held = await readFile(lock, "utf8").catch(() => undefined);
+      const held = await readIfPresent(lock);
       if (held !== undefined && !named(held)) {
         await clearDead(lock, tmp, held);
         continue;
@@ -174,13 +180,13 @@ async function clearDead(lock: string, tmp: string, held: string): Promise<void>
     if (errorCode(error) !== "EEXIST") throw error;
     // Another waiter is clearing this holder, unless it died and left its marker: then the
     // marker goes, and the next round clears the holder.
-    const clearer = await readFile(marker, "utf8").catch(() => undefined);
+    const clearer = await readIfPresent(marker);
     if (clearer !== undefined && !named(clearer)) await rm(marker, { force: true });
     return;
   }
   try {
     // The winner of an earlier round may have cleared it, and someone else may hold it now.
-    if ((await readFile(lock, "utf8").catch(() => undefined)) === held) await unlink(lock);
+    if ((await readIfPresent(lock)) === held) await unlink(lock);
   } finally {
     await unlink(marker);
   }
@@ -188,14 +194,8 @@ async function clearDead(lock: string, tmp: string, held: string): Promise<void>
 
 /** The job a live key points at. Call it under the lock. */
 export async function keyedJob(key: string): Promise<Job | undefined> {
-  let id: string;
-  try {
-    id = await readFile(keyFile(key), "utf8");
-  } catch (error) {
-    // A read failure must not make a live key look stale.
-    if (errorCode(error) === "ENOENT") return undefined;
-    throw error;
-  }
+  const id = await readIfPresent(keyFile(key));
+  if (id === undefined) return undefined;
   const job = await readJob(id);
   return job !== undefined && live(job) ? job : undefined;
 }

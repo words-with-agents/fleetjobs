@@ -72,6 +72,26 @@ async function running(n = 1): Promise<Job> {
   return job;
 }
 
+describe("status with a stale queue lock", () => {
+  it.each([
+    ["lock", 1],
+    ["lock", 2],
+    ["marker", 1],
+  ] as const)("reports a failed %s read on attempt %i", async (file, attempt) => {
+    const marker = `${lock()}.clearing-4194305-1`;
+    await fs.writeFile(lock(), "4194305 1");
+    if (file === "marker") await fs.writeFile(marker, "4194306 1");
+    let reads = 0;
+    after = async (op, path) => {
+      if (op === "readFile" && path === (file === "lock" ? lock() : marker) && ++reads === attempt)
+        throw Object.assign(new Error("lock read failed"), { code: "EIO" });
+    };
+    await expect(listJobs()).rejects.toThrow("lock read failed");
+    expect(await fs.readFile(lock(), "utf8")).toBe("4194305 1");
+    expect(await listJobs()).toEqual([]);
+  });
+});
+
 describe("status while a job ends", () => {
   it("removes stale keys without losing live jobs on either side", async () => {
     const first = await running();
