@@ -75,17 +75,31 @@ export function parseJobs(text: string, file: string, logs: Logs = emptyLogs()):
   return logs;
 }
 
-/** A job of this schema that ended. Another schema's lines count as unparsed. */
-function isFinalJob(value: unknown): value is Job & { endedAt: number; exit: number } {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Unlike the store, replay also reads logs supplied with --log. */
+function isFinalJob(job: unknown): job is Job & { endedAt: number; exit: number } {
   return (
-    typeof value === "object" &&
-    value !== null &&
-    "schema" in value &&
-    value.schema === JOB_SCHEMA &&
-    "endedAt" in value &&
-    typeof value.endedAt === "number" &&
-    "exit" in value &&
-    typeof value.exit === "number"
+    isRecord(job) &&
+    job.schema === JOB_SCHEMA &&
+    Number.isFinite(job.endedAt) &&
+    Number.isFinite(job.exit) &&
+    Number.isFinite(job.submittedAt) &&
+    (job.startedAt === undefined
+      ? job.where === undefined && job.slot === undefined
+      : Number.isFinite(job.startedAt) &&
+        typeof job.where === "string" &&
+        (job.slot === undefined || typeof job.slot === "string")) &&
+    (job.estimate === undefined || Number.isFinite(job.estimate)) &&
+    (job.lane === "heavy" || job.lane === "light") &&
+    typeof job.cwd === "string" &&
+    typeof job.worktree === "string" &&
+    typeof job.class === "string" &&
+    typeof job.remote === "string" &&
+    Array.isArray(job.argv) &&
+    job.argv.every((arg) => typeof arg === "string")
   );
 }
 
