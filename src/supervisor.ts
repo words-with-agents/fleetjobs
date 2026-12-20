@@ -92,7 +92,8 @@ let logged: { at: number; jobs: Job[] } | undefined;
 /** The finished jobs in the current log, read at most every ten seconds. */
 async function history(): Promise<Job[]> {
   if (logged === undefined || now() - logged.at > LOG_READ_SECONDS)
-    logged = { at: now(), jobs: await loggedSince(0) };
+    // History improves estimates, but a failed read must not stop a job from starting.
+    logged = { at: now(), jobs: await loggedSince(0).catch(() => []) };
   return logged.jobs;
 }
 

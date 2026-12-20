@@ -2,7 +2,7 @@
 import { type Dirent, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { JOB_SCHEMA, type Job } from "./schema.ts";
-import { ROLLED_LOG, storeDir } from "./store.ts";
+import { errorCode, ROLLED_LOG, storeDir } from "./store.ts";
 
 /** One finished job. Times are epoch seconds. */
 export interface LoggedJob {
@@ -109,9 +109,10 @@ export function defaultLogFiles(): string[] {
   let entries: Dirent[];
   try {
     entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
+  } catch (error) {
     // A store that never finished a job has no log folder.
-    return [];
+    if (errorCode(error) === "ENOENT") return [];
+    throw error;
   }
   return entries
     .filter(

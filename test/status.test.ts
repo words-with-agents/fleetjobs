@@ -93,6 +93,21 @@ describe("status with a stale queue lock", () => {
 });
 
 describe("status while a job ends", () => {
+  it.each(["current", "rolled"])("reports a failed read of the %s log", async (kind) => {
+    const now = Date.now() / 1000;
+    await endJob({ ...(await running()), state: "done", endedAt: now, exit: 0 });
+    const log = join(dir, "log/jobs.jsonl");
+    const file = kind === "current" ? log : `${log}.${Math.floor(now)}-1`;
+    if (kind === "rolled") await fs.rename(log, file);
+    after = async (op, path) => {
+      if (op === "readFile" && path === file)
+        throw Object.assign(new Error("log read failed"), { code: "EIO" });
+    };
+    await expect(listJobs()).rejects.toThrow("log read failed");
+    after = undefined;
+    expect((await listJobs()).map((job) => job.id)).toEqual(["j1"]);
+  });
+
   it("removes stale keys without losing live jobs on either side", async () => {
     const first = await running();
     const last = await running(99);
