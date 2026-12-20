@@ -126,6 +126,22 @@ it("expires a cancelled job while the last slot is busy and starts the next wait
   expect(report.lanes.heavy.simulated).toMatchObject({ jobs: 3, total: 95, max: 80 });
 });
 
+it("reconsiders a slot when a zero estimate lets jobs share it at the same instant", () => {
+  const lines = [
+    { ...record("a", "light-1", 0, 0, 0), lane: "light" },
+    { ...record("b", "light-1", 0, 0, 0), lane: "light" },
+    { ...record("c", "light-1", 0, 0, 10), lane: "light" },
+    { ...record("d", "heavy-1", 0, 0, 10), class: "short", estimate: 0 },
+    record("e", "heavy-1", 0, 10, 10),
+    record("f", "heavy-1", 0, 20, 0),
+    record("g", "heavy-1", 0, 20, 10),
+    record("h", "heavy-1", 0, 30, 10),
+  ];
+  const logs = parseJobs(lines.map((job) => JSON.stringify(job)).join("\n"), "busy.jsonl");
+  expect(logs.unparsed).toEqual([]);
+  expect(replay(logs).lanes.heavy.simulated).toMatchObject({ jobs: 5, total: 10, max: 10 });
+});
+
 it("starts the waiting job on a host at once", () => {
   const report = replay(busy, { hosts: [{ name: "build-box", slots: 1 }] });
   expect(report.lanes.heavy.simulated.total).toBe(0);

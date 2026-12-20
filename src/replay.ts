@@ -168,7 +168,9 @@ class Capacity {
   full(t: number, running: Map<string, Sim>): boolean {
     const busy = new Set<string>();
     for (const { job } of running.values()) {
-      if (job.slot && expectedEnd(job, t * 1000) > t * 1000) busy.add(job.slot);
+      // With a zero estimate, the scheduler can reuse a slot even while another job holds it.
+      if (expectedEnd(job, t * 1000) <= t * 1000) return false;
+      if (job.slot) busy.add(job.slot);
     }
     for (const [slot, spans] of this.held) if (!busy.has(slot) && !spanAt(spans, t)) return false;
     return true;
