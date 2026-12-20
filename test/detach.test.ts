@@ -56,6 +56,28 @@ async function until(check: () => Promise<boolean>): Promise<void> {
   for (let i = 0; i < 100 && !(await check()); i++) await sleep(50);
 }
 
+it("reads the value of a format flag before the command", async () => {
+  const { code, stdout } = await fj(["--format", "json", "status"]).done;
+  expect(code).toBe(0);
+  expect(JSON.parse(stdout)).toEqual({ schema: "fleetjobs/status@1", jobs: [] });
+});
+
+it.each([
+  ["run", []],
+  ["submit", ["submit"]],
+] as const)("keeps the job's flags out of %s diagnostics", async (_, prefix) => {
+  const { code, stderr } = await fj([
+    ...prefix,
+    "--light",
+    "--format",
+    "text",
+    "fj-test-no-such-command",
+    "--json",
+  ]).done;
+  expect(code).toBe(127);
+  expect(stderr).toContain("fj-test-no-such-command: command not found");
+});
+
 it("runs a command and returns its exit code, stdout and stderr apart", async () => {
   const { code, stdout, stderr } = await fj(["sh", "-c", "echo out; echo err >&2; exit 3"]).done;
   expect({ code, stdout, stderr }).toEqual({ code: 3, stdout: "out\n", stderr: "err\n" });
