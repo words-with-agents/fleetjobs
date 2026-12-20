@@ -109,6 +109,23 @@ it("can't beat a full machine without hosts", () => {
   ]);
 });
 
+it("expires a cancelled job while the last slot is busy and starts the next waiter", () => {
+  const cancelled = record("cancelled", "heavy-1", 10, 15, 0);
+  delete cancelled.startedAt;
+  delete cancelled.where;
+  delete cancelled.slot;
+  cancelled.exit = 75;
+  const lines = [
+    record("first", "heavy-1", 0, 0, 100),
+    cancelled,
+    record("last", "heavy-1", 20, 80, 10),
+  ];
+  const report = replay(
+    parseJobs(lines.map((job) => JSON.stringify(job)).join("\n"), "busy.jsonl"),
+  );
+  expect(report.lanes.heavy.simulated).toMatchObject({ jobs: 3, total: 95, max: 80 });
+});
+
 it("starts the waiting job on a host at once", () => {
   const report = replay(busy, { hosts: [{ name: "build-box", slots: 1 }] });
   expect(report.lanes.heavy.simulated.total).toBe(0);

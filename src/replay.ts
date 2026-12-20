@@ -1,6 +1,6 @@
 // Runs `schedule()` over the jobs of the job log, as if they had arrived again, and compares the
 // waits it gives with the waits the log recorded.
-import { HALF_LIFE, schedule, SLOTS } from "./policy.ts";
+import { expectedEnd, HALF_LIFE, schedule, SLOTS } from "./policy.ts";
 import type { LoggedJob, Logs } from "./log.ts";
 import { JOB_SCHEMA, type Job, type QueueState } from "./schema.ts";
 
@@ -162,6 +162,16 @@ class Capacity {
       this.heldHours[slot] = Math.round(gaps.reduce((sum, [a, b]) => sum + b - a, 0) / 360) / 10;
       this.held.set(slot, union([[-Infinity, used[0]?.[0] ?? Infinity], ...gaps]));
     }
+  }
+
+  /** Replay ignores wait decisions, so it only needs the scheduler when a job could start. */
+  full(t: number, running: Map<string, Sim>): boolean {
+    const busy = new Set<string>();
+    for (const { job } of running.values()) {
+      if (job.slot && expectedEnd(job, t * 1000) > t * 1000) busy.add(job.slot);
+    }
+    for (const [slot, spans] of this.held) if (!busy.has(slot) && !spanAt(spans, t)) return false;
+    return true;
   }
 
   /** Stand-in jobs for the slots held at `t`. */
@@ -338,8 +348,8 @@ function simulate(
   hosts: { name: string; slots: number; speed: number }[],
   capacity: Capacity,
 ): void {
-  const byId = new Map(sims.map((s) => [s.job.id, s]));
   const queued = new Map<string, Sim>();
+  const deadlines = new Map<string, number>();
   const running = new Map<string, Sim>();
   const usage = new Map<string, { value: number; at: number }>();
   const decayed = (w: string, t: number) => {
@@ -381,20 +391,24 @@ function simulate(
     while (next < sims.length && sims[next]!.arrival <= t) {
       const s = sims[next++]!;
       queued.set(s.job.id, s);
+      if (s.deadline !== undefined) deadlines.set(s.job.id, s.deadline);
     }
-    if (queued.size > 0) {
+    // With one waiter there's no queue to sort, so checking every slot twice costs more.
+    const blocked = queued.size > 1 && hosts.length === 0 && capacity.full(t, running);
+    if (queued.size > 0 && !blocked) {
       const jobs = [...queued.values()].map((s) => s.job);
+      const active = [...running.values()].map((s) => s.job);
       const state: QueueState = {
         now: t * 1000,
         queued: jobs,
-        running: [...[...running.values()].map((s) => s.job), ...capacity.holders(t)],
+        running: [...active, ...capacity.holders(t)],
         usage: Object.fromEntries(jobs.map((j) => [j.worktree, decayed(j.worktree, t)])),
         // Slots short of memory or pressure are held by `capacity` instead.
         local: { memAvailableKb: Number.MAX_SAFE_INTEGER, idle: true, lightRoom: true },
         hosts: hosts.map((h) => ({
           name: h.name,
           slots: h.slots,
-          running: [...running.values()].filter((s) => s.job.where === h.name).length,
+          running: active.filter((job) => job.where === h.name).length,
           // `speed` counts the copy already.
           syncSeconds: 0,
           speed: h.speed,
@@ -402,19 +416,22 @@ function simulate(
       };
       for (const decision of schedule(state)) {
         if (!("start" in decision)) continue;
-        const s = byId.get(decision.id)!;
+        const s = queued.get(decision.id)!;
         queued.delete(decision.id);
+        deadlines.delete(decision.id);
         startJob(s, decision.start, decision.slot, t);
       }
-      for (const [id, s] of queued)
-        if (s.deadline !== undefined && s.deadline <= t) queued.delete(id);
     }
     // The next moment anything can change.
     let soonest = Infinity;
     if (next < sims.length) soonest = sims[next]!.arrival;
     for (const s of running.values()) soonest = Math.min(soonest, s.end!);
-    for (const s of queued.values())
-      if (s.deadline !== undefined) soonest = Math.min(soonest, s.deadline);
+    for (const [id, deadline] of deadlines) {
+      if (deadline <= t) {
+        queued.delete(id);
+        deadlines.delete(id);
+      } else soonest = Math.min(soonest, deadline);
+    }
     // Only running jobs' estimated finishes can change between events.
     if (queued.size > 0) {
       soonest = Math.min(soonest, capacity.nextFree(t));

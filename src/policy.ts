@@ -111,7 +111,7 @@ function memoryShort(state: QueueState, lane: Job["lane"]): string | undefined {
 type Place = Omit<PlacementOption, "finishAt">;
 
 /** When a running job should end: its estimate, or as long again as it has run once past it. */
-function expectedEnd(job: Job, now: number): number {
+export function expectedEnd(job: Job, now: number): number {
   const started = job.startedAt ?? now;
   const elapsed = now - started;
   const estimate = (job.estimate ?? UNKNOWN_ESTIMATE) * 1000;
