@@ -159,6 +159,57 @@ describe("a run on a host", () => {
     );
   });
 
+  it("verifies more output files than it can open at once", async () => {
+    const result = await runOn(
+      [
+        "node",
+        "-e",
+        'for (let i = 0; i < 128; i++) require("node:fs").writeFileSync("out" + i, "")',
+      ],
+      {},
+      {
+        ...localTransport(hosts()),
+        async fetch(h, m) {
+          const output = execFileSync("sh", [
+            "-c",
+            'ulimit -n 64 && exec "$@"',
+            "sh",
+            process.execPath,
+            "--input-type=module",
+            "-e",
+            `import { localTransport } from "${new URL("../src/transport.ts", import.meta.url).href}";
+             const transport = localTransport(process.argv[1]);
+             console.log(JSON.stringify(await transport.fetch({ name: process.argv[2] }, { root: process.argv[3] })));`,
+            hosts(),
+            h.name,
+            m.root,
+          ]);
+          return JSON.parse(output.toString());
+        },
+      },
+    );
+    expect(result.exit).toBe(0);
+    expect(result.stderr).toContain("copied back 128 file(s)");
+  });
+
+  it("rejects a file that changed after the host recorded its checksum", async () => {
+    const transport = localTransport(hosts());
+    const result = await runOn(
+      ["sh", "-c", "head -c 524288 /dev/zero > output"],
+      {},
+      {
+        ...transport,
+        async fetch(h, m) {
+          const path = join(hosts(), h.name, "overflow", `mirror${m.root}`, "output");
+          await writeFile(path, "!", { flag: "a" });
+          return transport.fetch(h, m);
+        },
+      },
+    );
+    expect(result.exit).toBe(74);
+    expect(result.attempt.why).toBe("copy-back failed");
+  });
+
   it("brings back a node_modules folder the job writes into its output, not the installed one", async () => {
     await writeFile(join(repo(), "package.json"), "{}\n");
     const result = await runOn([

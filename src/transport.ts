@@ -4,7 +4,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, open, writeFile } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Host, Transport } from "./schema.ts";
@@ -228,16 +228,31 @@ function scriptTransport(reach: Reach): Transport {
       );
       rsync.stdin!.end(list.map(({ path }) => `${path}\n`).join(""));
       const { code } = await collect(rsync);
-      const matched = await Promise.all(
-        list.map(async ({ sum, path }) => {
-          // A file that did not arrive has no checksum to match.
-          const bytes = await readFile(join(m.root, path)).catch(() => undefined);
-          return bytes !== undefined && createHash("sha256").update(bytes).digest("hex") === sum;
-        }),
-      );
-      return { ok: code === 0 && matched.every(Boolean), files: list.length };
+      const files = list.length;
+      if (code !== 0) return { ok: false, files };
+      // Build output can exceed both the open-file limit and the supervisor's memory.
+      const buffer = Buffer.alloc(256 * 1024);
+      for (const { sum, path } of list) {
+        const actual = await checksum(join(m.root, path), buffer).catch(() => undefined);
+        if (actual !== sum) return { ok: false, files };
+      }
+      return { ok: true, files };
     },
   };
+}
+
+async function checksum(path: string, buffer: Buffer): Promise<string> {
+  const hash = createHash("sha256");
+  const file = await open(path);
+  try {
+    for (;;) {
+      const { bytesRead } = await file.read(buffer);
+      if (bytesRead === 0) return hash.digest("hex");
+      hash.update(buffer.subarray(0, bytesRead));
+    }
+  } finally {
+    await file.close();
+  }
 }
 
 /** A host's probe answer, or undefined when the value has another shape. */
