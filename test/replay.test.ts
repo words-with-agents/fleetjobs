@@ -50,11 +50,13 @@ it("reports incomplete records without losing the jobs around them", () => {
     { ...job, argv: "pnpm build" },
     { ...job, submittedAt: undefined },
     { ...job, slot: 1 },
+    { ...job, where: undefined },
+    { ...job, startedAt: undefined, where: undefined, slot: undefined, exit: 75 },
     record("last", "heavy-1", 30, 0, 10),
   ];
   const logs = parseJobs(lines.map((line) => JSON.stringify(line)).join("\n"), "jobs.jsonl");
-  expect(logs.unparsed.map((line) => line.line)).toEqual([2, 3, 4, 5]);
-  expect(replay(logs).parsed).toMatchObject({ jobs: 2, ran: 30, unparsed: 4 });
+  expect(logs.unparsed.map((line) => line.line)).toEqual([2, 3, 4, 5, 6]);
+  expect(replay(logs).parsed).toMatchObject({ jobs: 3, ran: 30, unparsed: 5 });
 });
 
 it("counts a completed slotless run only in the parsed totals", () => {

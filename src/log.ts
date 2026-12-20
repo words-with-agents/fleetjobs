@@ -75,11 +75,14 @@ export function parseJobs(text: string, file: string, logs: Logs = emptyLogs()):
   return logs;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** Unlike the store, replay also reads logs supplied with --log. */
-function isFinalJob(value: unknown): value is Job & { endedAt: number; exit: number } {
-  if (typeof value !== "object" || value === null) return false;
-  const job = value as Record<string, unknown>;
+function isFinalJob(job: unknown): job is Job & { endedAt: number; exit: number } {
   return (
+    isRecord(job) &&
     job.schema === JOB_SCHEMA &&
     Number.isFinite(job.endedAt) &&
     Number.isFinite(job.exit) &&
@@ -87,7 +90,7 @@ function isFinalJob(value: unknown): value is Job & { endedAt: number; exit: num
     (job.startedAt === undefined || Number.isFinite(job.startedAt)) &&
     (job.estimate === undefined || Number.isFinite(job.estimate)) &&
     (job.slot === undefined || typeof job.slot === "string") &&
-    (job.where === undefined || typeof job.where === "string") &&
+    (typeof job.where === "string" || (job.startedAt === undefined && job.where === undefined)) &&
     (job.lane === "heavy" || job.lane === "light") &&
     typeof job.cwd === "string" &&
     typeof job.worktree === "string" &&
