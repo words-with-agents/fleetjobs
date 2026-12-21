@@ -37,41 +37,50 @@ export function emptyLogs(): Logs {
  * cancelled before it started has no `startedAt` and counts as given up.
  */
 export function parseJobs(text: string, file: string, logs: Logs = emptyLogs()): Logs {
-  text.split("\n").forEach((line, index) => {
-    if (line === "") return;
-    let job: unknown;
-    try {
-      job = JSON.parse(line);
-    } catch {
-      // A line cut short by a crash mid-write is reported, not fatal.
-      job = undefined;
+  let start = 0;
+  let lineNumber = 0;
+  while (start <= text.length) {
+    let end = text.indexOf("\n", start);
+    if (end === -1) end = text.length;
+    lineNumber++;
+    if (end > start) {
+      const line = text.slice(start, end);
+      let job: unknown;
+      try {
+        job = JSON.parse(line);
+      } catch {
+        // A line cut short by a crash mid-write is reported, not fatal.
+        job = undefined;
+      }
+      if (!isFinalJob(job)) {
+        logs.unparsed.push({ file, line: lineNumber, text: line });
+      } else {
+        const endTime = job.endedAt;
+        const started = job.startedAt ?? endTime;
+        logs.jobs.push({
+          end: endTime,
+          lane: job.lane,
+          slot:
+            job.startedAt === undefined
+              ? "none"
+              : job.where === "local"
+                ? (job.slot ?? "slotless")
+                : `remote-${job.where}`,
+          waited: Math.round(started - job.submittedAt),
+          ran: Math.round(endTime - started),
+          exit: job.exit,
+          worktree: job.worktree,
+          cwd: job.cwd,
+          command: job.argv.join(" "),
+          class: job.class,
+          ...(job.estimate === undefined ? {} : { estimate: job.estimate }),
+          remote: job.remote,
+        });
+      }
     }
-    if (!isFinalJob(job)) {
-      logs.unparsed.push({ file, line: index + 1, text: line });
-      return;
-    }
-    const end = job.endedAt;
-    const started = job.startedAt ?? end;
-    logs.jobs.push({
-      end,
-      lane: job.lane,
-      slot:
-        job.startedAt === undefined
-          ? "none"
-          : job.where === "local"
-            ? (job.slot ?? "slotless")
-            : `remote-${job.where}`,
-      waited: Math.round(started - job.submittedAt),
-      ran: Math.round(end - started),
-      exit: job.exit,
-      worktree: job.worktree,
-      cwd: job.cwd,
-      command: job.argv.join(" "),
-      class: job.class,
-      ...(job.estimate === undefined ? {} : { estimate: job.estimate }),
-      remote: job.remote,
-    });
-  });
+    if (end === text.length) break;
+    start = end + 1;
+  }
   return logs;
 }
 
