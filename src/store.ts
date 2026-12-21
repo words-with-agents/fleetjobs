@@ -6,6 +6,7 @@ import {
   appendFile,
   link,
   mkdir,
+  open,
   readdir,
   readFile,
   rename,
@@ -267,11 +268,93 @@ export async function loggedSince(
   const jobs = await readLog(logFile(), since);
   if (scope === "all") {
     const dir = join(storeDir(), "log");
-    for (const name of await readdir(dir)) {
+    const names = (await readdir(dir)).filter((name) => {
       const rolled = ROLLED_LOG.exec(name);
-      if (rolled && Number(rolled[1]) >= Math.floor(since))
-        jobs.push(...(await readLog(join(dir, name), since)));
+      return rolled !== null && Number(rolled[1]) >= Math.floor(since);
+    });
+    const rolled = await Promise.all(names.map((name) => readLog(join(dir, name), since)));
+    for (const batch of rolled) jobs.push(...batch);
+  }
+  return jobs;
+}
+
+export interface LogCursor {
+  ino: number;
+  offset: number;
+}
+
+/**
+ * Reads only the lines appended to the current job log since `cursor`. A rolled, truncated or
+ * missing log resets the cursor so the caller replaces its cached window cleanly.
+ */
+export async function readCurrentLogDelta(
+  cursor?: LogCursor,
+): Promise<{ jobs: Job[]; cursor: LogCursor | undefined; reset: boolean }> {
+  const file = logFile();
+  let st;
+  try {
+    st = await stat(file);
+  } catch (error) {
+    // No log yet until the first job ends.
+    if (errorCode(error) === "ENOENT")
+      return { jobs: [], cursor: undefined, reset: cursor !== undefined };
+    throw error;
+  }
+  if (cursor !== undefined && st.ino === cursor.ino && st.size === cursor.offset)
+    return { jobs: [], cursor, reset: false };
+  const incremental = cursor !== undefined && st.ino === cursor.ino && st.size > cursor.offset;
+  const start = incremental ? cursor.offset : 0;
+  let handle;
+  try {
+    handle = await open(file, "r");
+  } catch (error) {
+    // Another supervisor rolled the log between stat and open.
+    if (errorCode(error) === "ENOENT")
+      return { jobs: [], cursor: undefined, reset: cursor !== undefined };
+    throw error;
+  }
+  try {
+    const current = await handle.stat();
+    const useIncremental = incremental && current.ino === cursor.ino && current.size >= start;
+    const offset = useIncremental ? start : 0;
+    const length = current.size - offset;
+    if (length <= 0)
+      return { jobs: [], cursor: { ino: current.ino, offset }, reset: !useIncremental };
+    const buf = Buffer.allocUnsafe(length);
+    let total = 0;
+    while (total < length) {
+      const { bytesRead } = await handle.read(buf, total, length - total, offset + total);
+      if (bytesRead === 0) break;
+      total += bytesRead;
     }
+    const chunk = buf.subarray(0, total);
+    const complete = total > 0 && chunk[total - 1] === 10;
+    const jobs = parseLogText(chunk.toString("utf8"), 0);
+    return {
+      jobs,
+      cursor: complete ? { ino: current.ino, offset: offset + total } : undefined,
+      reset: !useIncremental,
+    };
+  } finally {
+    await handle.close();
+  }
+}
+
+function parseLogText(text: string, since: number): Job[] {
+  const jobs: Job[] = [];
+  let start = 0;
+  while (start < text.length) {
+    let end = text.indexOf("\n", start);
+    if (end === -1) end = text.length;
+    if (end > start) {
+      try {
+        const job = parseJob(text.slice(start, end));
+        if ((job.endedAt ?? 0) >= since) jobs.push(job);
+      } catch {
+        // a torn line from a crashed append; the other lines still count
+      }
+    }
+    start = end + 1;
   }
   return jobs;
 }
@@ -280,16 +363,7 @@ async function readLog(file: string, since: number): Promise<Job[]> {
   // No log yet until the first job ends.
   const text = await readIfPresent(file);
   if (text === undefined) return [];
-  return text
-    .split("\n")
-    .flatMap((line) => {
-      try {
-        return [parseJob(line)];
-      } catch {
-        return []; // a torn line from a crashed append; the other lines still count
-      }
-    })
-    .filter((job) => (job.endedAt ?? 0) >= since);
+  return parseLogText(text, since);
 }
 
 const waiterDir = (id: string): string => join(jobDir(id), "waiters");

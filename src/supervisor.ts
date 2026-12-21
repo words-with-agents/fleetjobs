@@ -37,9 +37,10 @@ import {
   endJob,
   errorCode,
   liveJobs,
-  loggedSince,
+  type LogCursor,
   parseJob,
   pruneJobs,
+  readCurrentLogDelta,
   self,
   storeDir,
   watched,
@@ -96,12 +97,41 @@ process.on("SIGTERM", cancel);
 process.on("SIGINT", cancel);
 
 let logged: { at: number; jobs: Job[] } | undefined;
+let logCursor: LogCursor | undefined;
 async function readHistory(): Promise<Job[]> {
   const at = now();
-  // History improves estimates, but a failed read must not stop a job from starting.
-  const jobs = await loggedSince(0).catch(() => []);
-  logged = { at, jobs: usageJobs(jobs, at) };
-  return jobs;
+  try {
+    const delta = await readCurrentLogDelta();
+    logCursor = delta.cursor;
+    logged = { at, jobs: usageJobs(delta.jobs, at) };
+    return delta.jobs;
+  } catch {
+    // History improves estimates, but a failed read must not stop a job from starting.
+    logCursor = undefined;
+    logged = { at, jobs: [] };
+    return [];
+  }
+}
+
+async function refreshUsage(at: number): Promise<Job[]> {
+  try {
+    const delta = await readCurrentLogDelta(logCursor);
+    logCursor = delta.cursor;
+    const base =
+      delta.reset || logged === undefined
+        ? delta.jobs
+        : delta.jobs.length > 0
+          ? [...logged.jobs, ...delta.jobs]
+          : logged.jobs;
+    const jobs = usageJobs(base, at);
+    logged = { at, jobs };
+    return jobs;
+  } catch {
+    // A failed read must not stop a waiting job from taking a slot.
+    logCursor = undefined;
+    logged = { at, jobs: [] };
+    return [];
+  }
 }
 
 async function usage(): Promise<QueueState["usage"]> {
@@ -109,7 +139,7 @@ async function usage(): Promise<QueueState["usage"]> {
   const jobs =
     logged && at >= logged.at && at - logged.at <= LOG_READ_SECONDS
       ? logged.jobs
-      : await readHistory();
+      : await refreshUsage(at);
   return usageFrom(jobs, now());
 }
 
@@ -167,6 +197,7 @@ while (await takeSlot()) {
   if (job.where === "local") {
     // Only a remote attempt can return to the queue and need this history again.
     logged = undefined;
+    logCursor = undefined;
     const local = runLocal(job, machine, say, commandTiming);
     run = local;
     if (cancelled) local.stop();
