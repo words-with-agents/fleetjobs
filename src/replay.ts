@@ -510,7 +510,7 @@ function simulate(
     let blocked = queued.size > 0 && isBlocked();
     if (queued.size > 0 && !blocked) {
       const jobs: Job[] = [];
-      const usageAt: Record<string, number> = {};
+      const usageAt: Record<string, number> = Object.create(null);
       for (const s of queued.values()) {
         jobs.push(s.job);
         const w = s.job.worktree;

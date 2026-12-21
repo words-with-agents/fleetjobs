@@ -104,3 +104,14 @@ it("sends a job where it finishes first, counting the copy and the host's speed"
     { id: "b", start: "servarica", finishAt: NOW + 125_000 },
   ]);
 });
+
+it("gives the last slot to the older job on a fractional score tie", () => {
+  const decisions = schedule(
+    state({
+      queued: [job("new"), job("old", { submittedAt: NOW - 1700 })],
+      running: [running("active", "heavy-1", { worktree: "old", startedAt: NOW - 1100 })],
+      usage: { old: 0.6 },
+    }),
+  );
+  expect(decisions[0]).toMatchObject({ id: "old", slot: "heavy-2" });
+});

@@ -26,13 +26,13 @@ export function schedule(state: QueueState): Decision[] {
 
 function run(state: QueueState, trace?: PlacementReason[]): Decision[] {
   const free = freeLocalSlots(state);
-  const runningHeavy = new Map<string, number>();
+  const runningHeavy = new Map<string, number[]>();
   for (const other of state.running) {
     if (isLocalHeavy(other) && other.startedAt !== undefined) {
-      runningHeavy.set(
-        other.worktree,
-        (runningHeavy.get(other.worktree) ?? 0) + seconds(state.now - other.startedAt),
-      );
+      const duration = seconds(state.now - other.startedAt);
+      const durations = runningHeavy.get(other.worktree);
+      if (durations) durations.push(duration);
+      else runningHeavy.set(other.worktree, [duration]);
     }
   }
   const order = (lane: Job["lane"]) =>
@@ -94,11 +94,11 @@ function freeLocalSlots(state: QueueState): Set<string> {
  * slot now, minus the seconds this job has waited. Short jobs start 10 minutes ahead. A remote
  * failure being confirmed goes before everything.
  */
-function score(job: Job, state: QueueState, runningHeavy: ReadonlyMap<string, number>): number {
-  let s =
-    (state.usage[job.worktree] ?? 0) +
-    (runningHeavy.get(job.worktree) ?? 0) -
-    seconds(state.now - job.submittedAt);
+function score(job: Job, state: QueueState, runningHeavy: ReadonlyMap<string, number[]>): number {
+  // Preserve addition order so fractional ties still go to the older job.
+  let s = (state.usage[job.worktree] ?? 0) - seconds(state.now - job.submittedAt);
+  const durations = runningHeavy.get(job.worktree);
+  if (durations) for (const duration of durations) s += duration;
   if (job.class === "short") s -= 600;
   if (job.class === "confirm") s = -1e12;
   return s;
