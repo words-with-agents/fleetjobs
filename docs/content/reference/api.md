@@ -79,7 +79,7 @@ export interface ReplayReport {
   parsed: {
     jobs: number; // finished jobs parsed in window
     slotless: number; // jobs that ran outside the queue (dev servers and watchers)
-    exit75: number; // jobs abandoned in the queue
+    exit75: number; // jobs with exit 75 (abandoned or command's own)
     waited: number; // total logged wait, in seconds
     ran: number; // total logged run time, in seconds
     unparsed: number; // lines holding no finished job
