@@ -24,30 +24,102 @@ export function schedule(state: QueueState): Decision[] {
   return run(state);
 }
 
-function run(state: QueueState, trace?: PlacementReason[]): Decision[] {
+/**
+ * Returns only the `start` decisions `schedule(state)` would make, skipping `wait` decisions
+ * once no immediately free place remains. Used by `replay()`, which ignores wait decisions.
+ */
+export function scheduleStarts(state: QueueState): Decision[] {
+  return run(state, undefined, true);
+}
+
+function selectTopByScore(
+  items: Job[],
+  count: number,
+  state: QueueState,
+  runningHeavy: ReadonlyMap<string, number[]>,
+  filter?: (job: Job) => boolean,
+): Job[] {
+  const bestJobs: Job[] = [];
+  const bestScores: number[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const job = items[i]!;
+    if (filter && !filter(job)) continue;
+    const s = score(job, state, runningHeavy);
+    let pos = bestJobs.length;
+    if (pos === count) {
+      const lastScore = bestScores[pos - 1]!;
+      if (s > lastScore || (s === lastScore && job.submittedAt >= bestJobs[pos - 1]!.submittedAt))
+        continue;
+      pos--;
+    } else {
+      bestJobs.push(job);
+      bestScores.push(s);
+    }
+    while (pos > 0) {
+      const prevScore = bestScores[pos - 1]!;
+      if (s > prevScore || (s === prevScore && job.submittedAt >= bestJobs[pos - 1]!.submittedAt))
+        break;
+      bestJobs[pos] = bestJobs[pos - 1]!;
+      bestScores[pos] = prevScore;
+      pos--;
+    }
+    bestJobs[pos] = job;
+    bestScores[pos] = s;
+  }
+  return bestJobs;
+}
+
+function run(state: QueueState, trace?: PlacementReason[], startsOnly = false): Decision[] {
+  const lightRaw: Job[] = [];
+  const heavyRaw: Job[] = [];
+  for (const job of state.queued) {
+    if (job.lane === "light") lightRaw.push(job);
+    else heavyRaw.push(job);
+  }
+  if (lightRaw.length === 0 && heavyRaw.length === 0) return [];
   const free = freeLocalSlots(state);
-  const runningHeavy = new Map<string, number[]>();
-  for (const other of state.running) {
-    if (isLocalHeavy(other) && other.startedAt !== undefined) {
-      const duration = seconds(state.now - other.startedAt);
-      const durations = runningHeavy.get(other.worktree);
-      if (durations) durations.push(duration);
-      else runningHeavy.set(other.worktree, [duration]);
+  let runningHeavy: Map<string, number[]> | undefined;
+  if (lightRaw.length > 1 || heavyRaw.length > 1) {
+    runningHeavy = new Map<string, number[]>();
+    for (const other of state.running) {
+      if (isLocalHeavy(other) && other.startedAt !== undefined) {
+        const duration = seconds(state.now - other.startedAt);
+        const durations = runningHeavy.get(other.worktree);
+        if (durations) durations.push(duration);
+        else runningHeavy.set(other.worktree, [duration]);
+      }
     }
   }
-  const order = (lane: Job["lane"]) =>
-    state.queued
-      .filter((job) => job.lane === lane)
-      .map((job) => ({ job, score: score(job, state, runningHeavy) }))
-      .sort((a, b) => a.score - b.score || a.job.submittedAt - b.job.submittedAt)
-      .map(({ job }) => job);
+  const order = (items: Job[]) =>
+    items.length <= 1
+      ? items
+      : items
+          .map((job) => ({ job, score: score(job, state, runningHeavy!) }))
+          .sort((a, b) => a.score - b.score || a.job.submittedAt - b.job.submittedAt)
+          .map(({ job }) => job);
   // Light goes first: a short heavy job borrows light-1 only while no light job waits.
-  const light = order("light");
-  const heavy = order("heavy");
-  return [
-    ...earliestLight(state, light, free, trace),
-    ...earliestHeavy(state, heavy, free, light.length > 0, trace),
-  ];
+  const lightDecisions =
+    lightRaw.length > 0
+      ? earliestLight(
+          state,
+          startsOnly ? lightRaw : order(lightRaw),
+          free,
+          trace,
+          startsOnly,
+          runningHeavy,
+        )
+      : [];
+  if (heavyRaw.length === 0) return lightDecisions;
+  const heavyDecisions = earliestHeavy(
+    state,
+    startsOnly && state.hosts.length === 0 ? heavyRaw : order(heavyRaw),
+    free,
+    lightRaw.length > 0,
+    trace,
+    startsOnly,
+    runningHeavy,
+  );
+  return lightDecisions.length === 0 ? heavyDecisions : [...lightDecisions, ...heavyDecisions];
 }
 
 /** The scheduler's decisions and the alternatives in the same job order. */
@@ -128,30 +200,51 @@ export function expectedEnd(job: Job, now: number): number {
 }
 
 function localPlaces(state: QueueState, slots: readonly string[]): Place[] {
-  return slots.map((slot) => {
-    const holder = state.running.find((job) => job.where === "local" && job.slot === slot);
-    return {
+  const places: Place[] = [];
+  const running = state.running;
+  for (const slot of slots) {
+    let holder: Job | undefined;
+    for (let i = 0; i < running.length; i++) {
+      const job = running[i]!;
+      if (job.where === "local" && job.slot === slot) {
+        holder = job;
+        break;
+      }
+    }
+    places.push({
       where: "local",
       slot,
       freeAt: holder === undefined ? state.now : expectedEnd(holder, state.now),
       overhead: 0,
       speed: 1,
-    };
-  });
+    });
+  }
+  return places;
 }
 
 function hostPlaces(state: QueueState): Place[] {
-  return state.hosts
-    .filter((h) => h.busy === undefined)
-    .flatMap((h) =>
-      [
-        ...Array.from({ length: Math.max(0, h.slots - h.running) }, () => state.now),
-        // Slots held by jobs this state doesn't list have no known end, so only listed ones count.
-        ...state.running
-          .filter((job) => job.where === h.name)
-          .map((job) => expectedEnd(job, state.now)),
-      ].map((freeAt) => ({ where: h.name, freeAt, overhead: h.syncSeconds, speed: h.speed })),
-    );
+  const places: Place[] = [];
+  const running = state.running;
+  for (const h of state.hosts) {
+    if (h.busy !== undefined) continue;
+    const freeCount = Math.max(0, h.slots - h.running);
+    for (let i = 0; i < freeCount; i++) {
+      places.push({ where: h.name, freeAt: state.now, overhead: h.syncSeconds, speed: h.speed });
+    }
+    // Slots held by jobs this state doesn't list have no known end, so only listed ones count.
+    for (let i = 0; i < running.length; i++) {
+      const job = running[i]!;
+      if (job.where === h.name) {
+        places.push({
+          where: h.name,
+          freeAt: expectedEnd(job, state.now),
+          overhead: h.syncSeconds,
+          speed: h.speed,
+        });
+      }
+    }
+  }
+  return places;
 }
 
 /**
@@ -182,7 +275,10 @@ function place(
     p.freeAt = finishAt;
     return { id: job.id, wait: `${p.slot ?? p.where} frees first` };
   }
-  for (const list of lists) if (list.includes(p)) list.splice(list.indexOf(p), 1);
+  for (const list of lists) {
+    const idx = list.indexOf(p);
+    if (idx !== -1) list.splice(idx, 1);
+  }
   return { id: job.id, start: p.where, ...(p.slot ? { slot: p.slot } : {}), finishAt };
 }
 
@@ -191,12 +287,32 @@ function earliestLight(
   waiters: Job[],
   free: Set<string>,
   trace?: PlacementReason[],
+  startsOnly = false,
+  runningHeavy?: ReadonlyMap<string, number[]>,
 ): Decision[] {
   const short = memoryShort(state, "light");
+  if (startsOnly && short !== undefined) return [];
   const local = localPlaces(state, [
     SLOTS.light,
     ...(state.local.lightRoom ? [SLOTS.lightExtra] : []),
   ]);
+  if (startsOnly) {
+    let freeNow = 0;
+    for (const p of local) if (p.freeAt <= state.now) freeNow++;
+    if (freeNow === 0) return [];
+    const chosen =
+      waiters.length <= 1 ? waiters : selectTopByScore(waiters, freeNow, state, runningHeavy!);
+    const out: Decision[] = [];
+    for (const job of chosen) {
+      const decision = place(job, local, [local], state.now);
+      if ("start" in decision) {
+        if (decision.slot !== undefined) free.delete(decision.slot);
+        out.push(decision);
+        if (--freeNow === 0) break;
+      }
+    }
+    return out;
+  }
   return waiters.map((job) => {
     const reason = trace && recordPlacement(trace, job, state, short);
     if (short !== undefined) return { id: job.id, wait: short };
@@ -212,6 +328,8 @@ function earliestHeavy(
   free: Set<string>,
   lightWaiting: boolean,
   trace?: PlacementReason[],
+  startsOnly = false,
+  runningHeavy?: ReadonlyMap<string, number[]>,
 ): Decision[] {
   const short = memoryShort(state, "heavy");
   const local = localPlaces(state, [...SLOTS.heavy, ...(state.local.idle ? [SLOTS.idle] : [])]);
@@ -219,12 +337,81 @@ function earliestHeavy(
   // light-1 lends itself to short heavy jobs only while it is free and no light job waits.
   const borrow = !lightWaiting && free.has(SLOTS.light) ? localPlaces(state, [SLOTS.light]) : [];
   const lists = [local, remote, borrow];
+  if (startsOnly) {
+    let localFree = 0;
+    if (short === undefined) for (const p of local) if (p.freeAt <= state.now) localFree++;
+    let remoteFree = 0;
+    for (const p of remote) if (p.freeAt <= state.now) remoteFree++;
+    let borrowFree = short === undefined ? borrow.length : 0;
+    if (localFree === 0 && remoteFree === 0 && borrowFree === 0) return [];
+    // With no remote hosts, local slots share overhead=0 and speed=1, so free local slots always
+    // beat busy ones and only the top-scoring waiters matching available free slots can start.
+    if (state.hosts.length === 0 && short === undefined) {
+      const out: Decision[] = [];
+      let started: Set<string> | undefined;
+      if (localFree > 0) {
+        const top =
+          waiters.length <= 1
+            ? waiters
+            : selectTopByScore(waiters, localFree, state, runningHeavy!);
+        for (const job of top) {
+          const places = job.class === "short" && borrow.length > 0 ? [...local, ...borrow] : local;
+          const decision = place(job, places, lists, state.now);
+          if ("start" in decision) {
+            out.push(decision);
+            if (borrow.length > 0) (started ??= new Set()).add(job.id);
+          }
+        }
+      }
+      if (borrow.length > 0) {
+        const pick =
+          waiters.length <= 1
+            ? waiters.filter((j) => j.class === "short" && !started?.has(j.id))
+            : selectTopByScore(
+                waiters,
+                1,
+                state,
+                runningHeavy!,
+                (j) => j.class === "short" && !started?.has(j.id),
+              );
+        for (const job of pick) {
+          const decision = place(job, [...local, ...borrow], lists, state.now);
+          if ("start" in decision) out.push(decision);
+        }
+      }
+      return out;
+    }
+    const out: Decision[] = [];
+    for (const job of waiters) {
+      const places =
+        short === undefined && remote.length === 0 && (job.class !== "short" || borrow.length === 0)
+          ? local
+          : [
+              ...(short === undefined ? local : []),
+              ...(job.remote === "never" ? [] : remote),
+              ...(short === undefined && job.class === "short" ? borrow : []),
+            ];
+      if (places.length === 0 && short !== undefined) continue;
+      const decision = place(job, places, lists, state.now);
+      if ("start" in decision) {
+        out.push(decision);
+        if (decision.start !== "local") remoteFree--;
+        else if (decision.slot === SLOTS.light) borrowFree--;
+        else localFree--;
+        if (localFree <= 0 && remoteFree <= 0 && borrowFree <= 0) break;
+      }
+    }
+    return out;
+  }
   return waiters.map((job) => {
-    const places = [
-      ...(short === undefined ? local : []),
-      ...(job.remote === "never" ? [] : remote),
-      ...(short === undefined && job.class === "short" ? borrow : []),
-    ];
+    const places =
+      short === undefined && remote.length === 0 && (job.class !== "short" || borrow.length === 0)
+        ? local
+        : [
+            ...(short === undefined ? local : []),
+            ...(job.remote === "never" ? [] : remote),
+            ...(short === undefined && job.class === "short" ? borrow : []),
+          ];
     const reason = trace && recordPlacement(trace, job, state, short);
     return places.length === 0 && short !== undefined
       ? { id: job.id, wait: short }
