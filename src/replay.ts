@@ -571,7 +571,6 @@ function simulate(
           for (let i = 0; i < hostStates.length; i++) {
             if (hostStates[i]!.name === job.where) {
               hostStates[i]!.running++;
-              break;
             }
           }
         }

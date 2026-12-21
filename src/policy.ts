@@ -227,7 +227,7 @@ function hostPlaces(state: QueueState): Place[] {
   const running = state.running;
   for (const h of state.hosts) {
     if (h.busy !== undefined) continue;
-    const freeCount = Math.max(0, h.slots - h.running);
+    const freeCount = Math.floor(h.slots - h.running);
     for (let i = 0; i < freeCount; i++) {
       places.push({ where: h.name, freeAt: state.now, overhead: h.syncSeconds, speed: h.speed });
     }

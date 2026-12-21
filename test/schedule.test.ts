@@ -169,3 +169,13 @@ it("scheduleStarts matches the start decisions of schedule across local, borrow,
     expect(scheduleStarts(s)).toEqual(schedule(s).filter((d) => "start" in d));
   }
 });
+
+it("requires a whole free host slot to start a job", () => {
+  const queue = state({
+    queued: [job("a")],
+    running: busy,
+    hosts: [{ ...host, speed: 10, slots: 1.5, running: 1 }],
+  });
+  expect(schedule(queue)[0]).toHaveProperty("wait");
+  expect(scheduleStarts(queue)).toEqual([]);
+});
