@@ -525,6 +525,20 @@ describe("the hosts the scheduler sees", () => {
     const [state] = await hostStates(store(), config(), () => localTransport(hosts()), 1000);
     expect(state).toMatchObject({ name: "h1", slots: 1, running: 0 });
   });
+
+  it("recovers from corrupt cached probe and sync files instead of rejecting", async () => {
+    await mkdir(join(store(), "hosts"), { recursive: true });
+    await writeFile(join(store(), "hosts", "h1.json"), "{truncated");
+    await writeFile(join(store(), "hosts", "h1.sync"), "not-a-number");
+    const [state] = await hostStates(store(), config(), () => localTransport(hosts()), 1000);
+    expect(state).toEqual({
+      name: "h1",
+      slots: 1,
+      running: 0,
+      syncSeconds: 10,
+      speed: 1,
+    });
+  });
 });
 
 describe("the supervisor with hosts", () => {
