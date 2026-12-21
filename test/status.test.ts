@@ -4,8 +4,9 @@ import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { testJob } from "./job.ts";
 import { listJobs } from "../src/jobs.ts";
-import { JOB_SCHEMA, type Job } from "../src/schema.ts";
+import type { Job } from "../src/schema.ts";
 import { endJob, ensureStore, jobDir, loggedSince, self, setKey, writeJob } from "../src/store.ts";
 
 let after: ((op: string, path: string) => Promise<void>) | undefined;
@@ -52,20 +53,13 @@ afterEach(async () => {
 
 async function running(n = 1): Promise<Job> {
   const job: Job = {
-    schema: JOB_SCHEMA,
+    ...testJob(dir),
     id: `j${n}`,
     key: `k${n}`,
-    cwd: dir,
-    argv: ["true"],
-    lane: "heavy",
-    class: "normal",
-    worktree: dir,
-    max: 0,
     remote: "never",
     state: "running",
     submittedAt: Date.now() / 1000 - 1,
     owner: self(),
-    attempts: [],
   };
   await fs.mkdir(jobDir(job.id));
   await writeJob(job);

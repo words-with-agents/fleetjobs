@@ -5,9 +5,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { testJob } from "./job.ts";
 import { cancel, status, submit, wait } from "../src/index.ts";
 import { callerEnv, eligibility, hostStates, runRemote, type RemoteConfig } from "../src/remote.ts";
-import { JOB_SCHEMA, type Host, type Job, type Mirror, type Transport } from "../src/schema.ts";
+import type { Host, Job, Mirror, Transport } from "../src/schema.ts";
 import { readJob } from "../src/store.ts";
 import { localTransport } from "../src/transport.ts";
 import { settle } from "./settle.ts";
@@ -55,20 +56,12 @@ afterEach(async () => {
 });
 
 const job = (fields: Partial<Job> = {}): Job => ({
-  schema: JOB_SCHEMA,
-  id: "j1",
-  key: "k1",
-  cwd: repo(),
+  ...testJob(repo()),
   argv: ["sh", "-c", "true"],
-  lane: "heavy",
-  class: "normal",
-  worktree: repo(),
   max: 60,
   remote: "any",
   state: "running",
-  submittedAt: 0,
   owner: { pid: 1, start: 0 },
-  attempts: [],
   ...fields,
 });
 

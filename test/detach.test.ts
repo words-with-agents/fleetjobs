@@ -5,9 +5,10 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
+import { testJob } from "./job.ts";
 import { settle } from "./settle.ts";
 import { cancel, status, submit, wait } from "../src/index.ts";
-import { JOB_SCHEMA, type Job } from "../src/schema.ts";
+import type { Job } from "../src/schema.ts";
 import { ensureStore, jobDir, readJob, self } from "../src/store.ts";
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
@@ -153,20 +154,13 @@ it("keeps stderr quiet when a short command exits with 124 on its own", async ()
 
 it("records the command's result after a transient timing write failure", async () => {
   const job: Job = {
-    schema: JOB_SCHEMA,
+    ...testJob(dir),
     id: "timing",
     key: "timing",
-    cwd: dir,
     argv: ["sh", "-c", "exit 7", "watch"],
-    lane: "heavy",
-    class: "normal",
-    worktree: dir,
-    max: 0,
     remote: "never",
-    state: "queued",
     submittedAt: Date.now() / 1000,
     owner: self(),
-    attempts: [],
   };
   await ensureStore();
   await mkdir(jobDir(job.id));
