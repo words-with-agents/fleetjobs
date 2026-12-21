@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { testJob } from "./job.ts";
 import { settle } from "./settle.ts";
 import { cancel, status, submit, wait } from "../src/index.ts";
 import {
@@ -18,7 +19,7 @@ import {
   type Machine,
 } from "../src/local.ts";
 import { addNight, decideNight, listNight, runNight, showNight } from "../src/night.ts";
-import { JOB_SCHEMA, type Job } from "../src/schema.ts";
+import type { Job } from "../src/schema.ts";
 
 const GB = 1024 * 1024;
 let dir: string;
@@ -33,23 +34,7 @@ afterEach(async () => {
 });
 
 function job(patch: Partial<Job> = {}): Job {
-  return {
-    schema: JOB_SCHEMA,
-    id: "j1",
-    key: "k1",
-    cwd: dir,
-    argv: ["true"],
-    lane: "heavy",
-    class: "normal",
-    worktree: dir,
-    max: 0,
-    remote: "auto",
-    state: "queued",
-    submittedAt: 0,
-    owner: { pid: 1, start: 1 },
-    attempts: [],
-    ...patch,
-  };
+  return { ...testJob(dir), ...patch };
 }
 
 interface Fake {

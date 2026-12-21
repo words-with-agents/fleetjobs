@@ -13,11 +13,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { testJob } from "./job.ts";
 import { settle } from "./settle.ts";
 import { cancel, status, submit, wait } from "../src/index.ts";
 import { isServer, readLocalConfig, runLocal, type Machine } from "../src/local.ts";
 import { readRemoteConfig } from "../src/remote.ts";
-import { JOB_SCHEMA, type Job } from "../src/schema.ts";
+import type { Job } from "../src/schema.ts";
 import {
   abandoned,
   addWaiter,
@@ -45,25 +46,7 @@ afterEach(async () => {
 });
 
 function job(patch: Partial<Job> = {}): Job {
-  return {
-    schema: JOB_SCHEMA,
-    id: "j1",
-    key: "k1",
-    cwd: dir,
-    argv: ["true"],
-    lane: "heavy",
-    class: "normal",
-    worktree: dir,
-    max: 0,
-    remote: "auto",
-    state: "done",
-    submittedAt: 0,
-    endedAt: 100,
-    exit: 0,
-    owner: { pid: 1, start: 1 },
-    attempts: [],
-    ...patch,
-  };
+  return { ...testJob(dir, { endedAt: 100, exit: 0 }), ...patch };
 }
 
 describe("config reloads", () => {
