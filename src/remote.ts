@@ -285,13 +285,24 @@ async function writeAtomic(file: string, text: string): Promise<void> {
   await rename(tmp, file);
 }
 
-/** A probe file, or undefined when it has another shape. */
+/** A probe file, or undefined when it is unreadable or has another shape. */
 function parseProbe(text: string): Probe | undefined {
-  const value: unknown = JSON.parse(text);
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
   const answer = probeAnswer(value);
   const until: unknown =
     typeof value === "object" && value !== null ? Reflect.get(value, "until") : undefined;
   return answer === undefined || typeof until !== "number" ? undefined : { ...answer, until };
+}
+
+function parseSyncSeconds(text: string | undefined): number {
+  if (text === undefined || text.trim() === "") return SYNC_SECONDS;
+  const value = Number(text);
+  return Number.isFinite(value) && value >= 0 ? value : SYNC_SECONDS;
 }
 
 /**
@@ -361,7 +372,7 @@ export async function hostStates(
         slots: h.slots,
         running: h.slots - probe.free,
         ...(probe.busy === undefined ? {} : { busy: probe.busy }),
-        syncSeconds: sync === undefined ? SYNC_SECONDS : Number(sync),
+        syncSeconds: parseSyncSeconds(sync),
         speed: h.speed,
       };
     }),
