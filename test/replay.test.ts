@@ -159,3 +159,18 @@ it("accounts for prior usage even when a worktree is named __proto__", () => {
   };
   expect(simulate("__proto__")).toEqual(simulate("/w/shared"));
 });
+
+it("counts running jobs against each entry for a repeated host", () => {
+  const lines = [0, 10, 10].map((at, i) => {
+    const job = { ...record(String(i), "heavy-1", at, 0, 60), where: "build" };
+    delete job.slot;
+    return JSON.stringify(job);
+  });
+  const report = replay(parseJobs(lines.join("\n"), "jobs.jsonl"), {
+    hosts: [
+      { name: "build", slots: 1 },
+      { name: "build", slots: 2 },
+    ],
+  });
+  expect(report.lanes.heavy.simulated).toMatchObject({ jobs: 3, total: 50 });
+});
