@@ -33,6 +33,53 @@ it("prints usage for --help", async () => {
   expect(text).toContain("fj submit");
 });
 
+it("prints the version for --version alongside reader flags", async () => {
+  const stdout = process.stdout.write.bind(process.stdout);
+  let text = "";
+  process.stdout.write = ((chunk: string) => (
+    (text += chunk),
+    true
+  )) as typeof process.stdout.write;
+  try {
+    expect(await main(["--version", "--format", "agent"])).toBe(0);
+  } finally {
+    process.stdout.write = stdout;
+  }
+  expect(text.trim()).toMatch(/^\d+\.\d+\.\d+/);
+});
+
+it("treats a subcommand name after -- as the command to run", async () => {
+  const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  try {
+    expect(await main(["--", "status"])).toBe(127);
+  } finally {
+    stdout.mockRestore();
+    stderr.mockRestore();
+  }
+});
+
+it.each([
+  ["extra arg on status", ["status", "extra"]],
+  [
+    "extra arg on replay",
+    ["replay", "--log", new URL("fixtures/jobs.jsonl", import.meta.url).pathname, "extra"],
+  ],
+  ["--light on status", ["status", "--light"]],
+  ["--from on status", ["status", "--from", "2026-01-01"]],
+  ["--light on wait", ["wait", "abc", "--light"]],
+  ["--from on run", ["--from", "2026-01-01", "fj-test-no-such-command"]],
+])("exits 2 for %s", async (_, argv) => {
+  const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  try {
+    expect(await main(argv)).toBe(2);
+  } finally {
+    stdout.mockRestore();
+    stderr.mockRestore();
+  }
+});
+
 it("replays a log as JSON", async () => {
   const stdout = process.stdout.write.bind(process.stdout);
   let text = "";

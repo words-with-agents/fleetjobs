@@ -54,6 +54,7 @@ const options = {
   to: { type: "string" },
   host: { type: "string", multiple: true },
   help: { type: "boolean", short: "h" },
+  version: { type: "boolean" },
 } as const;
 
 /** Commands whose arguments are fleetjobs' own; any other first word starts a command to run. */
@@ -88,8 +89,10 @@ function splitAtCommand(args: readonly string[]): [string[], string[]] {
 /** Runs one invocation and returns its exit code. */
 export async function main(argv: readonly string[]): Promise<number> {
   const [lead, rest] = splitAtCommand(argv);
+  const explicitCommand = lead.at(-1) === "--";
   const word = rest[0];
-  const name = word === undefined ? undefined : commands.includes(word) ? word : "run";
+  const name =
+    word === undefined ? undefined : !explicitCommand && commands.includes(word) ? word : "run";
   let ownArgs = lead;
   let cmd: string[] = [];
   if (name === "run") cmd = rest;
@@ -124,6 +127,16 @@ export async function main(argv: readonly string[]): Promise<number> {
     if (values.help) {
       process.stdout.write(usage);
       return 0;
+    }
+    if (values.version) {
+      process.stdout.write(`${version()}\n`);
+      return 0;
+    }
+    if (values.light && name !== "run" && name !== "submit")
+      throw usageError("--light is only for running or submitting a command.");
+    for (const flag of ["log", "from", "to", "host"] as const) {
+      if (values[flag] !== undefined && name !== "replay")
+        throw usageError(`--${flag} is only for fleetjobs replay.`);
     }
     const refused = name === "run" || name === "submit" ? refusal(cmd, process.env) : undefined;
     if (refused !== undefined) {
@@ -163,8 +176,10 @@ export async function main(argv: readonly string[]): Promise<number> {
         await cancelJob(onlyId(positionals, "cancel"));
         return 0;
       case "status":
+        if (positionals.length > 0) throw usageError("fleetjobs status takes no arguments.");
         return showStatus(out, await listJobs());
       case "replay":
+        if (positionals.length > 0) throw usageError("fleetjobs replay takes no arguments.");
         return replayCommand(out, values);
       case "night":
         return await night(out, positionals);
