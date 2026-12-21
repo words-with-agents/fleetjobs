@@ -26,10 +26,19 @@ export function schedule(state: QueueState): Decision[] {
 
 function run(state: QueueState, trace?: PlacementReason[]): Decision[] {
   const free = freeLocalSlots(state);
+  const runningHeavy = new Map<string, number[]>();
+  for (const other of state.running) {
+    if (isLocalHeavy(other) && other.startedAt !== undefined) {
+      const duration = seconds(state.now - other.startedAt);
+      const durations = runningHeavy.get(other.worktree);
+      if (durations) durations.push(duration);
+      else runningHeavy.set(other.worktree, [duration]);
+    }
+  }
   const order = (lane: Job["lane"]) =>
     state.queued
       .filter((job) => job.lane === lane)
-      .map((job) => ({ job, score: score(job, state) }))
+      .map((job) => ({ job, score: score(job, state, runningHeavy) }))
       .sort((a, b) => a.score - b.score || a.job.submittedAt - b.job.submittedAt)
       .map(({ job }) => job);
   // Light goes first: a short heavy job borrows light-1 only while no light job waits.
@@ -85,11 +94,11 @@ function freeLocalSlots(state: QueueState): Set<string> {
  * slot now, minus the seconds this job has waited. Short jobs start 10 minutes ahead. A remote
  * failure being confirmed goes before everything.
  */
-function score(job: Job, state: QueueState): number {
+function score(job: Job, state: QueueState, runningHeavy: ReadonlyMap<string, number[]>): number {
+  // Preserve addition order so fractional ties still go to the older job.
   let s = (state.usage[job.worktree] ?? 0) - seconds(state.now - job.submittedAt);
-  for (const other of state.running)
-    if (other.worktree === job.worktree && isLocalHeavy(other) && other.startedAt !== undefined)
-      s += seconds(state.now - other.startedAt);
+  const durations = runningHeavy.get(job.worktree);
+  if (durations) for (const duration of durations) s += duration;
   if (job.class === "short") s -= 600;
   if (job.class === "confirm") s = -1e12;
   return s;

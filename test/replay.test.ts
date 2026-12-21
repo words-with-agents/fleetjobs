@@ -147,3 +147,15 @@ it("starts the waiting job on a host at once", () => {
   expect(report.lanes.heavy.simulated.total).toBe(0);
   expect(report.assumptions.hosts).toEqual([{ name: "build-box", slots: 1, speed: 1 }]);
 });
+
+it("accounts for prior usage even when a worktree is named __proto__", () => {
+  const simulate = (worktree: string) => {
+    const jobs = [
+      { ...record("first", "heavy-1", 0, 0, 100), worktree },
+      { ...record("older", "heavy-1", 10, 100, 50), worktree },
+      record("newer", "heavy-1", 20, 80, 10),
+    ];
+    return replay(parseJobs(jobs.map((job) => JSON.stringify(job)).join("\n"), "jobs.jsonl"));
+  };
+  expect(simulate("__proto__")).toEqual(simulate("/w/shared"));
+});

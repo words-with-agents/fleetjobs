@@ -68,10 +68,39 @@ interface Sim {
   end?: number;
 }
 
-function day(seconds: number): string {
-  const d = new Date(seconds * 1000);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+interface DayRange {
+  start: number;
+  end: number;
+  label: string;
+}
+
+function createDayFormatter(): (seconds: number) => string {
+  const ranges: DayRange[] = [];
+  let last: DayRange | undefined;
+  return (seconds: number): string => {
+    if (last !== undefined && seconds >= last.start && seconds < last.end) return last.label;
+    for (let i = ranges.length - 1; i >= 0; i--) {
+      const range = ranges[i]!;
+      if (seconds >= range.start && seconds < range.end) {
+        last = range;
+        return range.label;
+      }
+    }
+    const d = new Date(seconds * 1000);
+    const year = d.getFullYear();
+    const month = d.getMonth();
+    const date = d.getDate();
+    const m = month + 1;
+    const label = `${year}-${m < 10 ? "0" : ""}${m}-${date < 10 ? "0" : ""}${date}`;
+    const start = new Date(year, month, date).getTime() / 1000;
+    const end = new Date(year, month, date + 1).getTime() / 1000;
+    const range: DayRange = { start, end, label };
+    if (seconds >= start && seconds < end) {
+      ranges.push(range);
+      last = range;
+    }
+    return label;
+  };
 }
 
 function median(values: number[]): number | undefined {
@@ -141,78 +170,125 @@ function spanAt(spans: Span[], t: number): Span | undefined {
  */
 class Capacity {
   readonly held = new Map<string, Span[]>();
+  readonly heldEntries: [string, Span[], Job["lane"]][];
   readonly heldHours: Record<string, number> = {};
 
   constructor(jobs: readonly LoggedJob[]) {
-    const waiting = (lane: Job["lane"]) =>
-      union(
-        jobs.flatMap((job): Span[] =>
-          job.lane === lane
-            ? [[job.end - job.ran - job.waited, job.slot === "none" ? job.end : job.end - job.ran]]
-            : [],
-        ),
-      );
-    const heavy = waiting("heavy");
-    const light = waiting("light");
-    for (const slot of [...SLOTS.heavy, SLOTS.idle, SLOTS.light, SLOTS.lightExtra]) {
-      const used = union(
-        jobs.flatMap((job): Span[] => (job.slot === slot ? [[job.end - job.ran, job.end]] : [])),
-      );
-      const gaps = subtract(slot.startsWith("light") ? light : heavy, used);
+    const heavyWaiting: Span[] = [];
+    const lightWaiting: Span[] = [];
+    const slotSpans = new Map<string, Span[]>();
+    const allSlots = [...SLOTS.heavy, SLOTS.idle, SLOTS.light, SLOTS.lightExtra];
+    for (const slot of allSlots) slotSpans.set(slot, []);
+    for (const job of jobs) {
+      const arrival = job.end - job.ran - job.waited;
+      const waitEnd = job.slot === "none" ? job.end : job.end - job.ran;
+      if (waitEnd > arrival) {
+        (job.lane === "light" ? lightWaiting : heavyWaiting).push([arrival, waitEnd]);
+      }
+      const list = slotSpans.get(job.slot);
+      if (list !== undefined && job.ran > 0) list.push([job.end - job.ran, job.end]);
+    }
+    const heavy = union(heavyWaiting);
+    const light = union(lightWaiting);
+    this.heldEntries = [];
+    for (const slot of allSlots) {
+      const used = union(slotSpans.get(slot)!);
+      const lane: Job["lane"] = slot.startsWith("light") ? "light" : "heavy";
+      const gaps = subtract(lane === "light" ? light : heavy, used);
       this.heldHours[slot] = Math.round(gaps.reduce((sum, [a, b]) => sum + b - a, 0) / 360) / 10;
-      this.held.set(slot, union([[-Infinity, used[0]?.[0] ?? Infinity], ...gaps]));
+      const spans = union([[-Infinity, used[0]?.[0] ?? Infinity], ...gaps]);
+      this.held.set(slot, spans);
+      this.heldEntries.push([slot, spans, lane]);
     }
   }
 
-  /** Replay ignores wait decisions, so it only needs the scheduler when a job could start. */
-  full(t: number, running: Map<string, Sim>): boolean {
-    const busy = new Set<string>();
+  /** Replay ignores wait decisions, so it only needs the scheduler when a queued job has a free place. */
+  blocked(
+    t: number,
+    running: Map<string, Sim>,
+    hosts: readonly { name: string; slots: number }[],
+    hasLight: boolean,
+    hasHeavy: boolean,
+    hasShortHeavy: boolean,
+    hasRemoteHeavy: boolean,
+  ): boolean {
+    const nowMs = t * 1000;
+    let heavyBusy = 0;
+    let light1Busy = false;
+    let light2Busy = false;
     for (const { job } of running.values()) {
       // With a zero estimate, the scheduler can reuse a slot even while another job holds it.
-      if (expectedEnd(job, t * 1000) <= t * 1000) return false;
-      if (job.slot) busy.add(job.slot);
+      if (expectedEnd(job, nowMs) <= nowMs) return false;
+      if (job.where === "local") {
+        if (job.slot === SLOTS.light) light1Busy = true;
+        else if (job.slot === SLOTS.lightExtra) light2Busy = true;
+        else if (job.slot === "heavy-1") heavyBusy |= 1;
+        else if (job.slot === "heavy-2") heavyBusy |= 2;
+        else if (job.slot === SLOTS.idle) heavyBusy |= 4;
+      }
     }
-    for (const [slot, spans] of this.held) if (!busy.has(slot) && !spanAt(spans, t)) return false;
+    if (hasRemoteHeavy && hosts.length > 0) {
+      for (const h of hosts) {
+        let onHost = 0;
+        for (const { job } of running.values()) if (job.where === h.name) onHost++;
+        if (onHost < h.slots) return false;
+      }
+    }
+    const isHeld = (slot: string) => {
+      const spans = this.held.get(slot);
+      return spans !== undefined && spanAt(spans, t) !== undefined;
+    };
+    const light1Free = !light1Busy && !isHeld(SLOTS.light);
+    if (hasLight) {
+      if (light1Free) return false;
+      if (!light2Busy && !isHeld(SLOTS.lightExtra)) return false;
+    }
+    if (hasHeavy) {
+      if ((heavyBusy & 1) === 0 && !isHeld("heavy-1")) return false;
+      if ((heavyBusy & 2) === 0 && !isHeld("heavy-2")) return false;
+      if ((heavyBusy & 4) === 0 && !isHeld(SLOTS.idle)) return false;
+      if (hasShortHeavy && !hasLight && light1Free) return false;
+    }
     return true;
   }
 
   /** Stand-in jobs for the slots held at `t`. */
   holders(t: number): Job[] {
-    return [...this.held].flatMap(([slot, spans]) => {
+    const nowMs = t * 1000;
+    const out: Job[] = [];
+    for (const [slot, spans, lane] of this.heldEntries) {
       const span = spanAt(spans, t);
-      return span === undefined
-        ? []
-        : [
-            {
-              schema: JOB_SCHEMA,
-              id: `held ${slot}`,
-              key: `held ${slot}`,
-              cwd: "",
-              argv: [],
-              lane: slot.startsWith("light") ? "light" : "heavy",
-              class: "normal",
-              worktree: "",
-              max: 0,
-              ...(span[1] === Infinity ? { estimate: Infinity } : {}),
-              remote: "never",
-              state: "running",
-              submittedAt: t * 1000,
-              startedAt: t * 1000,
-              where: "local",
-              slot,
-              owner: { pid: 0, start: 0 },
-              attempts: [],
-            } satisfies Job,
-          ];
-    });
+      if (span === undefined) continue;
+      out.push({
+        schema: JOB_SCHEMA,
+        id: `held ${slot}`,
+        key: `held ${slot}`,
+        cwd: "",
+        argv: [],
+        lane,
+        class: "normal",
+        worktree: "",
+        max: 0,
+        ...(span[1] === Infinity ? { estimate: Infinity } : {}),
+        remote: "never",
+        state: "running",
+        submittedAt: nowMs,
+        startedAt: nowMs,
+        where: "local",
+        slot,
+        owner: { pid: 0, start: 0 },
+        attempts: [],
+      });
+    }
+    return out;
   }
 
   /** The next moment after `t` a held slot frees. */
   nextFree(t: number): number {
     let soonest = Infinity;
-    for (const spans of this.held.values()) {
+    for (const [, spans] of this.heldEntries) {
       const span = spanAt(spans, t);
-      if (span) soonest = Math.min(soonest, span[1]);
+      if (span && span[1] < soonest) soonest = span[1];
     }
     return soonest;
   }
@@ -244,44 +320,57 @@ function speedOf(host: string, jobs: readonly LoggedJob[]): number {
 }
 
 export function replay(logs: Logs, options: ReplayOptions = {}): ReplayReport {
+  const day = createDayFormatter();
   const capacity = new Capacity(logs.jobs.filter((job) => job.slot !== "slotless"));
-  const days = [...new Set(logs.jobs.map((job) => day(job.end)))].sort();
+  const jobDays = logs.jobs.map((job) => day(job.end));
+  const days = [...new Set(jobDays)].sort();
   const from = options.from ?? days[0] ?? "";
   const to = options.to ?? days.at(-1) ?? "";
-  const window = logs.jobs.filter((job) => day(job.end) >= from && day(job.end) <= to);
+  const window: LoggedJob[] = [];
+  const windowDays: string[] = [];
+  for (let i = 0; i < logs.jobs.length; i++) {
+    const d = jobDays[i]!;
+    if (d >= from && d <= to) {
+      window.push(logs.jobs[i]!);
+      windowDays.push(d);
+    }
+  }
   const hosts = (options.hosts ?? []).map((h) => ({ ...h, speed: speedOf(h.name, logs.jobs) }));
+  const hostSpeeds = new Map(hosts.map((h) => [h.name, h.speed]));
 
-  const sims: Sim[] = window
-    .filter((job) => job.slot !== "slotless")
-    .map((logged, i) => {
-      const arrival = logged.end - logged.ran - logged.waited;
-      const host = logged.slot.startsWith("remote-") ? logged.slot.slice(7) : undefined;
-      const speed = hosts.find((h) => h.name === host)?.speed ?? 1;
-      return {
-        job: {
-          schema: JOB_SCHEMA,
-          id: String(i),
-          key: `${logged.lane} ${logged.cwd}: ${logged.command}`,
-          cwd: logged.cwd,
-          argv: [logged.command],
-          lane: logged.lane,
-          class: logged.class,
-          worktree: logged.worktree,
-          ...(logged.estimate === undefined ? {} : { estimate: logged.estimate }),
-          max: 0,
-          remote: logged.remote,
-          state: "queued",
-          submittedAt: arrival * 1000,
-          owner: { pid: 0, start: 0 },
-          attempts: [],
-        },
-        logged,
-        arrival,
-        local: logged.slot === "none" ? 0 : logged.ran * speed,
-        ...(host === undefined ? {} : { host }),
-        ...(logged.slot === "none" ? { deadline: arrival + logged.waited } : {}),
-      };
+  const sims: (Sim & { day: string })[] = [];
+  for (let i = 0; i < window.length; i++) {
+    const logged = window[i]!;
+    if (logged.slot === "slotless") continue;
+    const arrival = logged.end - logged.ran - logged.waited;
+    const host = logged.slot.startsWith("remote-") ? logged.slot.slice(7) : undefined;
+    const speed = host === undefined ? 1 : (hostSpeeds.get(host) ?? 1);
+    sims.push({
+      job: {
+        schema: JOB_SCHEMA,
+        id: String(sims.length),
+        key: `${logged.lane} ${logged.cwd}: ${logged.command}`,
+        cwd: logged.cwd,
+        argv: [logged.command],
+        lane: logged.lane,
+        class: logged.class,
+        worktree: logged.worktree,
+        ...(logged.estimate === undefined ? {} : { estimate: logged.estimate }),
+        max: 0,
+        remote: logged.remote,
+        state: "queued",
+        submittedAt: arrival * 1000,
+        owner: { pid: 0, start: 0 },
+        attempts: [],
+      },
+      logged,
+      day: windowDays[i]!,
+      arrival,
+      local: logged.slot === "none" ? 0 : logged.ran * speed,
+      ...(host === undefined ? {} : { host }),
+      ...(logged.slot === "none" ? { deadline: arrival + logged.waited } : {}),
     });
+  }
   sims.sort((a, b) => a.arrival - b.arrival);
   simulate(sims, hosts, capacity);
 
@@ -290,17 +379,24 @@ export function replay(logs: Logs, options: ReplayOptions = {}): ReplayReport {
     return finishedWaiting === undefined ? undefined : finishedWaiting - s.arrival;
   };
   const laneStats = (lane: Job["lane"]) => {
-    const jobs = sims.filter((s) => s.logged.lane === lane);
+    const loggedWaits: number[] = [];
+    const simWaits: number[] = [];
+    for (const s of sims) {
+      if (s.logged.lane !== lane) continue;
+      loggedWaits.push(s.logged.waited);
+      const wait = simulatedWait(s);
+      if (wait !== undefined) simWaits.push(wait);
+    }
     return {
-      logged: stats(jobs.map((s) => s.logged.waited)),
-      simulated: stats(jobs.map(simulatedWait).filter((wait) => wait !== undefined)),
+      logged: stats(loggedWaits),
+      simulated: stats(simWaits),
     };
   };
   const heavy = laneStats("heavy");
   const light = laneStats("light");
   const perDay = new Map<string, { logged: Lanes<number>; simulated: Lanes<number> }>();
   for (const s of sims) {
-    const d = day(s.logged.end);
+    const d = s.day;
     const entry = perDay.get(d) ?? {
       logged: { heavy: 0, light: 0 },
       simulated: { heavy: 0, light: 0 },
@@ -395,34 +491,63 @@ function simulate(
       queued.set(s.job.id, s);
       if (s.deadline !== undefined) deadlines.set(s.job.id, s.deadline);
     }
-    // With one waiter there's no queue to sort, so checking every slot twice costs more.
-    const blocked = queued.size > 1 && hosts.length === 0 && capacity.full(t, running);
+    const isBlocked = () => {
+      let hasLight = false;
+      let hasHeavy = false;
+      let hasShortHeavy = false;
+      let hasRemoteHeavy = false;
+      for (const { job } of queued.values()) {
+        if (job.lane === "light") hasLight = true;
+        else {
+          hasHeavy = true;
+          if (job.class === "short") hasShortHeavy = true;
+          if (job.remote !== "never") hasRemoteHeavy = true;
+        }
+      }
+      return capacity.blocked(t, running, hosts, hasLight, hasHeavy, hasShortHeavy, hasRemoteHeavy);
+    };
+    // Replay ignores wait decisions, so when every place a queued job could use is occupied, skip scheduling.
+    let blocked = queued.size > 0 && isBlocked();
     if (queued.size > 0 && !blocked) {
-      const jobs = [...queued.values()].map((s) => s.job);
-      const active = [...running.values()].map((s) => s.job);
+      const jobs: Job[] = [];
+      const usageAt: Record<string, number> = Object.create(null);
+      for (const s of queued.values()) {
+        jobs.push(s.job);
+        const w = s.job.worktree;
+        if (!Object.hasOwn(usageAt, w)) usageAt[w] = decayed(w, t);
+      }
+      const active: Job[] = [];
+      for (const s of running.values()) active.push(s.job);
       const state: QueueState = {
         now: t * 1000,
         queued: jobs,
         running: [...active, ...capacity.holders(t)],
-        usage: Object.fromEntries(jobs.map((j) => [j.worktree, decayed(j.worktree, t)])),
+        usage: usageAt,
         // Slots short of memory or pressure are held by `capacity` instead.
         local: { memAvailableKb: Number.MAX_SAFE_INTEGER, idle: true, lightRoom: true },
-        hosts: hosts.map((h) => ({
-          name: h.name,
-          slots: h.slots,
-          running: active.filter((job) => job.where === h.name).length,
-          // `speed` counts the copy already.
-          syncSeconds: 0,
-          speed: h.speed,
-        })),
+        hosts: hosts.map((h) => {
+          let count = 0;
+          for (const job of active) if (job.where === h.name) count++;
+          return {
+            name: h.name,
+            slots: h.slots,
+            running: count,
+            // `speed` counts the copy already.
+            syncSeconds: 0,
+            speed: h.speed,
+          };
+        }),
       };
+      let startedAny = false;
       for (const decision of schedule(state)) {
         if (!("start" in decision)) continue;
         const s = queued.get(decision.id)!;
         queued.delete(decision.id);
         deadlines.delete(decision.id);
         startJob(s, decision.start, decision.slot, t);
+        startedAny = true;
       }
+      if (startedAny && queued.size > 0) blocked = isBlocked();
     }
     // The next moment anything can change.
     let soonest = Infinity;
@@ -434,10 +559,10 @@ function simulate(
         deadlines.delete(id);
       } else soonest = Math.min(soonest, deadline);
     }
-    // Only running jobs' estimated finishes can change between events.
+    // Only running jobs' estimated finishes can change between events, which cannot open a full local queue.
     if (queued.size > 0) {
       soonest = Math.min(soonest, capacity.nextFree(t));
-      if (running.size > 0) soonest = Math.min(soonest, (Math.floor(t / 60) + 1) * 60);
+      if (running.size > 0 && !blocked) soonest = Math.min(soonest, (Math.floor(t / 60) + 1) * 60);
     }
     if (soonest === Infinity) break;
     t = Math.max(soonest, t);
