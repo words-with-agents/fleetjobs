@@ -344,7 +344,7 @@ interface RunArgs {
 function command(
   a: RunArgs,
   mirror: string,
-  cwd: string,
+  rel: string,
   argv: string[],
 ): [string, string[], string] {
   const nice = ["nice", "-n", "10", ...argv];
@@ -359,14 +359,14 @@ function command(
           mirror,
           a.root,
           "--chdir",
-          cwd,
+          join(a.root, rel),
           "--die-with-parent",
           "--",
           ...nice,
         ],
         "/",
       ]
-    : [nice[0]!, nice.slice(1), cwd.replace(a.root, mirror)];
+    : [nice[0]!, nice.slice(1), join(mirror, rel)];
 }
 
 async function run(a: RunArgs): Promise<number> {
@@ -399,7 +399,7 @@ async function run(a: RunArgs): Promise<number> {
         `dependencies for this lockfile failed to install on ${name} before (see ${mirror}/.fleetjobs-install.log)`,
       );
     process.stderr.write(`fleetjobs: installing dependencies on ${name}, once per lockfile\n`);
-    const [cmd, cmdArgs, cwd] = command(a, mirror, a.root, a.install);
+    const [cmd, cmdArgs, cwd] = command(a, mirror, ".", a.install);
     const log = openSync(join(mirror, ".fleetjobs-install.log"), "w");
     // CI=1: pnpm stops instead of asking when it would remove node_modules.
     const result = spawnSync(cmd, cmdArgs, {
@@ -419,12 +419,11 @@ async function run(a: RunArgs): Promise<number> {
     rmSync(join(mirror, ".fleetjobs-install-failed"), { force: true });
   }
 
-  const cwd = join(a.root, a.rel);
-  if (!existsSync(cwd.replace(a.root, mirror))) exit(202, `no ${a.rel} in the mirror`);
+  if (!existsSync(join(mirror, a.rel))) exit(202, `no ${a.rel} in the mirror`);
   const marker = join(mirror, ".fleetjobs-marker");
   touch(marker);
   const started = statSync(marker).mtimeMs;
-  const [cmd, cmdArgs, spawnCwd] = command(a, mirror, cwd, a.argv);
+  const [cmd, cmdArgs, spawnCwd] = command(a, mirror, a.rel, a.argv);
   const child = spawn(cmd, cmdArgs, {
     cwd: spawnCwd,
     env,

@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -162,6 +162,69 @@ describe("a run on a host", () => {
     expect(await readFile(join(mirrored, ".fleetjobs-changed"), "utf8")).toMatch(
       /^[0-9a-f]{64} {2}out\/b\.txt\0$/,
     );
+  });
+
+  it("keeps the synced working directory when the local directory becomes a symlink", async () => {
+    const cwd = join(repo(), "src");
+    const transport = localTransport(hosts());
+    const result = await runOn(
+      ["cat", "a.txt"],
+      { cwd },
+      {
+        ...transport,
+        async sync(h, m) {
+          await transport.sync(h, m);
+          await rm(cwd, { recursive: true });
+          await symlink(dir, cwd);
+        },
+      },
+    );
+    expect(result.stdout, result.stderr).toBe("source\n");
+  });
+
+  it("runs from a symlinked checkout and a checkout path containing $ replacement patterns", async () => {
+    // Control: running from a normal subdirectory of the checkout.
+    const control = await runOn(["cat", "a.txt"], { cwd: join(repo(), "src") });
+    expect(control.exit).toBe(0);
+    expect(control.stdout).toBe("source\n");
+
+    // Symlinked checkout whose link path is longer than the realpath git returns for --show-toplevel.
+    const link = join(dir, "very-long-symlink-checkout");
+    await symlink(repo(), link);
+    const fromLinkRoot = await runOn(["cat", "src/a.txt"], { cwd: link });
+    expect(fromLinkRoot.exit).toBe(0);
+    expect(fromLinkRoot.rerun).toBeUndefined();
+    expect(fromLinkRoot.stdout).toBe("source\n");
+    const fromLinkSub = await runOn(["cat", "a.txt"], { cwd: join(link, "src") });
+    expect(fromLinkSub.exit).toBe(0);
+    expect(fromLinkSub.rerun).toBeUndefined();
+    expect(fromLinkSub.stdout).toBe("source\n");
+
+    // Checkout path containing `$&` (must not expand replacement patterns in host.ts).
+    const dollarRepo = join(dir, "repo$&1");
+    await mkdir(join(dollarRepo, "src"), { recursive: true });
+    await writeFile(join(dollarRepo, "src", "a.txt"), "dollar\n");
+    execFileSync("git", ["-C", dollarRepo, "init", "-q"], { stdio: "ignore" });
+    execFileSync(
+      "git",
+      [
+        "-C",
+        dollarRepo,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "-qm",
+        "root",
+        "--allow-empty",
+      ],
+      { stdio: "ignore" },
+    );
+    const fromDollar = await runOn(["cat", "a.txt"], { cwd: join(dollarRepo, "src") });
+    expect(fromDollar.exit).toBe(0);
+    expect(fromDollar.rerun).toBeUndefined();
+    expect(fromDollar.stdout).toBe("dollar\n");
   });
 
   it("verifies more output files than it can open at once", async () => {

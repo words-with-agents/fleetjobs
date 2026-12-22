@@ -5,7 +5,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdir, open, writeFile } from "node:fs/promises";
-import { dirname, extname, join } from "node:path";
+import { dirname, extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Host, Transport } from "./schema.ts";
 
@@ -185,7 +185,7 @@ function scriptTransport(reach: Reach): Transport {
     },
 
     async run(h, m, argv, out, signal, env) {
-      const rel = m.cwd === m.root ? "." : m.cwd.slice(m.root.length + 1);
+      const rel = relative(m.root, m.cwd) || ".";
       const child = reach.start(h, [
         "run",
         String(h.slots),
