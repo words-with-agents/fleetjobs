@@ -44,7 +44,7 @@ Install the tool, fix `PATH`, or invoke Forgejo's own binary.
 
 ## `fleetjobs: exit 137: … ran short of memory`
 
-Local memory ran out and `systemd-oomd or the kernel` killed the job.
+Local memory ran out; the line names the killer: `systemd-oomd or the kernel` or the memory guard of a wrapper host (an app that starts your agents).
 
 Wait for the automatic retry ([Placement](/guide/placement#when-memory-runs-out)), or list the [night queue](/guide/night).
 

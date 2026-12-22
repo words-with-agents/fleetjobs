@@ -17,7 +17,7 @@ icon: i-lucide-settings
 
 ## `local`
 
-Lowers the five slots (`heavy-1`..`light-2`); see [Placement](/guide/placement#lanes-and-slots). Values above defaults open nothing; non-numbers are ignored.
+Lowers the five slots (`heavy-1`..`light-2`); see [Placement](/guide/placement#lanes-and-slots). Higher values open no new slots; a lane adds both fields (`heavy: 3`, `idle: 0` runs three while idle). Non-numbers are ignored.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -27,7 +27,7 @@ Lowers the five slots (`heavy-1`..`light-2`); see [Placement](/guide/placement#l
 | `lightExtra` | `number` | `1` | Extra light slot while CPU pressure is low (`light-2`); set to `0` alongside `light` to close local light slots |
 
 > [!NOTE]
-> With `heavy` and `idle` at `0`, local-only jobs wait with `the local slots are full` until the caller stops (or until abandoned if unwatched).
+> With `heavy` and `idle` at `0`, local-only jobs wait with `the local slots are full` until the caller stops (or until abandoned if unwatched). `short` heavy jobs can still borrow `light-1` unless `light` and `lightExtra` are `0`.
 
 ## `hosts`
 

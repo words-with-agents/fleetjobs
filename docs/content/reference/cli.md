@@ -10,7 +10,7 @@ icon: i-lucide-terminal
 | Global flag | Effect |
 | --- | --- |
 | `--help`, `-h` | Print usage and exit `0`; bare `fj` prints usage and exits `2` |
-| `--version` | Print version only as the sole argument (`fj --version`); beside anything else, exits `2` |
+| `--version` | Print version and exit `0` among `fj` flags (even `--format agent`); after a command it passes through (`fj node --version`) |
 | `--json` | Print `fleetjobs/status@1` (`status`), `fleetjobs/replay@2` (`replay`), bare ID (`submit`), or `{}` (`night`) |
 | `--format <fmt>` | Force `text`, `agent` (coding-agent default), `json`, or `jsonl` ([`FLEETJOBS_FORMAT`](/reference/environment)) |
 
