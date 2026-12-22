@@ -426,8 +426,12 @@ function installs(a: RunArgs, mirror: string): [string, string[], string][] {
   const manifest = read(join(mirror, "package.json"));
   if (manifest) {
     try {
-      const root = JSON.parse(manifest) as { scripts?: Record<string, string> };
-      if (root.scripts?.["pnpm:devPreinstall"]) return [command(a, mirror, ".", a.install)];
+      const root: unknown = JSON.parse(manifest);
+      if (root && typeof root === "object" && "scripts" in root) {
+        const { scripts } = root;
+        if (scripts && typeof scripts === "object" && "pnpm:devPreinstall" in scripts)
+          return [command(a, mirror, ".", a.install)];
+      }
     } catch {
       // Let pnpm diagnose malformed manifests.
       return [command(a, mirror, ".", a.install)];
