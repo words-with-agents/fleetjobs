@@ -9,7 +9,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import type { Host, Job, Mirror, QueueState, Sinks, Transport } from "./schema.ts";
 import { allHosts } from "whohosts/adapters";
 import { readConfig } from "./store.ts";
-import { localTransport, probeAnswer, sshTransport } from "./transport.ts";
+import { canonicalPath, localTransport, probeAnswer, sshTransport } from "./transport.ts";
 
 export interface RemoteConfig {
   hosts: Host[];
@@ -229,8 +229,10 @@ export function eligibility(
   if (config.hosts.length === 0) return { local: "the config lists no hosts" };
   if (job.remote === "auto" && !offloadable(job.argv))
     return { local: "only builds, tests, typechecks and lint run elsewhere" };
-  const root = git(job.cwd, ["rev-parse", "--show-toplevel"]);
-  if (root === undefined) return { local: "it is not in a git checkout" };
+  const rawRoot = git(job.cwd, ["rev-parse", "--show-toplevel"]);
+  if (rawRoot === undefined) return { local: "it is not in a git checkout" };
+  const root = canonicalPath(rawRoot);
+  const cwd = canonicalPath(job.cwd);
   const slug = repoSlug(root);
   const never = config.never.find((pattern) => slug !== undefined && glob(pattern).test(slug));
   if (never !== undefined) return { local: `the config keeps ${never} here` };
@@ -253,7 +255,7 @@ export function eligibility(
     return { local: "the checkout has no lockfile to install from" };
   return {
     root,
-    cwd: job.cwd,
+    cwd,
     rootCommit: git(root, ["rev-list", "--max-parents=0", "HEAD"])?.split("\n").at(-1) ?? "",
     lockHash: lockHash(root),
     ...(install === undefined ? {} : { install }),
