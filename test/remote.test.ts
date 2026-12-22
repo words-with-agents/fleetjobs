@@ -1,6 +1,16 @@
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  link,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -440,6 +450,47 @@ describe("a run on a host", () => {
     expect(await installs()).toBe(2);
   });
 
+  it("links packages from the shared store, then runs install scripts at the checkout's path", async () => {
+    const home = join(hosts(), "h1");
+    const bin = join(home, ".local", "bin");
+    const mirror = join(home, "overflow", "mirror", "work", "app");
+    await mkdir(bin, { recursive: true });
+    await mkdir(mirror, { recursive: true });
+    await writeFile(
+      join(bin, "pnpm"),
+      '#!/bin/sh\necho "${SANDBOX:-mirror} $*" >> "$HOME/installs"; mkdir -p node_modules\n',
+      { mode: 0o755 },
+    );
+    // Runs what follows "--" in the mirror, as the mount at the checkout's path would.
+    await writeFile(
+      join(bin, "bwrap"),
+      `#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done; shift; cd "${mirror}" && SANDBOX=checkout exec "$@"\n`,
+      { mode: 0o755 },
+    );
+    execFileSync(
+      process.execPath,
+      [
+        join(import.meta.dirname, "../src/host.ts"),
+        "run",
+        "1",
+        "/work/app",
+        ".",
+        "hash",
+        "pnpm install",
+        "bwrap",
+        "--",
+        "true",
+      ],
+      { env: { ...process.env, HOME: home }, input: "{}\n", stdio: "pipe" },
+    );
+    const store = join(home, "overflow", "store");
+    expect((await readFile(join(home, "installs"), "utf8")).trim().split("\n")).toEqual([
+      `mirror install --ignore-scripts --store-dir ${store}`,
+      `checkout install --ignore-scripts --store-dir ${store}`,
+      `checkout --store-dir ${store} -r rebuild --pending`,
+    ]);
+  });
+
   it.each(["finishes", "fails"])("honours cancellation before copy-in %s", async (outcome) => {
     const j = job();
     const run = vi.fn(async () => ({ started: true, exit: 0 }));
@@ -820,6 +871,41 @@ describe("mirror eviction on a host", () => {
     // Used in the last hour: a job may be about to start in it.
     expect(existsSync(recent)).toBe(true);
     expect(existsSync(join(overflow(), `mirror${repo()}`))).toBe(true);
+  });
+
+  /** A package file in the shared store, linked into each of `mirrors`. */
+  async function packageIn(name: string, ...mirrors: string[]): Promise<string> {
+    const file = join(overflow(), "store", "v11", "files", "00", name);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, name);
+    for (const mirror of mirrors) await link(file, join(mirror, name));
+    return file;
+  }
+
+  it("deletes the store files only an evicted mirror linked", async () => {
+    const idle = await mirrorAt("idle", 4 * 24 * HOUR);
+    const recent = await mirrorAt("recent", HOUR / 2);
+    const alone = await packageIn("alone", idle);
+    const shared = await packageIn("shared", idle, recent);
+    const index = join(overflow(), "store", "v11", "index.db");
+    await writeFile(index, "");
+    evict();
+    expect([existsSync(alone), existsSync(shared), existsSync(index)]).toEqual([false, true, true]);
+  });
+
+  it("keeps the store and the other mirrors while a slot installs", async () => {
+    const idle = await mirrorAt("idle", 5 * HOUR);
+    const downloaded = await packageIn("downloaded");
+    const slot = join(overflow(), "fleetjobs-slot-1");
+    await mkdir(slot);
+    await writeFile(join(slot, "pid"), String(process.pid));
+    await writeFile(join(slot, "installing"), "");
+    process.env.FLEETJOBS_HOST_KEEP_FREE_GB = "1000000";
+    evict();
+    expect([existsSync(downloaded), existsSync(idle)]).toEqual([true, true]);
+    await rm(join(slot, "installing"));
+    evict();
+    expect([existsSync(downloaded), existsSync(idle)]).toEqual([false, false]);
   });
 
   it("keeps the mirror a slot runs in", async () => {

@@ -41,7 +41,7 @@ install, i, add, remove, rm, update, up, upgrade, link, unlink, dlx, create, ini
 | --- | --- |
 | Copy in | `rsync` syncs the checkout and uncommitted changes to `~/overflow/mirror<checkout path>`, skipping files over 50 MB |
 | Never copied in | `node_modules`, `.git`, `.env`, `.env.*`, `.dev.vars*`, `*.pem`, `.output/`, `.wrangler/`, `.data/`, `coverage/`, `.turbo/`, `.cache/`, `.vercel/`, `.netlify/`, `*.log`, `.DS_Store`, `/.fleetjobs-*`, and gitignored files except `dist` and `.nuxt` |
-| Install | With a lockfile, the host reinstalls when `node_modules` is missing or a lockfile, source `package.json`, `patches/*`, `pnpm-workspace.yaml`, `.npmrc` or `.pnpmfile.cjs` changes. If installation failed with the same inputs, the host returns `203` without retrying until you [clear the failure marker](/reference/troubleshooting). Runs `pnpm install --frozen-lockfile --prefer-offline` or `npm ci --no-audit --no-fund` with `CI=1`, printing `fleetjobs: installing dependencies on <host>, once per lockfile` |
+| Install | With a lockfile, the host reinstalls when `node_modules` is missing or a lockfile, source `package.json`, `patches/*`, `pnpm-workspace.yaml`, `.npmrc` or `.pnpmfile.cjs` changes. If installation failed with the same inputs, the host returns `203` without retrying until you [clear the failure marker](/reference/troubleshooting). Runs `pnpm install --frozen-lockfile --prefer-offline` or `npm ci --no-audit --no-fund` with `CI=1`; pnpm packages are hard-linked from `~/overflow/store`, which all mirrors share. Prints `fleetjobs: installing dependencies on <host>, once per lockfile` |
 | Run | Runs under `nice -n 10` and `bwrap`, streaming stdout and stderr, one job per checkout per host (a second waits with `another job of this checkout runs on <host>`). Dropping SSH sends `TERM`, then `KILL` 30 s later; a refused job runs locally without trying another host |
 | Copy back | Written files (never `.git`, `.fleetjobs-*`, or a `node_modules` beside a `package.json` the job left untouched) are SHA-256 verified; copy-back failure turns exit `0` into `74` (nonzero exits stand) |
 
@@ -76,4 +76,4 @@ Probes report free slots and busy reasons (or `down: <ssh error>`). Without host
 
 ## Mirror cleanup
 
-Mirrors keep `node_modules` between jobs and are deleted after 3 days unused, or oldest-first under 30 GB free (`FLEETJOBS_HOST_KEEP_FREE_GB`). Active mirrors and those used in the last hour stay; deletions and failures log to `~/overflow/evicted.log`.
+Mirrors keep `node_modules` between jobs and are deleted after 3 days unused, or oldest-first under 30 GB free (`FLEETJOBS_HOST_KEEP_FREE_GB`). Eviction also deletes the files in `~/overflow/store` that no mirror links, unless a job is installing. Active mirrors and those used in the last hour stay; deletions and failures log to `~/overflow/evicted.log`.

@@ -41,6 +41,12 @@ const MAX_OTHERS = limit("FLEETJOBS_HOST_MAX_OTHERS", 25);
 const KEEP_FREE_GB = limit("FLEETJOBS_HOST_KEEP_FREE_GB", 30);
 const HOUR = 3_600_000;
 const mirrors = join(base, "mirror");
+/** The pnpm store every mirror links its packages from. */
+const store = join(base, "store");
+/** Held while unused store files are deleted, so no install links one that is going away. */
+const PRUNING = join(base, "pruning");
+/** In a slot's folder while it installs. */
+const INSTALLING = "installing";
 /** Touched when a mirror is synced and when a job starts in it. */
 const USED = ".fleetjobs-mirror-used";
 /** Matches what a mirror lacks: .git, and the caller's own /tmp files. */
@@ -198,9 +204,34 @@ function startEvicting(): void {
 }
 
 /**
+ * Deletes the store files no mirror links. False when a slot is installing: a file it just
+ * downloaded has no link yet.
+ */
+function pruneStore(): boolean {
+  if (!existsSync(store)) return true;
+  rmSync(PRUNING, { recursive: true, force: true });
+  mkdirSync(PRUNING);
+  try {
+    writeFileSync(join(PRUNING, "pid"), String(process.pid));
+    if (liveSlots().some((slot) => existsSync(join(slot, INSTALLING)))) return false;
+    for (const entry of readdirSync(store, { recursive: true, withFileTypes: true })) {
+      const file = join(entry.parentPath, entry.name);
+      // Only package files: pnpm's index has one link too, and pnpm downloads what it finds missing.
+      if (entry.isFile() && file.includes(`${sep}files${sep}`) && statSync(file).nlink === 1)
+        rmSync(file);
+    }
+    return true;
+  } finally {
+    rmSync(PRUNING, { recursive: true, force: true });
+  }
+}
+
+/**
  * Deletes mirrors unused for three days, then the least recently used ones while free disk is
  * under FLEETJOBS_HOST_KEEP_FREE_GB. It keeps the mirrors a slot runs in and those used in the
  * last hour, which a job may be about to start in. Each deletion is a line in ~/overflow/evicted.log.
+ * A mirror's packages take disk until the store is pruned. So when disk is short it prunes before it
+ * deletes a mirror, and again after every ten.
  */
 function evict(): void {
   const lock = join(base, "evicting");
@@ -218,10 +249,15 @@ function evict(): void {
   try {
     writeFileSync(join(lock, "pid"), String(process.pid));
     const candidates = listMirrors();
+    let unpruned = freeDisk() < KEEP_FREE_GB * GB ? 10 : 0;
     for (let candidate = candidates.pop(); candidate !== undefined; candidate = candidates.pop()) {
       const { path, used } = candidate;
       const age = Date.now() - used;
       if (age < HOUR) break;
+      if (unpruned === 10) {
+        if (!pruneStore()) return;
+        unpruned = 0;
+      }
       const why =
         age > 3 * 24 * HOUR
           ? "unused for 3 days"
@@ -244,6 +280,7 @@ function evict(): void {
         continue;
       }
       log(path, why);
+      unpruned++;
       for (let dir = dirname(path); dir !== mirrors; dir = dirname(dir))
         try {
           rmdirSync(dir);
@@ -251,6 +288,7 @@ function evict(): void {
           break; // another mirror lives under it
         }
     }
+    if (unpruned > 0) pruneStore();
   } finally {
     rmSync(lock, { recursive: true, force: true });
   }
@@ -285,6 +323,13 @@ function stale(dir: string): boolean {
   return stat === undefined || Date.now() - stat.mtimeMs > 60_000;
 }
 
+function liveSlots(): string[] {
+  return readdirSync(base)
+    .filter((entry) => /^fleetjobs-slot-\d+$/.test(entry))
+    .map((entry) => join(base, entry))
+    .filter((slot) => !stale(slot));
+}
+
 function slotPids(): number[] {
   if (!existsSync(base)) return [];
   return readdirSync(base)
@@ -295,9 +340,8 @@ function slotPids(): number[] {
 
 /** The mirrors live slots run in. */
 function slotMirrors(): string[] {
-  return readdirSync(base)
-    .filter((entry) => /^fleetjobs-slot-\d+$/.test(entry) && !stale(join(base, entry)))
-    .map((entry) => read(join(base, entry, "mirror")))
+  return liveSlots()
+    .map((slot) => read(join(slot, "mirror")))
     .filter((mirror): mirror is string => mirror !== undefined);
 }
 
@@ -369,6 +413,22 @@ function command(
     : [nice[0]!, nice.slice(1), join(mirror, rel)];
 }
 
+/**
+ * What installs a mirror's dependencies, in order. Linux refuses a hard link between two mounts,
+ * so under bwrap pnpm cannot link from a store outside the mirror and would download a whole store
+ * into each one. It links from the shared store at the mirror's own path first. Under bwrap it then
+ * rewrites the paths it recorded and runs the install scripts, which record paths too.
+ */
+function installs(a: RunArgs, mirror: string): [string, string[], string][] {
+  if (!a.wrap || a.install[0] !== "pnpm") return [command(a, mirror, ".", a.install)];
+  const link = [...a.install, "--ignore-scripts", "--store-dir", store];
+  return [
+    command({ ...a, wrap: false }, mirror, ".", link),
+    command(a, mirror, ".", link),
+    command(a, mirror, ".", ["pnpm", "--store-dir", store, "-r", "rebuild", "--pending"]),
+  ];
+}
+
 async function run(a: RunArgs): Promise<number> {
   const mirror = join(base, `mirror${a.root}`);
   if (!existsSync(mirror)) exit(202, `no mirror at ${mirror}`);
@@ -399,16 +459,19 @@ async function run(a: RunArgs): Promise<number> {
         `dependencies for this lockfile failed to install on ${name} before (see ${mirror}/.fleetjobs-install.log)`,
       );
     process.stderr.write(`fleetjobs: installing dependencies on ${name}, once per lockfile\n`);
-    const [cmd, cmdArgs, cwd] = command(a, mirror, ".", a.install);
+    // Before the wait: a prune that starts after this line sees it and stops.
+    writeFileSync(join(slot, INSTALLING), "");
+    while (existsSync(PRUNING) && !stale(PRUNING)) await sleep(200);
     const log = openSync(join(mirror, ".fleetjobs-install.log"), "w");
     // CI=1: pnpm stops instead of asking when it would remove node_modules.
-    const result = spawnSync(cmd, cmdArgs, {
-      cwd,
-      env: { ...env, CI: "1" },
-      stdio: ["ignore", log, log],
-    });
+    const done = installs(a, mirror).every(
+      ([cmd, cmdArgs, cwd]) =>
+        spawnSync(cmd, cmdArgs, { cwd, env: { ...env, CI: "1" }, stdio: ["ignore", log, log] })
+          .status === 0,
+    );
     closeSync(log);
-    if (result.status !== 0) {
+    rmSync(join(slot, INSTALLING));
+    if (!done) {
       writeFileSync(join(mirror, ".fleetjobs-install-failed"), a.lockHash);
       const tail = readFileSync(join(mirror, ".fleetjobs-install.log"), "utf8")
         .split("\n")
