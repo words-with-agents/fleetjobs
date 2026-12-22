@@ -421,6 +421,18 @@ function command(
  */
 function installs(a: RunArgs, mirror: string): [string, string[], string][] {
   if (!a.wrap || a.install[0] !== "pnpm") return [command(a, mirror, ".", a.install)];
+  // A pending rebuild skips devPreinstall. Let pnpm run the entire lifecycle at the
+  // checkout path for these projects, including any configured script restrictions.
+  const manifest = read(join(mirror, "package.json"));
+  if (manifest) {
+    try {
+      const root = JSON.parse(manifest) as { scripts?: Record<string, string> };
+      if (root.scripts?.["pnpm:devPreinstall"]) return [command(a, mirror, ".", a.install)];
+    } catch {
+      // Let pnpm diagnose malformed manifests.
+      return [command(a, mirror, ".", a.install)];
+    }
+  }
   const link = [...a.install, "--ignore-scripts", "--store-dir", store];
   return [
     command({ ...a, wrap: false }, mirror, ".", link),

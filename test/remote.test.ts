@@ -450,17 +450,19 @@ describe("a run on a host", () => {
     expect(await installs()).toBe(2);
   });
 
-  it("links packages from the shared store, then runs install scripts at the checkout's path", async () => {
+  async function wrappedInstall(pnpm: string, hook?: string): Promise<string> {
     const home = join(hosts(), "h1");
     const bin = join(home, ".local", "bin");
     const mirror = join(home, "overflow", "mirror", "work", "app");
     await mkdir(bin, { recursive: true });
     await mkdir(mirror, { recursive: true });
-    await writeFile(
-      join(bin, "pnpm"),
-      '#!/bin/sh\necho "${SANDBOX:-mirror} $*" >> "$HOME/installs"; mkdir -p node_modules\n',
-      { mode: 0o755 },
-    );
+    await writeFile(join(bin, "pnpm"), pnpm, { mode: 0o755 });
+    if (hook) {
+      await writeFile(
+        join(mirror, "package.json"),
+        JSON.stringify({ scripts: { "pnpm:devPreinstall": hook } }),
+      );
+    }
     // Runs what follows "--" in the mirror, as the mount at the checkout's path would.
     await writeFile(
       join(bin, "bwrap"),
@@ -486,6 +488,32 @@ describe("a run on a host", () => {
     // Left open: a host stops the job when its input closes.
     run.stdin.write("{}\n");
     expect(await new Promise((resolve) => run.on("close", resolve))).toBe(0);
+    return home;
+  }
+
+  const recordInstall =
+    '#!/bin/sh\necho "${SANDBOX:-mirror} $*" >> "$HOME/installs"; mkdir -p node_modules\n';
+
+  it("lets pnpm handle devPreinstall in one wrapped install", async () => {
+    const home = await wrappedInstall(recordInstall, "true");
+    expect(await readFile(join(home, "installs"), "utf8")).toBe("checkout install\n");
+  });
+
+  // The CI run through pnpm test supplies the actual pnpm executable.
+  const pnpm = process.env.npm_execpath;
+  it.runIf(pnpm?.includes("pnpm"))(
+    "runs devPreinstall once at the checkout before linking",
+    async () => {
+      const home = await wrappedInstall(
+        `#!/bin/sh\nexec "${pnpm}" "$@"\n`,
+        'test ! -d node_modules && echo "$SANDBOX" >> "$HOME/hooks"',
+      );
+      expect(await readFile(join(home, "hooks"), "utf8")).toBe("checkout\n");
+    },
+  );
+
+  it("links packages from the shared store, then runs install scripts at the checkout's path", async () => {
+    const home = await wrappedInstall(recordInstall);
     const store = join(home, "overflow", "store");
     expect((await readFile(join(home, "installs"), "utf8")).trim().split("\n")).toEqual([
       `mirror install --ignore-scripts --store-dir ${store}`,
