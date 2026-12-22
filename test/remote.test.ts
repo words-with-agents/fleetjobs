@@ -467,7 +467,7 @@ describe("a run on a host", () => {
       `#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done; shift; cd "${mirror}" && SANDBOX=checkout exec "$@"\n`,
       { mode: 0o755 },
     );
-    execFileSync(
+    const run = spawn(
       process.execPath,
       [
         join(import.meta.dirname, "../src/host.ts"),
@@ -481,8 +481,11 @@ describe("a run on a host", () => {
         "--",
         "true",
       ],
-      { env: { ...process.env, HOME: home }, input: "{}\n", stdio: "pipe" },
+      { env: { ...process.env, HOME: home }, stdio: ["pipe", "ignore", "ignore"] },
     );
+    // Left open: a host stops the job when its input closes.
+    run.stdin.write("{}\n");
+    expect(await new Promise((resolve) => run.on("close", resolve))).toBe(0);
     const store = join(home, "overflow", "store");
     expect((await readFile(join(home, "installs"), "utf8")).trim().split("\n")).toEqual([
       `mirror install --ignore-scripts --store-dir ${store}`,
