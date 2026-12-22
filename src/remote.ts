@@ -2,14 +2,14 @@
 // and one run on a host from copying the checkout to copying back what the job wrote.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { Host, Job, Mirror, QueueState, Sinks, Transport } from "./schema.ts";
 import { allHosts } from "whohosts/adapters";
 import { readConfig } from "./store.ts";
-import { canonicalPath, localTransport, probeAnswer, sshTransport } from "./transport.ts";
+import { localTransport, probeAnswer, sshTransport } from "./transport.ts";
 
 export interface RemoteConfig {
   hosts: Host[];
@@ -231,8 +231,18 @@ export function eligibility(
     return { local: "only builds, tests, typechecks and lint run elsewhere" };
   const rawRoot = git(job.cwd, ["rev-parse", "--show-toplevel"]);
   if (rawRoot === undefined) return { local: "it is not in a git checkout" };
-  const root = canonicalPath(rawRoot);
-  const cwd = canonicalPath(job.cwd);
+  let root: string;
+  let cwd: string;
+  try {
+    root = realpathSync(rawRoot);
+    cwd = realpathSync(job.cwd);
+  } catch {
+    // Mixing a symlink path with a physical path can point outside the mirror.
+    return { local: "the checkout or working directory could not be resolved" };
+  }
+  const rel = relative(root, cwd);
+  if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`))
+    return { local: "the working directory is outside the checkout" };
   const slug = repoSlug(root);
   const never = config.never.find((pattern) => slug !== undefined && glob(pattern).test(slug));
   if (never !== undefined) return { local: `the config keeps ${never} here` };

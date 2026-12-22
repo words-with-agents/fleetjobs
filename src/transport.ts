@@ -3,7 +3,7 @@
 // on the host side, so a test exercises the same slots, install and copy-back code as a host.
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { mkdir, open, writeFile } from "node:fs/promises";
 import { dirname, extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -73,14 +73,6 @@ interface Reach {
   mirror(h: Host, root: string): Promise<{ path: string; options: string[] }>;
   /** Whether host.ts runs jobs under bwrap at the checkout's own path. */
   wrap: boolean;
-}
-
-export function canonicalPath(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
-  }
 }
 
 const quote = (word: string): string => `'${word.replaceAll("'", `'\\''`)}'`;
@@ -193,7 +185,7 @@ function scriptTransport(reach: Reach): Transport {
     },
 
     async run(h, m, argv, out, signal, env) {
-      const rel = relative(canonicalPath(m.root), canonicalPath(m.cwd)) || ".";
+      const rel = relative(m.root, m.cwd) || ".";
       const child = reach.start(h, [
         "run",
         String(h.slots),

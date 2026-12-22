@@ -164,6 +164,24 @@ describe("a run on a host", () => {
     );
   });
 
+  it("keeps the synced working directory when the local directory becomes a symlink", async () => {
+    const cwd = join(repo(), "src");
+    const transport = localTransport(hosts());
+    const result = await runOn(
+      ["cat", "a.txt"],
+      { cwd },
+      {
+        ...transport,
+        async sync(h, m) {
+          await transport.sync(h, m);
+          await rm(cwd, { recursive: true });
+          await symlink(dir, cwd);
+        },
+      },
+    );
+    expect(result.stdout, result.stderr).toBe("source\n");
+  });
+
   it("runs from a symlinked checkout and a checkout path containing $ replacement patterns", async () => {
     // Control: running from a normal subdirectory of the checkout.
     const control = await runOn(["cat", "a.txt"], { cwd: join(repo(), "src") });
