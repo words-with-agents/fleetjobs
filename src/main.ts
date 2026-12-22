@@ -30,7 +30,7 @@ Usage:
   fj status [--json]            list queued, running and recent jobs
   fj night [list|run]           list the night queue or run all queued and accepted jobs
   fj night <accept|reject|show> <id>  manage one night job
-  fj replay [--log <file>] [--host <h:n>] [--json]  run the scheduler over the job log
+  fj replay [options] [--json]  run the scheduler over the job log
 
 A job outlives the fleetjobs that started it: Ctrl-C cancels it, a killed fleetjobs leaves it
 running, and fj wait <id> picks it up again. Stdin is not passed to the job. A non-empty file
@@ -38,13 +38,15 @@ redirected to stdin gets a warning; pipes are not checked.
 
 Options:
   --light          use the light lane
-  --log <file>     with replay, a job log to read; repeatable (default: current and rolled job logs)
-  --from <day>     with replay, the first day to replay, YYYY-MM-DD
-  --to <day>       with replay, the last day to replay, YYYY-MM-DD
-  --host <h:n>     with replay, a host with n slots the scheduler may use; repeatable
   --format <fmt>   choose text, agent, json or jsonl
   --json           print the document as JSON
   --version        print the version
+
+Replay options:
+  --log <file>     job log to read, repeatable (default: current and rolled job logs)
+  --from <day>     first day to replay (YYYY-MM-DD)
+  --to <day>       last day to replay (YYYY-MM-DD)
+  --host <h:n>     host with n slots for the scheduler, repeatable
 `;
 
 const options = {
