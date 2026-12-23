@@ -295,3 +295,30 @@ it("says how long a queued job waited, and how much of its limit a job that time
     delete process.env.FLEETJOBS_MAX;
   }
 }, 20_000);
+
+it("records in the job log how long the job waited for each reason", async () => {
+  const home = join(dir, "home");
+  const config = join(home, ".config/fleetjobs/config.json");
+  await mkdir(join(home, ".config/fleetjobs"), { recursive: true });
+  await writeFile(config, JSON.stringify({ local: { heavy: 0, idle: 0 } }));
+  const previousHome = process.env.HOME;
+  Object.assign(process.env, { HOME: home, FLEETJOBS_NO_SCOPE: "1" });
+  try {
+    const client = fj(["sh", "-c", "exit 0"]);
+    await until(async () => (await jobStderr()).includes("is waiting because"));
+    await sleep(1200);
+    await writeFile(config, JSON.stringify({ local: { heavy: 2 } }));
+    expect((await client.done).code).toBe(0);
+    // The client can return before the supervisor has written the log.
+    const read = (): Promise<string> =>
+      readFile(join(dir, "store", "log", "jobs.jsonl"), "utf8").catch(() => "");
+    await until(async () => (await read()) !== "");
+    const { waits } = JSON.parse((await read()).trim()) as Job;
+    expect(Object.keys(waits ?? {})).toEqual(["the local slots are full"]);
+    expect(waits!["the local slots are full"]).toBeGreaterThanOrEqual(1);
+  } finally {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    delete process.env.FLEETJOBS_NO_SCOPE;
+  }
+}, 20_000);

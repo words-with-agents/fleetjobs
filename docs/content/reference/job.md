@@ -73,6 +73,7 @@ Only a job's supervisor writes its `job.json`; a record whose owner died frees i
 | `exit` | `number?` | Final exit code when done |
 | `owner` | `{ pid, start }` | Supervisor PID and start time in clock ticks since boot |
 | `attempts` | `array` | `{ where, exit, seconds, why? }`; `why` is `"environment"`, `"timeout"`, `"copy-back failed"`, `"copy failed"`, `"not started"`, `"cancelled"`, or `"oom"` |
+| `waits` | `Record<string, number>?` | Seconds in the queue by reason, such as `heavy-1 frees first` or `the local slots are full`; detail in brackets is left out. Absent when the job never waited |
 
 In `attempts`, `200` to `205` (host's `fleetjobs:` line says why) and `208` (only with `why: "copy failed"`, first copy failed) mean the job never started; `255` means `ssh` failed (`ssh`'s error, not `fleetjobs:`). `206` means the job failed for something the mirror or the host lacks ([Trust](/guide/trust)). Any other code except `74`, `124`, and `130` (cancelled) is the command's own.
 
