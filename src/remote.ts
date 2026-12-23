@@ -54,7 +54,7 @@ const LOCAL_WORDS =
   /^(install|i|add|remove|rm|update|up|upgrade|link|unlink|dlx|create|init|publish|deploy|release|changeset|dev|serve|preview|start|watch|--watch|-w|playwright|cypress|.*e2e.*|docker|docker-compose|wrangler|migrate|db:.*|prisma|drizzle-kit)$/;
 /** Builds, tests, typechecks and lint read the checkout and report, so a mirror serves them. */
 const REMOTE_WORDS =
-  /^(tsc|vue-tsc|tsgo|typecheck|type-check|typecheck:.*|vitest|test|test:.*|lint|lint:.*|eslint|oxlint|biome|knip|build|build:.*|pack|generate|check|check:.*|--noEmit|.*#(build|test|typecheck|lint|check)|.*typecheck.*\.(mjs|js|ts))$/;
+  /^(tsc|vue-tsc|tsgo|typecheck|type-check|typecheck:.*|vitest|test|test:.*|lint|lint:.*|eslint|oxlint|biome|knip|vite-doctor|doctor|doctor:.*|build|build:.*|pack|generate|check|check:.*|--noEmit|.*#(build|test|typecheck|lint|check)|.*typecheck.*\.(mjs|js|ts))$/;
 // The same flag can take a value in one command and stand alone in another.
 const WRAPPER_OPTIONS = new Map([
   ["env", ["-C", "--chdir", "-u", "--unset"]],
@@ -95,13 +95,15 @@ export function commandArgs(argv: readonly string[]): string[] {
   const args: string[] = [];
   let wrapper: string[] | undefined;
   let runner = false;
+  let vpRun = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (wrapper?.includes(arg) && i + 1 < argv.length) {
       args.push(arg, argv[++i]!);
       continue;
     }
-    if (VALUE_FLAGS.has(arg)) {
+    // `vp run -t` takes no value: it also runs the tasks the named one depends on.
+    if (VALUE_FLAGS.has(arg) && !(vpRun && !runner && arg === "-t")) {
       i++;
       continue;
     }
@@ -111,6 +113,7 @@ export function commandArgs(argv: readonly string[]): string[] {
       // A shell owns even a flag-like $0. A test or commit can name a path like test/bash.
       const name = basename(arg);
       if (!runner && /^(?:ba|da|z|k)?sh$/.test(name)) return args.concat(argv.slice(i));
+      vpRun ||= arg === "run" && basename(argv[i - 1] ?? "") === "vp";
       if (!/^(recursive|multi|m)$/.test(arg) || wrapper !== WRAPPER_OPTIONS.get("pnpm"))
         wrapper = WRAPPER_OPTIONS.get(name);
       runner ||=

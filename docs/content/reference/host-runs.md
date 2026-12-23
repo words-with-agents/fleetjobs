@@ -26,10 +26,10 @@ A job runs on a host only when every rule passes; waiting lines omit the first r
 
 ## Command word lists
 
-Arguments split on whitespace and match by basename after `/`. Values after `-t`, `--testNamePattern`, `-g`, `--grep`, `-m`, or `--message` are skipped.
+Arguments split on whitespace and match by basename after `/`. Values after `-t`, `--testNamePattern`, `-g`, `--grep`, `-m`, or `--message` are skipped. After `vp run`, `-t` takes no value.
 
 ```text [Remote words (allowed)]
-tsc, vue-tsc, tsgo, typecheck, type-check, typecheck:*, vitest, test, test:*, lint, lint:*, eslint, oxlint, biome, knip, build, build:*, pack, generate, check, check:*, --noEmit, *#build, *#test, *#typecheck, *#lint, *#check, *typecheck*.{mjs,js,ts}
+tsc, vue-tsc, tsgo, typecheck, type-check, typecheck:*, vitest, test, test:*, lint, lint:*, eslint, oxlint, biome, knip, vite-doctor, doctor, doctor:*, build, build:*, pack, generate, check, check:*, --noEmit, *#build, *#test, *#typecheck, *#lint, *#check, *typecheck*.{mjs,js,ts}
 ```
 
 ```text [Local words (keep the job here unless FLEETJOBS_REMOTE=1)]

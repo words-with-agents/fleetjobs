@@ -761,6 +761,22 @@ describe("which jobs may leave", () => {
     expect(why(job({ remote: "any", argv: ["echo"] }))).toBeUndefined();
   });
 
+  it("reads -t after vp run as a flag without a value, and as a test name once a test runs", async () => {
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "");
+    const reason = (argv: string[]) => why(job({ remote: "auto", argv }));
+    expect(reason(["pnpm", "exec", "vp", "run", "--cache", "-t", "@a/ui#build"])).toBeUndefined();
+    expect(reason(["sh", "-c", "node_modules/.bin/vp run -t ui#build"])).toBeUndefined();
+    expect(reason(["vp", "run", "-t", "deploy"])).toBeDefined();
+    expect(reason(["vp", "run", "test", "-t", "deploy"])).toBeUndefined();
+  });
+
+  it("sends Vite Doctor and doctor scripts", async () => {
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "");
+    const reason = (argv: string[]) => why(job({ remote: "auto", argv }));
+    expect(reason(["node_modules/.bin/vite-doctor", ".", "--strict"])).toBeUndefined();
+    expect(reason(["pnpm", "exec", "vp", "run", "doctor:typescript"])).toBeUndefined();
+  });
+
   it("keeps a job in a folder with its own lockfile here", async () => {
     await writeFile(join(repo(), "pnpm-lock.yaml"), "");
     const cwd = join(repo(), "packages", "ui", "frameworks", "steps");

@@ -70,7 +70,7 @@ describe("which remote results run here again", () => {
 describe("the table", () => {
   it.skipIf(process.getuid?.() === 0)("never replaces a table it cannot read", async () => {
     const file = join(dir, "store", "trust.json");
-    await recordConfirmation("old", 1, 0, 1000);
+    await recordConfirmation("old", ["old"], 1, 0, 1000);
     const before = await readFile(file, "utf8");
     await chmod(file, 0o200);
     await expect(recordRemote("new", 0)).rejects.toMatchObject({ code: "EACCES" });
@@ -78,22 +78,44 @@ describe("the table", () => {
     expect(await readFile(file, "utf8")).toBe(before);
   });
 
-  it("counts a disagreement and keeps the command here for a day", async () => {
+  const a = ["vp", "test", "run", "a.test.ts"];
+  const b = ["vp", "test", "run", "b.test.ts"];
+
+  it("keeps only the command that failed on the host and passed here, for a day", async () => {
     await recordRemote("k", 1);
-    expect(await recordConfirmation("k", 1, 0, 1000)).toBe(true);
+    expect(await recordConfirmation("k", a, 1, 0, 1000)).toBe(true);
     const entry = (await readTrust()).k!;
     expect(entry).toEqual({
       remotePass: 0,
       remoteFail: 1,
       disagreements: 1,
-      localOnlyUntil: 1000 + DAY,
+      localOnlyCommands: { "vp test run a.test.ts": 1000 + DAY },
     });
-    expect(localOnly(entry, 1000 + DAY - 1)).toBe(true);
-    expect(localOnly(entry, 1000 + DAY)).toBe(false);
+    expect(localOnly(entry, a, 1000 + DAY - 1)).toBe(true);
+    expect(localOnly(entry, a, 1000 + DAY)).toBe(false);
+    expect(localOnly(entry, b, 1000)).toBe(false);
+    // The full suite's text is also the entry's key, and must not stand for every file.
+    await recordConfirmation("k", a.slice(0, 3), 1, 0, 1000);
+    expect(localOnly((await readTrust()).k, b, 1000)).toBe(false);
+  });
+
+  it("keeps every command of the entry here after a host passed what failed here", async () => {
+    expect(await recordConfirmation("k", a, 0, 1, 1000)).toBe(true);
+    const entry = (await readTrust()).k!;
+    expect(localOnly(entry, b, 1000 + DAY - 1)).toBe(true);
+    expect(localOnly(entry, b, 1000 + DAY)).toBe(false);
+  });
+
+  it("forgets commands whose day is over when it records another", async () => {
+    await recordConfirmation("k", a, 1, 0, 1000);
+    await recordConfirmation("k", b, 1, 0, 1000 + DAY);
+    expect((await readTrust()).k!.localOnlyCommands).toEqual({
+      "vp test run b.test.ts": 1000 + 2 * DAY,
+    });
   });
 
   it("records no disagreement when the local rerun fails too", async () => {
-    expect(await recordConfirmation("k", 1, 2, 1000)).toBe(false);
+    expect(await recordConfirmation("k", ["a"], 1, 2, 1000)).toBe(false);
     expect((await readTrust()).k).toBeUndefined();
   });
 
