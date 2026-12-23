@@ -2,11 +2,18 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { cancel, status, submit } from "../src/index.ts";
 import { settle } from "./settle.ts";
 import { elapsedText, limitText, notFound, refusal } from "../src/local.ts";
 import { main } from "../src/main.ts";
+
+beforeEach(() => {
+  vi.stubEnv("FLEETJOBS_MAINTENANCE", undefined);
+  return () => {
+    vi.unstubAllEnvs();
+  };
+});
 
 it("fails a command that is not built yet", async () => {
   const stderr = process.stderr.write.bind(process.stderr);

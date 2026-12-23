@@ -41,7 +41,9 @@ fleetjobs: started after 42s in queue, limit 20m
 fleetjobs: done in 3m10s of 20m (16%)
 ```
 
-The first prints after a wait. The second prints when a job ran 10 seconds or more, or hit its limit; read that share before raising [`FLEETJOBS_MAX`](/reference/environment). See [Commands](/reference/cli#exit-codes) for exit codes.
+The first prints after a wait. The second prints when a job ran 10 seconds or more, or hit its limit; read that share before raising [`FLEETJOBS_MAX`](/reference/environment).
+
+With `--json` or `--format jsonl`, read the error from stderr when you omit the command or `fj` refuses it or cannot find it. See the [CLI reference](/reference/cli#exit-codes) for exit codes.
 
 ## Avoid common traps
 
