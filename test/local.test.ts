@@ -612,9 +612,16 @@ describe("the night queue", () => {
       FOO: "x",
       FLEETJOBS_MAX: "60",
       FLEETJOBS_TEST_TOKEN: "s3cret",
+      T3CODE_THREAD_ID: "thread",
+      T3CODE_HOME: "/t3",
     });
     const saved = JSON.parse(await readFile(join(night(), id, "entry.json"), "utf8"));
-    expect(saved.env).toEqual({ PATH: "/bin", FLEETJOBS_MAX: "60" });
+    // The thread names the wrapper host, whose slice and memory rules the night run needs too.
+    expect(saved.env).toEqual({
+      PATH: "/bin",
+      FLEETJOBS_MAX: "60",
+      T3CODE_THREAD_ID: "thread",
+    });
     expect(await listNight(night())).toEqual([
       expect.stringMatching(new RegExp(`^${id}  queued +.* ${dir}: pnpm build$`)),
     ]);

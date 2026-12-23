@@ -6,6 +6,7 @@ import { closeSync, openSync } from "node:fs";
 import { mkdir, open, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { allHosts } from "whohosts/adapters";
 import type { Job } from "./schema.ts";
 import { readIfPresent, withLock } from "./store.ts";
 
@@ -27,6 +28,10 @@ const KEEP_SECONDS = 14 * 24 * 3600;
 /** What a night run needs from the caller's environment; FLEETJOBS_NIGHT_RUN is set again for the run. */
 const KEPT_ENV =
   /^(PATH|LANG|LC_[A-Z]+|NODE_OPTIONS|NODE_ENV|CI|VITEST_MAX_WORKERS|COREPACK_[A-Z_]+|PNPM_HOME|FLEETJOBS_(?:CONFIG|DIR|MAX|LOCAL|REMOTE|SLICE|NO_SCOPE|OOM_WAIT|ABANDON))$/;
+/** What names the app the caller ran under, so its slice and memory rules hold at night too. */
+const HOST_ENV = new Set(
+  allHosts.filter((host) => host.role === "wrapper").flatMap((host) => Object.values(host.env)),
+);
 
 // The CLI sits next to this module: cli.ts beside the source, cli.mjs in dist.
 const here = fileURLToPath(import.meta.url);
@@ -77,7 +82,8 @@ export async function addNight(dir: string, job: Job, env: NodeJS.ProcessEnv): P
   const id = `${stamp(now).slice(5, 10).replace("-", "")}-${stamp(now).slice(11).replaceAll(":", "")}-${process.pid}`;
   await mkdir(join(dir, id), { recursive: true });
   const kept = Object.entries(env).filter(
-    (pair): pair is [string, string] => KEPT_ENV.test(pair[0]) && pair[1] !== undefined,
+    (pair): pair is [string, string] =>
+      (KEPT_ENV.test(pair[0]) || HOST_ENV.has(pair[0])) && pair[1] !== undefined,
   );
   await writeEntry(dir, {
     id,

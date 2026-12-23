@@ -99,7 +99,7 @@ Running `accept` or `reject` on a `running`, `done`, or `skipped` job exits `2` 
 | `done` | Finished; output saved in `night/<id>/out` |
 | `skipped` | Working directory no longer existed |
 
-Night jobs keep only the `PATH`, locale, Node, and pnpm variables and the `FLEETJOBS_*` settings of the call that queued the job ([Environment variables](/reference/environment#kept-by-night-jobs)).
+Night jobs keep only the `PATH`, locale, Node, and pnpm variables, the wrapper host's thread, and the `FLEETJOBS_*` settings of the call that queued the job ([Environment variables](/reference/environment#kept-by-night-jobs)).
 
 ## Next
 
