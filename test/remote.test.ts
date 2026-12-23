@@ -307,11 +307,29 @@ describe("a run on a host", () => {
     const bin = join(dir, "bin");
     const rsync = execFileSync("which", ["rsync"], { encoding: "utf8" }).trim();
     await mkdir(bin);
-    await writeFile(join(bin, "rsync"), `#!/bin/sh\n"${rsync}" "$@"\nexit 24\n`, { mode: 0o755 });
+    const mirror = join(hosts(), "h1", "overflow", `mirror${repo()}`, "src");
+    await mkdir(mirror, { recursive: true });
+    await writeFile(join(mirror, "old.txt"), "stale");
+    // A vanished file stays on the first file list, protecting its old copy from --delete.
+    await writeFile(
+      join(bin, "rsync"),
+      `#!/bin/sh
+set -e
+if mkdir "${bin}/first" 2>/dev/null; then
+  set -- --exclude=/src/old.txt "$@"
+fi
+"${rsync}" "$@"
+exit 24
+`,
+      { mode: 0o755 },
+    );
     const path = process.env.PATH;
     process.env.PATH = `${bin}:${path}`;
     try {
-      expect(await runOn(["cat", "src/a.txt"])).toMatchObject({ exit: 0, stdout: "source\n" });
+      expect(await runOn(["sh", "-c", "test ! -e src/old.txt && cat src/a.txt"])).toMatchObject({
+        exit: 0,
+        stdout: "source\n",
+      });
     } finally {
       process.env.PATH = path;
     }

@@ -166,25 +166,28 @@ function scriptTransport(reach: Reach): Transport {
         .map((path) => `/${/[[*?]/.test(path) ? path.replace(/[[*?\\]/g, "\\$&") : path}`)
         .join("\0");
       const target = await reach.mirror(h, m.root);
-      const rsync = spawn(
-        "rsync",
-        [
-          ...RSYNC_COPY,
-          "--delete",
-          "--max-size=50m",
-          ...target.options,
-          ...RSYNC_FILTERS,
-          `${m.root}/`,
-          target.path,
-        ],
-        { stdio: ["pipe", "pipe", "pipe"] },
-      );
-      rsync.stdin!.end(excludes);
-      const { code, stderr } = await collect(rsync);
-      // 24: a file vanished while rsync read the checkout, as a package manager's temporary file
-      // does. Everything that still exists was copied.
-      if (code !== 0 && code !== 24)
+      for (let attempt = 0; ; attempt++) {
+        const rsync = spawn(
+          "rsync",
+          [
+            ...RSYNC_COPY,
+            "--delete",
+            "--max-size=50m",
+            ...target.options,
+            ...RSYNC_FILTERS,
+            `${m.root}/`,
+            target.path,
+          ],
+          { stdio: ["pipe", "pipe", "pipe"] },
+        );
+        rsync.stdin!.end(excludes);
+        const { code, stderr } = await collect(rsync);
+        // A vanished file can protect an old copy from --delete. Refresh the file list
+        // once, so temporary files that keep disappearing cannot stall the job.
+        if (code === 24 && attempt === 0) continue;
+        if (code === 0 || code === 24) return;
         throw new Error(`rsync exited ${code}: ${stderr.trim().slice(0, 400)}`);
+      }
     },
 
     async run(h, m, argv, out, signal, env) {
