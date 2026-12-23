@@ -200,6 +200,7 @@ export function callerEnv(env: NodeJS.ProcessEnv): Pick<Job, "env" | "secretEnv"
 }
 
 const read = (file: string): string => (existsSync(file) ? readFileSync(file, "utf8") : "");
+const LOCKFILES = ["pnpm-lock.yaml", "package-lock.json"];
 
 /** The lockfiles and every source manifest; generated ones under dist change on every build. */
 function lockHash(root: string): string {
@@ -252,6 +253,12 @@ export function eligibility(
   const rel = relative(root, cwd);
   if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`))
     return { local: "the working directory is outside the checkout" };
+  // The host installs from the root's lockfile only. In a folder with its own, pnpm would install
+  // during the job, into a store it makes inside the mirror.
+  if (job.remote === "auto")
+    for (let dir = cwd; dir !== root; dir = dirname(dir))
+      if (LOCKFILES.some((name) => existsSync(join(dir, name))))
+        return { local: `${relative(root, dir)} installs from its own lockfile` };
   const slug = repoSlug(root);
   const never = config.never.find((pattern) => slug !== undefined && glob(pattern).test(slug));
   if (never !== undefined) return { local: `the config keeps ${never} here` };
