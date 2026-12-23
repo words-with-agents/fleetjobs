@@ -346,6 +346,11 @@ exit 24
     expect(existsSync(join(repo(), ".pnpm-store"))).toBe(false);
   });
 
+  it("gives the job's temporary folder a node_modules of its own", async () => {
+    const result = await runOn(["sh", "-c", 'test -d "$TMPDIR/node_modules" && echo own']);
+    expect(result.stdout).toBe("own\n");
+  });
+
   it("leaves git metadata and ignored output out of the mirror", async () => {
     await mkdir(join(repo(), "out"), { recursive: true });
     await writeFile(join(repo(), "out", "old.txt"), "ignored\n");
