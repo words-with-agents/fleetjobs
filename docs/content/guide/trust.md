@@ -11,7 +11,7 @@ A host can lack a tool or file in its mirror, or pass what fails here. Fleetjobs
 
 | Host result | Action |
 | --- | --- |
-| Fails with an environment error (exit `206`: output matches `not a git repository` or `/tmp/claude-<number>/`) | Prints `fleetjobs: the job needs git metadata or local /tmp files that the mirror lacks; running it locally instead` and reruns locally as `confirm` |
+| Fails with an environment error (exit `206`: output matches `not a git repository`, `/tmp/claude-<number>/`, Playwright's `Executable doesn't exist at <path>ms-playwright`, `spawn <program> ENOENT`, `: command not found` or `: <line>: <program>: not found`) | Prints `fleetjobs: the job needs git metadata, local /tmp files, a browser or a program that <host> lacks; running it locally instead` and reruns locally as `confirm` |
 | Fails after a disagreement or while the table is unavailable | Reruns locally as class `confirm` |
 | Fails for any other reason | Host exit code stands |
 | Passes | Stands; about 2% rerun locally as class `sample` while this machine is idle |

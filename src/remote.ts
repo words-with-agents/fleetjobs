@@ -423,7 +423,7 @@ export function transportFor(h: Host): Transport {
 
 // --- one run on a host ---
 
-/** host.ts exits 206 when the output shows the mirror lacked git metadata or local /tmp files. */
+/** host.ts exits 206 when the output shows what the mirror or the host lacked, such as git metadata or a browser. */
 const ENVIRONMENT_EXIT = 206;
 const TIMEOUT_EXIT = 124;
 /** The job ran, but what it wrote did not come back intact. */
