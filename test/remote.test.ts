@@ -5,6 +5,7 @@ import {
   link,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   symlink,
@@ -353,6 +354,33 @@ exit 24
     expect(result.stdout).toContain("no out");
   });
 
+  it("sends a .pem that git tracks and keeps an untracked one here", async () => {
+    const fixtures = join(repo(), "packages", "blob", "test", "fixtures");
+    await mkdir(fixtures, { recursive: true });
+    await writeFile(join(fixtures, "key[1].pem"), "fixture\n");
+    await writeFile(join(fixtures, "private.pem"), "key\n");
+    git("add", join(fixtures, "key[1].pem"));
+    for (const name of [".env.test.pem", ".dev.vars.pem"]) {
+      await writeFile(join(fixtures, name), "secret");
+      git("add", join(fixtures, name));
+    }
+    await localTransport(hosts()).sync(host(), mirrorOf(job()));
+    const mirrored = join(hosts(), "h1", "overflow", `mirror${fixtures}`);
+    expect(await readdir(mirrored)).toEqual(["key[1].pem"]);
+  });
+
+  it("removes a deleted .pem from a reused mirror", async () => {
+    await writeFile(join(repo(), "fixture.pem"), "fixture");
+    git("add", "fixture.pem");
+    const transport = localTransport(hosts());
+    const mirrored = join(hosts(), "h1", "overflow", `mirror${repo()}`, "fixture.pem");
+    await transport.sync(host(), mirrorOf(job()));
+    expect(await readFile(mirrored, "utf8")).toBe("fixture");
+    git("rm", "-f", "fixture.pem");
+    await transport.sync(host(), mirrorOf(job()));
+    expect(existsSync(mirrored)).toBe(false);
+  });
+
   it("treats ignored names as literal paths, including line breaks and pattern characters", async () => {
     const ignored = ["private\na.txt", "private\\name", "private]", "private[?*\\]"];
     for (const name of ignored) await writeFile(join(repo(), name), "ignored");
@@ -660,10 +688,29 @@ describe("which jobs may leave", () => {
     expect(reason(["sh", "-c", "vitest -t 'a test' --watch"])).toBeDefined();
   });
 
+  it.each([".env.test.pem", ".dev.vars.pem"])("keeps tracked %s here", async (name) => {
+    const path = join(repo(), name);
+    await writeFile(path, "secret");
+    git("add", name);
+    expect(why(job())).toBe(`${path} holds secrets`);
+  });
+
+  it("preserves leading spaces in tracked .pem paths", async () => {
+    await writeFile(join(repo(), " fixture.pem"), "");
+    git("add", " fixture.pem");
+    expect(why(job())).toBeUndefined();
+  });
+
   it("keeps checkouts with secrets and commands that name /tmp here", async () => {
     expect(why(job({ argv: ["cat", "/tmp/x/y"] }))).toBe("it names files outside the checkout");
     await writeFile(join(repo(), "src", ".env.example"), "");
     expect(why(job())).toBeUndefined();
+    await writeFile(join(repo(), "src", "fixture.pem"), "");
+    git("add", "src/fixture.pem");
+    expect(why(job())).toBeUndefined();
+    await writeFile(join(repo(), "src", "key.pem"), "");
+    expect(why(job())).toBe(`${join(repo(), "src", "key.pem")} holds secrets`);
+    await rm(join(repo(), "src", "key.pem"));
     await writeFile(join(repo(), "src", ".env"), "TOKEN=1\n");
     expect(why(job())).toBe(`${join(repo(), "src", ".env")} holds secrets`);
   });

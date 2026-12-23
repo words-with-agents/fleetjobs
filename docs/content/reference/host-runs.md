@@ -19,7 +19,7 @@ A job runs on a host only when every rule passes; waiting lines omit the first r
 | `origin` matches no `never` pattern | `the config keeps <pattern> here` |
 | No argument holds `$HOME` outside checkout root, or `/tmp/` | `it names files outside the checkout` |
 | No non-session variable matching `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `KEY`, `AUTH`, `CREDENTIAL`, `COOKIE`, or `SESSION` (any case) | `it sets variables that look like secrets: <names>` |
-| No `.env`, `.env.*`, `.dev.vars*`, or `*.pem` within four levels (exempts `*.example`, `*.sample`, `*.template`, `.env.dist`; skips `node_modules`, `.git`) | `<path> holds secrets` |
+| No `.env`, `.env.*`, `.dev.vars*`, or untracked `*.pem` within four levels (exempts `*.example`, `*.sample`, `*.template` and `.env.dist`; skips `node_modules`, `.git`) | `<path> holds secrets` |
 | Checkout root `.npmrc` has no `_auth` | `.npmrc holds a token` |
 | Checkout root has `pnpm-lock.yaml` or `package-lock.json` (lifted by `FLEETJOBS_REMOTE=1`, skipping install) | `the checkout has no lockfile to install from` |
 | No `pnpm-lock.yaml` or `package-lock.json` in the working directory or a folder between it and the checkout root (lifted by `FLEETJOBS_REMOTE=1`) | `<folder> installs from its own lockfile` |
@@ -41,7 +41,7 @@ install, i, add, remove, rm, update, up, upgrade, link, unlink, dlx, create, ini
 | Stage | Behavior |
 | --- | --- |
 | Copy in | `rsync` syncs the checkout and uncommitted changes to `~/overflow/mirror<checkout path>`, skipping files over 50 MB |
-| Never copied in | `node_modules`, `.git`, `.env`, `.env.*`, `.dev.vars*`, `*.pem`, `.output/`, `.wrangler/`, `.data/`, `coverage/`, `.turbo/`, `.cache/`, `.vercel/`, `.netlify/`, `*.log`, `.DS_Store`, `/.fleetjobs-*`, `/.pnpm-store/`, and gitignored files except `dist` and `.nuxt` |
+| Never copied in | `node_modules`, `.git`, `.env`, `.env.*`, `.dev.vars*`, a `*.pem` git does not track, `.output/`, `.wrangler/`, `.data/`, `coverage/`, `.turbo/`, `.cache/`, `.vercel/`, `.netlify/`, `*.log`, `.DS_Store`, `/.fleetjobs-*`, `/.pnpm-store/`, and gitignored files except `dist` and `.nuxt` |
 | Install | With a lockfile, the host reinstalls when `node_modules` is missing or a lockfile, source `package.json`, `patches/*`, `pnpm-workspace.yaml`, `.npmrc` or `.pnpmfile.cjs` changes. If installation failed with the same inputs, the host returns `203` without retrying until you [clear the failure marker](/reference/troubleshooting). Runs `pnpm install --frozen-lockfile --prefer-offline` or `npm ci --no-audit --no-fund` with `CI=1`; pnpm packages are hard-linked from `~/overflow/store`, which mirrors share. Projects with a root `pnpm:devPreinstall` hook keep a private store so pnpm can run the hook before linking packages. Prints `fleetjobs: installing dependencies on <host>, once per lockfile` |
 | Run | Runs under `nice -n 10` and `bwrap`, streaming stdout and stderr, one job per checkout per host (a second waits with `another job of this checkout runs on <host>`). Dropping SSH sends `TERM`, then `KILL` 30 s later; a refused job runs locally without trying another host |
 | Copy back | Written files (never `.git`, `.fleetjobs-*`, the root `.pnpm-store`, or a `node_modules` beside a `package.json` the job left untouched) are SHA-256 verified; copy-back failure turns exit `0` into `74` (nonzero exits stand) |

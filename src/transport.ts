@@ -33,7 +33,7 @@ const RSYNC_COPY = ["-a", "--modify-window=-1", "--from0"];
  * Left out of the mirror: what an install makes, git metadata, secrets, caches and build output
  * the job makes again. dist and .nuxt go along, because a typecheck or test may read them.
  */
-const RSYNC_FILTERS = [
+const rsyncFilters = (fixtures: string[]) => [
   "--exclude=node_modules/",
   "--exclude=.git",
   "--exclude=/.fleetjobs-*",
@@ -41,7 +41,9 @@ const RSYNC_FILTERS = [
   "--exclude=.env",
   "--exclude=.env.*",
   "--exclude=.dev.vars*",
-  "--exclude=*.pem",
+  ...fixtures,
+  // Hide untracked keys on the sender so deleted fixtures disappear from reused mirrors.
+  "--filter=H *.pem",
   "--include=dist/",
   "--include=.nuxt/",
   // Git decides what else is ignored, from the list passed on stdin. rsync's own ':- .gitignore'
@@ -163,9 +165,13 @@ function scriptTransport(reach: Reach): Transport {
       const excludes = ignored
         .split("\0")
         .filter((path) => path !== "" && !/(^|\/)(dist|\.nuxt)\/$/.test(path))
-        // rsync reads backslashes literally unless the pattern contains a wildcard.
-        .map((path) => `/${/[[*?]/.test(path) ? path.replace(/[[*?\\]/g, "\\$&") : path}`)
+        .map(anchored)
         .join("\0");
+      // A .pem that git tracks is a fixture the repository already shares, not a key.
+      const fixtures = (await output("git", ["-C", m.root, "ls-files", "-z", "--", "*.pem"]))
+        .split("\0")
+        .filter((path) => path !== "")
+        .map((path) => `--include=${anchored(path)}`);
       const target = await reach.mirror(h, m.root);
       for (let attempt = 0; ; attempt++) {
         const rsync = spawn(
@@ -175,7 +181,7 @@ function scriptTransport(reach: Reach): Transport {
             "--delete",
             "--max-size=50m",
             ...target.options,
-            ...RSYNC_FILTERS,
+            ...rsyncFilters(fixtures),
             `${m.root}/`,
             target.path,
           ],
@@ -250,6 +256,12 @@ function scriptTransport(reach: Reach): Transport {
       return { ok: true, files };
     },
   };
+}
+
+/** A path from the checkout's root as an rsync pattern that matches only that path. */
+function anchored(path: string): string {
+  // rsync reads backslashes literally unless the pattern contains a wildcard.
+  return `/${/[[*?]/.test(path) ? path.replace(/[[*?\\]/g, "\\$&") : path}`;
 }
 
 async function checksum(path: string, buffer: Buffer): Promise<string> {
