@@ -176,6 +176,7 @@ let exit = CANCELLED;
 let ran: number | undefined;
 let timedOut = false;
 let queuedAt = job.submittedAt;
+const waitMs = new Map<string, number>();
 let timingWrite = Promise.resolve();
 function commandTiming(startedAt: number | undefined): Promise<void> {
   const { commandStartedAt: _previous, ...rest } = job;
@@ -282,7 +283,7 @@ async function takeSlot(): Promise<boolean> {
   let watchedAt = now();
   for (;;) {
     if (cancelled) return false;
-    const tickAt = now();
+    const tickAt = Date.now();
     const waiting = await watched(job.id).catch((error: unknown) => {
       // Only count time we know the job spent without a waiter.
       if (!warnedWaiter) {
@@ -378,8 +379,9 @@ async function takeSlot(): Promise<boolean> {
     // The log has to show what kept a slot closed. Detail in brackets changes on every tick, so
     // it stays out of the key.
     const why = reason.replace(/ \([^)]*\)/g, "");
-    const seconds = (job.waits?.[why] ?? 0) + now() - tickAt;
-    job = { ...job, waits: { ...job.waits, [why]: Math.round(seconds * 10) / 10 } };
+    const totalMs = (waitMs.get(why) ?? 0) + (Date.now() - tickAt);
+    waitMs.set(why, totalMs);
+    job = { ...job, waits: { ...job.waits, [why]: Math.round(totalMs / 100) / 10 } };
   }
 }
 
