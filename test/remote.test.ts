@@ -462,6 +462,17 @@ describe("a run on a host", () => {
     expect(result.attempt).toMatchObject({ where: "h1", why: "environment" });
   });
 
+  it.each([
+    "browserType.launch: Executable doesn't exist at /home/me/.cache/ms-playwright/webkit-2388/pw_run.sh",
+    "Error: spawn deno ENOENT",
+    "/usr/local/bin/git: line 3: grep: command not found",
+    "sh: 1: fj_missing_tool: not found",
+  ])("asks for a local run when the host lacks a browser or a program: %s", async (line) => {
+    const result = await runOn(["sh", "-c", 'echo "$1" >&2; exit 1', "sh", line]);
+    expect(result.rerun).toBe("environment");
+    expect(result.stderr).toContain("running it locally instead");
+  });
+
   it("does not start on a host with overflow switched off", async () => {
     await rm(join(hosts(), "h1", "overflow", "ENABLED"));
     const result = await runOn(["sh", "-c", "true"]);

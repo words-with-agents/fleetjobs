@@ -74,7 +74,7 @@ Only a job's supervisor writes its `job.json`; a record whose owner died frees i
 | `owner` | `{ pid, start }` | Supervisor PID and start time in clock ticks since boot |
 | `attempts` | `array` | `{ where, exit, seconds, why? }`; `why` is `"environment"`, `"timeout"`, `"copy-back failed"`, `"copy failed"`, `"not started"`, `"cancelled"`, or `"oom"` |
 
-In `attempts`, `200` to `205` (host's `fleetjobs:` line says why) and `208` (only with `why: "copy failed"`, first copy failed) mean the job never started; `255` means `ssh` failed (`ssh`'s error, not `fleetjobs:`). `206` means the job failed for something the mirror lacks ([Trust](/guide/trust)). Any other code except `74`, `124`, and `130` (cancelled) is the command's own.
+In `attempts`, `200` to `205` (host's `fleetjobs:` line says why) and `208` (only with `why: "copy failed"`, first copy failed) mean the job never started; `255` means `ssh` failed (`ssh`'s error, not `fleetjobs:`). `206` means the job failed for something the mirror or the host lacks ([Trust](/guide/trust)). Any other code except `74`, `124`, and `130` (cancelled) is the command's own.
 
 ## The store
 
