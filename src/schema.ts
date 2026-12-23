@@ -32,6 +32,8 @@ export interface Job {
   exit?: number;
   owner: { pid: number; start: number };
   attempts: { where: string; exit: number; seconds: number; why?: string }[];
+  /** The seconds this job stood in the queue, by what the scheduler or this machine said held it. */
+  waits?: Record<string, number>;
 }
 
 /** Everything `schedule` reads; it touches no clock, disk or network. */

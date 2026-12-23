@@ -282,6 +282,7 @@ async function takeSlot(): Promise<boolean> {
   let watchedAt = now();
   for (;;) {
     if (cancelled) return false;
+    const tickAt = now();
     const waiting = await watched(job.id).catch((error: unknown) => {
       // Only count time we know the job spent without a waiter.
       if (!warnedWaiter) {
@@ -374,6 +375,11 @@ async function takeSlot(): Promise<boolean> {
     announced = true;
     waited = true;
     await sleep(TICK_MS);
+    // The log has to show what kept a slot closed. Detail in brackets changes on every tick, so
+    // it stays out of the key.
+    const why = reason.replace(/ \([^)]*\)/g, "");
+    const seconds = (job.waits?.[why] ?? 0) + now() - tickAt;
+    job = { ...job, waits: { ...job.waits, [why]: Math.round(seconds * 10) / 10 } };
   }
 }
 
