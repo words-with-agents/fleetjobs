@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
   chmod,
@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { testJob } from "./job.ts";
 import { cancel, status, submit, wait } from "../src/index.ts";
@@ -349,6 +350,81 @@ exit 24
   it("gives the job's temporary folder a node_modules of its own", async () => {
     const result = await runOn(["sh", "-c", 'test -d "$TMPDIR/node_modules" && echo own']);
     expect(result.stdout).toBe("own\n");
+  });
+
+  // Redirect only the host script's temp root so the sweep never touches real jobs.
+  async function isolatedHost() {
+    const script = join(dir, "host.mts");
+    const source = await readFile(join(import.meta.dirname, "../src/host.ts"), "utf8");
+    const root = join(dir, "tmps");
+    const original = "`/tmp/fleetjobs-${process.getuid!()}`";
+    expect(source).toContain(original);
+    await writeFile(
+      script,
+      source.replace(original, () => JSON.stringify(root)),
+    );
+    const home = join(hosts(), "h1");
+    await mkdir(join(home, "overflow", "mirror", repo()), { recursive: true });
+    return async () => {
+      const result = promisify(execFile)(
+        process.execPath,
+        [
+          script,
+          "run",
+          "1",
+          repo(),
+          ".",
+          "",
+          "",
+          "none",
+          "--",
+          "sh",
+          "-c",
+          'echo made > "$TMPDIR/a.txt" && printf %s "$TMPDIR"',
+        ],
+        { env: { ...process.env, HOME: home } },
+      );
+      // EOF tells the host to cancel the job. Keep stdin open until it exits.
+      result.child.stdin!.write("{}\n");
+      return (await result).stdout;
+    };
+  }
+
+  it("rejects a symlink temporary root before sweeping its target", async () => {
+    const run = await isolatedHost();
+    const target = join(dir, "target");
+    await mkdir(target, { mode: 0o700 });
+    const sentinel = join(target, "sentinel");
+    await writeFile(sentinel, "keep");
+    await utimes(sentinel, 1, 1);
+    await symlink(target, join(dir, "tmps"));
+    await expect(run()).rejects.toThrow(/unsafe temporary root/);
+    expect(await readFile(sentinel, "utf8")).toBe("keep");
+  });
+
+  it("removes the job's temporary folder and aged leftovers but keeps live jobs", async () => {
+    const run = await isolatedHost();
+    const tmps = join(dir, "tmps");
+    await mkdir(tmps, { mode: 0o700 });
+    const left = join(tmps, "legacy");
+    const live = join(tmps, `job-${process.pid}-abcdef`);
+    const locked = join(tmps, "blocked");
+    for (const path of [left, live, locked]) {
+      await mkdir(path);
+      await writeFile(join(path, "a.txt"), "old\n");
+      await utimes(path, 1, 1);
+    }
+    await chmod(locked, 0o500);
+    let tmp: string;
+    try {
+      tmp = await run();
+    } finally {
+      if (existsSync(locked)) await chmod(locked, 0o700);
+    }
+    expect(existsSync(live)).toBe(true);
+    expect(dirname(tmp)).toBe(tmps);
+    expect(existsSync(tmp)).toBe(false);
+    expect(existsSync(left)).toBe(false);
   });
 
   it("leaves git metadata and ignored output out of the mirror", async () => {

@@ -54,7 +54,7 @@ Non-session caller variables travel on SSH's first input line and overlay the ho
 | --- | --- |
 | `HOME` | Host's `HOME` |
 | `PATH` | `$HOME/.local/bin`, `$HOME/.npm-global/bin`, `/usr/local/bin` prepended (also before `node`) |
-| `TMPDIR` | `/tmp/fleetjobs-<uid>` (overrides caller), with an empty `node_modules` of its own so tools that look for the nearest one do not reach `/tmp/node_modules` |
+| `TMPDIR` | Each job gets a folder under `/tmp/fleetjobs-<uid>` (overrides caller). Its empty `node_modules` keeps tools from reaching `/tmp/node_modules`. The host removes the folder on exit. Later runs retry cleanup of abandoned folders over a day old. |
 | `VITEST_MAX_WORKERS` | Half the host's CPUs (overrides caller) |
 | `LANGUAGE` | `en` (overrides caller) |
 
