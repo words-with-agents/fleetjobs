@@ -25,6 +25,8 @@ export function trustKey(rootCommit: string, argv: readonly string[]): string {
   return `${rootCommit} ${command.slice(0, 3).join(" ")}`;
 }
 
+const commandKey = (argv: readonly string[]): string => JSON.stringify(argv);
+
 export async function readTrust(): Promise<Record<string, TrustEntry>> {
   // No file until the first remote result.
   const text = await readIfPresent(trustFile());
@@ -37,8 +39,12 @@ export async function readTrust(): Promise<Record<string, TrustEntry>> {
 }
 
 /** Whether this command stays on this machine at `now`, in seconds. */
-export const localOnly = (entry: TrustEntry | undefined, now: number): boolean =>
-  entry?.localOnlyUntil !== undefined && entry.localOnlyUntil > now;
+export const localOnly = (
+  entry: TrustEntry | undefined,
+  argv: readonly string[],
+  now: number,
+): boolean =>
+  Math.max(entry?.localOnlyUntil ?? 0, entry?.localOnlyCommands?.[commandKey(argv)] ?? 0) > now;
 
 /**
  * The class of the local rerun a remote result needs, if any. Of 490 remote failures rerun here
@@ -70,19 +76,29 @@ export const recordRemote = (key: string, exit: number): Promise<void> =>
     exit === 0 ? { ...e, remotePass: e.remotePass + 1 } : { ...e, remoteFail: e.remoteFail + 1 },
   );
 
-/** Counts a disagreement between the remote and the local result and keeps the command here. */
+/**
+ * Counts a disagreement between the remote and the local result. A failure on the host keeps only
+ * that command here: `rerunClass` confirms the entry's later failures, so their results stay right.
+ * Nothing confirms a wrong pass, so that keeps every command of the entry here.
+ */
 export async function recordConfirmation(
   key: string,
+  argv: readonly string[],
   remoteExit: number,
   localExit: number,
   now: number,
 ): Promise<boolean> {
   const disagree = (remoteExit === 0) !== (localExit === 0);
   if (disagree)
-    await update(key, (e) => ({
-      ...e,
-      disagreements: e.disagreements + 1,
-      localOnlyUntil: now + LOCAL_ONLY_SECONDS,
-    }));
+    await update(key, (e) => {
+      const until = now + LOCAL_ONLY_SECONDS;
+      const counted = { ...e, disagreements: e.disagreements + 1 };
+      if (remoteExit === 0) return { ...counted, localOnlyUntil: until };
+      const active = Object.entries(e.localOnlyCommands ?? {}).filter(([, end]) => end > now);
+      return {
+        ...counted,
+        localOnlyCommands: { ...Object.fromEntries(active), [commandKey(argv)]: until },
+      };
+    });
   return disagree;
 }

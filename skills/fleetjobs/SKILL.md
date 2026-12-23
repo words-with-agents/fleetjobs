@@ -32,6 +32,7 @@ Do not:
 
 - Pipe input into `fj`. Stdin is not passed to the job. `fj` warns when stdin is redirected from a non-empty file, but does not check pipes. Pass the command a file path or run it without `fj`.
 - Run the same command twice at once to speed it up. A second identical call from the same directory follows the first job. Files you changed after it started, and variables you set differently for the second call, are not in its result.
+- Wrap the command in `flock` to take turns with other agents. `fj` already queues it, and a job that waits for a lock holds a slot without working. A lock file outside the checkout also keeps the job on this machine.
 - Start a dev server or watcher through `fj` or `fj submit` expecting it to queue. It runs at once, outside the queue, under a time limit.
 - Raise `FLEETJOBS_MAX` for a job that hangs, or before you have read the `done in … of … (n%)` line it prints: a job well under its limit needs another fix. The limit is 1200 seconds, 300 for `--light`, and `FLEETJOBS_MAX=0` removes it.
 

@@ -48,6 +48,7 @@ With `--json` or `--format jsonl`, read the error from stderr when you omit the 
 ## Avoid common traps
 
 - **Stdin is dropped.** A non-empty redirected file warns on stderr and still runs; pipes drop silently. Pass a file path or skip `fj`.
+- **`flock` around a command.** `fj` already queues jobs. One that waits for a lock holds a slot without working, and a lock file outside the checkout keeps it on this machine.
 - **Same command twice.** A second identical `fj submit` in the same folder prints only the ID. A second `fj <cmd>` follows that job (later edits and variable changes are not in its result) and prints, when the job ends:
 
 ```text [stderr]

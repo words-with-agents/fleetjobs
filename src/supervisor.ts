@@ -159,7 +159,7 @@ const stays =
 // An unreadable table could be keeping this command local after a disagreement.
 async function mustStayLocal(key: string): Promise<boolean> {
   const table = await readTrust().catch(trustFailure);
-  return table === undefined || localOnly(table[key], now());
+  return table === undefined || localOnly(table[key], job.argv, now());
 }
 const trustId = mirror === undefined ? "" : trustKey(mirror.rootCommit, job.argv);
 if (mirror === undefined || (await mustStayLocal(trustId))) job = { ...job, remote: "never" };
@@ -208,7 +208,7 @@ while (await takeSlot()) {
     ran = result.attempts.at(-1)?.seconds;
     timedOut = result.timedOut;
     if (remoteExit !== undefined && exit !== CANCELLED) {
-      const disagreed = await recordConfirmation(trustId, remoteExit, exit, now()).catch(
+      const disagreed = await recordConfirmation(trustId, job.argv, remoteExit, exit, now()).catch(
         trustFailure,
       );
       if (disagreed)
