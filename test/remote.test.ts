@@ -303,6 +303,20 @@ describe("a run on a host", () => {
     expect(existsSync(join(repo(), "node_modules"))).toBe(false);
   });
 
+  it("runs the job when a file vanished while the checkout was copied", async () => {
+    const bin = join(dir, "bin");
+    const rsync = execFileSync("which", ["rsync"], { encoding: "utf8" }).trim();
+    await mkdir(bin);
+    await writeFile(join(bin, "rsync"), `#!/bin/sh\n"${rsync}" "$@"\nexit 24\n`, { mode: 0o755 });
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path}`;
+    try {
+      expect(await runOn(["cat", "src/a.txt"])).toMatchObject({ exit: 0, stdout: "source\n" });
+    } finally {
+      process.env.PATH = path;
+    }
+  });
+
   it("leaves git metadata and ignored output out of the mirror", async () => {
     await mkdir(join(repo(), "out"), { recursive: true });
     await writeFile(join(repo(), "out", "old.txt"), "ignored\n");

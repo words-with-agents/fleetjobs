@@ -181,7 +181,10 @@ function scriptTransport(reach: Reach): Transport {
       );
       rsync.stdin!.end(excludes);
       const { code, stderr } = await collect(rsync);
-      if (code !== 0) throw new Error(`rsync exited ${code}: ${stderr.trim().slice(0, 400)}`);
+      // 24: a file vanished while rsync read the checkout, as a package manager's temporary file
+      // does. Everything that still exists was copied.
+      if (code !== 0 && code !== 24)
+        throw new Error(`rsync exited ${code}: ${stderr.trim().slice(0, 400)}`);
     },
 
     async run(h, m, argv, out, signal, env) {
