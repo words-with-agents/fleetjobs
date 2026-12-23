@@ -351,16 +351,79 @@ exit 24
     expect(result.stdout).toBe("own\n");
   });
 
-  it("removes the job's temporary folder when the job ends, and folders a day old", async () => {
-    const tmps = join("/tmp", `fleetjobs-${process.getuid!()}`);
-    const left = join(tmps, `left-${process.pid}`);
-    await mkdir(left, { recursive: true });
-    await writeFile(join(left, "a.txt"), "old\n");
-    const old = new Date(Date.now() - 25 * 3600_000);
-    await utimes(left, old, old);
-    const result = await runOn(["sh", "-c", 'echo made > "$TMPDIR/a.txt" && printf %s "$TMPDIR"']);
-    expect(dirname(result.stdout)).toBe(tmps);
-    expect(existsSync(result.stdout)).toBe(false);
+  // Redirect only the host script's temp root so the sweep never touches real jobs.
+  async function isolatedHost() {
+    const script = join(dir, "host.mts");
+    const source = await readFile(join(import.meta.dirname, "../src/host.ts"), "utf8");
+    const root = join(dir, "tmps");
+    const original = "`/tmp/fleetjobs-${process.getuid!()}`";
+    expect(source).toContain(original);
+    await writeFile(
+      script,
+      source.replace(original, () => JSON.stringify(root)),
+    );
+    const home = join(hosts(), "h1");
+    await mkdir(join(home, "overflow", "mirror", repo()), { recursive: true });
+    return () =>
+      execFileSync(
+        process.execPath,
+        [
+          script,
+          "run",
+          "1",
+          repo(),
+          ".",
+          "",
+          "",
+          "none",
+          "--",
+          "sh",
+          "-c",
+          'echo made > "$TMPDIR/a.txt" && printf %s "$TMPDIR"',
+        ],
+        {
+          env: { ...process.env, HOME: home },
+          input: "{}\n",
+          encoding: "utf8",
+          stdio: "pipe",
+        },
+      );
+  }
+
+  it("rejects a symlink temporary root before sweeping its target", async () => {
+    const run = await isolatedHost();
+    const target = join(dir, "target");
+    await mkdir(target, { mode: 0o700 });
+    const sentinel = join(target, "sentinel");
+    await writeFile(sentinel, "keep");
+    await utimes(sentinel, 1, 1);
+    await symlink(target, join(dir, "tmps"));
+    expect(() => run()).toThrow(/unsafe temporary root/);
+    expect(await readFile(sentinel, "utf8")).toBe("keep");
+  });
+
+  it("removes the job's temporary folder and aged leftovers but keeps live jobs", async () => {
+    const run = await isolatedHost();
+    const tmps = join(dir, "tmps");
+    await mkdir(tmps, { mode: 0o700 });
+    const left = join(tmps, "legacy");
+    const live = join(tmps, `job-${process.pid}-abcdef`);
+    const locked = join(tmps, "blocked");
+    for (const path of [left, live, locked]) {
+      await mkdir(path);
+      await writeFile(join(path, "a.txt"), "old\n");
+      await utimes(path, 1, 1);
+    }
+    await chmod(locked, 0o500);
+    let tmp: string;
+    try {
+      tmp = run();
+    } finally {
+      if (existsSync(locked)) await chmod(locked, 0o700);
+    }
+    expect(existsSync(live)).toBe(true);
+    expect(dirname(tmp)).toBe(tmps);
+    expect(existsSync(tmp)).toBe(false);
     expect(existsSync(left)).toBe(false);
   });
 

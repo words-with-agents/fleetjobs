@@ -59,7 +59,6 @@ const ENVIRONMENT_ERROR =
   /not a git repository|\/tmp\/claude-\d+\/|Executable doesn't exist at \S*ms-playwright|spawn \S+ ENOENT|: command not found|: \d+: \S+: not found$/m;
 const TAIL_LENGTH = 1_000_000;
 const KILL_AFTER_MS = 30_000;
-/** Longer than any job runs, so a temporary folder this old has no job left. */
 const DAY_MS = 24 * 3600_000;
 
 // `node host.ts <mode> ...` and `node -e <code> host <mode> ...` both leave the mode at argv[2].
@@ -465,14 +464,33 @@ async function run(a: RunArgs): Promise<number> {
 
   const tmps = `/tmp/fleetjobs-${process.getuid!()}`;
   mkdirSync(tmps, { recursive: true, mode: 0o700 });
-  // A job that is killed leaves its folder behind, and a day is longer than any job runs.
-  for (const name of readdirSync(tmps)) {
-    const left = lstatSync(join(tmps, name), { throwIfNoEntry: false });
-    if (left !== undefined && Date.now() - left.mtimeMs > DAY_MS)
-      rmSync(join(tmps, name), { recursive: true, force: true });
+  // Recursive mkdir accepts a symlink to a directory. Never sweep through one.
+  const root = lstatSync(tmps);
+  if (!root.isDirectory() || root.uid !== process.getuid!() || (root.mode & 0o022) !== 0)
+    exit(202, `unsafe temporary root: ${tmps}`);
+
+  const cutoff = Date.now() - DAY_MS;
+  for (const entry of readdirSync(tmps)) {
+    const path = join(tmps, entry);
+    try {
+      const left = lstatSync(path);
+      if (left.mtimeMs >= cutoff) continue;
+      // Nested writes do not update the folder's mtime. Legacy entries have no owner pid.
+      const owner = /^job-(\d+)-/.exec(entry);
+      if (owner && running(Number(owner[1]))) continue;
+      rmSync(path, { recursive: true, force: true });
+    } catch {
+      // Another slot may have removed it, or a job may have left read-only files.
+    }
   }
-  const tmp = mkdtempSync(join(tmps, "job-"));
-  process.on("exit", () => rmSync(tmp, { recursive: true, force: true }));
+  const tmp = mkdtempSync(join(tmps, `job-${process.pid}-`));
+  process.on("exit", () => {
+    try {
+      rmSync(tmp, { recursive: true, force: true });
+    } catch {
+      // Preserve the job's exit code. A later sweep can retry.
+    }
+  });
   // Vite keeps its temporary config in the nearest node_modules above a project. For a project a
   // test makes under TMPDIR that is /tmp/node_modules, which may be another user's on a host.
   mkdirSync(join(tmp, "node_modules"), { recursive: true });
