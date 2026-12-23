@@ -303,6 +303,38 @@ describe("a run on a host", () => {
     expect(existsSync(join(repo(), "node_modules"))).toBe(false);
   });
 
+  it("runs the job when a file vanished while the checkout was copied", async () => {
+    const bin = join(dir, "bin");
+    const rsync = execFileSync("which", ["rsync"], { encoding: "utf8" }).trim();
+    await mkdir(bin);
+    const mirror = join(hosts(), "h1", "overflow", `mirror${repo()}`, "src");
+    await mkdir(mirror, { recursive: true });
+    await writeFile(join(mirror, "old.txt"), "stale");
+    // A vanished file stays on the first file list, protecting its old copy from --delete.
+    await writeFile(
+      join(bin, "rsync"),
+      `#!/bin/sh
+set -e
+if mkdir "${bin}/first" 2>/dev/null; then
+  set -- --exclude=/src/old.txt "$@"
+fi
+"${rsync}" "$@"
+exit 24
+`,
+      { mode: 0o755 },
+    );
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path}`;
+    try {
+      expect(await runOn(["sh", "-c", "test ! -e src/old.txt && cat src/a.txt"])).toMatchObject({
+        exit: 0,
+        stdout: "source\n",
+      });
+    } finally {
+      process.env.PATH = path;
+    }
+  });
+
   it("leaves the store pnpm makes at the mirror's root on the host", async () => {
     const result = await runOn([
       "sh",
