@@ -15,9 +15,15 @@ const LOCAL_ONLY_SECONDS = 24 * 3600;
 
 const trustFile = (): string => join(storeDir(), "trust.json");
 
-/** The repository's root commit and the command's first three words: `pnpm test run`, not the file. */
-export const trustKey = (rootCommit: string, argv: readonly string[]): string =>
-  `${rootCommit} ${argv.slice(0, 3).join(" ")}`;
+/**
+ * The repository's root commit and the command's first three words: `pnpm test run`, not the file.
+ * A leading `corepack` or `pnpm exec` is dropped, so one tool that disagrees keeps only itself here.
+ */
+export function trustKey(rootCommit: string, argv: readonly string[]): string {
+  let command = argv[0] === "corepack" ? argv.slice(1) : argv;
+  if (command[0] === "pnpm" && command[1] === "exec") command = command.slice(2);
+  return `${rootCommit} ${command.slice(0, 3).join(" ")}`;
+}
 
 export async function readTrust(): Promise<Record<string, TrustEntry>> {
   // No file until the first remote result.
