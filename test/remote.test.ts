@@ -351,6 +351,19 @@ exit 24
     expect(result.stdout).toBe("own\n");
   });
 
+  it("removes the job's temporary folder when the job ends, and folders a day old", async () => {
+    const tmps = join("/tmp", `fleetjobs-${process.getuid!()}`);
+    const left = join(tmps, `left-${process.pid}`);
+    await mkdir(left, { recursive: true });
+    await writeFile(join(left, "a.txt"), "old\n");
+    const old = new Date(Date.now() - 25 * 3600_000);
+    await utimes(left, old, old);
+    const result = await runOn(["sh", "-c", 'echo made > "$TMPDIR/a.txt" && printf %s "$TMPDIR"']);
+    expect(dirname(result.stdout)).toBe(tmps);
+    expect(existsSync(result.stdout)).toBe(false);
+    expect(existsSync(left)).toBe(false);
+  });
+
   it("leaves git metadata and ignored output out of the mirror", async () => {
     await mkdir(join(repo(), "out"), { recursive: true });
     await writeFile(join(repo(), "out", "old.txt"), "ignored\n");

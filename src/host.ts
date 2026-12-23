@@ -12,7 +12,9 @@ import { createHash } from "node:crypto";
 import {
   closeSync,
   existsSync,
+  lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -57,6 +59,8 @@ const ENVIRONMENT_ERROR =
   /not a git repository|\/tmp\/claude-\d+\/|Executable doesn't exist at \S*ms-playwright|spawn \S+ ENOENT|: command not found|: \d+: \S+: not found$/m;
 const TAIL_LENGTH = 1_000_000;
 const KILL_AFTER_MS = 30_000;
+/** Longer than any job runs, so a temporary folder this old has no job left. */
+const DAY_MS = 24 * 3600_000;
 
 // `node host.ts <mode> ...` and `node -e <code> host <mode> ...` both leave the mode at argv[2].
 const [mode, ...args] = process.argv.slice(2);
@@ -459,8 +463,16 @@ async function run(a: RunArgs): Promise<number> {
   if (slot === undefined) exit(200, `all ${a.slots} slots on ${name} are busy`);
   process.on("exit", () => rmSync(slot, { recursive: true, force: true }));
 
-  const tmp = `/tmp/fleetjobs-${process.getuid!()}`;
-  mkdirSync(tmp, { recursive: true, mode: 0o700 });
+  const tmps = `/tmp/fleetjobs-${process.getuid!()}`;
+  mkdirSync(tmps, { recursive: true, mode: 0o700 });
+  // A job that is killed leaves its folder behind, and a day is longer than any job runs.
+  for (const name of readdirSync(tmps)) {
+    const left = lstatSync(join(tmps, name), { throwIfNoEntry: false });
+    if (left !== undefined && Date.now() - left.mtimeMs > DAY_MS)
+      rmSync(join(tmps, name), { recursive: true, force: true });
+  }
+  const tmp = mkdtempSync(join(tmps, "job-"));
+  process.on("exit", () => rmSync(tmp, { recursive: true, force: true }));
   // Vite keeps its temporary config in the nearest node_modules above a project. For a project a
   // test makes under TMPDIR that is /tmp/node_modules, which may be another user's on a host.
   mkdirSync(join(tmp, "node_modules"), { recursive: true });
