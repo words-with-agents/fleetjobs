@@ -6,7 +6,7 @@
 //   changed <root>                                        prints the files the last run wrote
 //   evict                                                 deletes old mirrors, started by busy()
 // The mirror of a checkout at <root> is ~/overflow/mirror<root>. Exit codes 200-205 mean the job
-// did not start; 206 means it failed for something the mirror lacks, not for the code.
+// did not start; 206 means it failed for something the mirror or this host lacks, not for the code.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -49,8 +49,12 @@ const PRUNING = join(base, "pruning");
 const INSTALLING = "installing";
 /** Touched when a mirror is synced and when a job starts in it. */
 const USED = ".fleetjobs-mirror-used";
-/** Matches what a mirror lacks: .git, and the caller's own /tmp files. */
-const ENVIRONMENT_ERROR = /not a git repository|\/tmp\/claude-\d+\//;
+/**
+ * Matches what a mirror or its host lacks: .git, the caller's own /tmp files, Playwright's
+ * browsers, and a program the job starts that is not installed here.
+ */
+const ENVIRONMENT_ERROR =
+  /not a git repository|\/tmp\/claude-\d+\/|Executable doesn't exist at \S*ms-playwright|spawn \S+ ENOENT|: command not found/;
 const TAIL_LENGTH = 1_000_000;
 const KILL_AFTER_MS = 30_000;
 
@@ -536,7 +540,7 @@ async function run(a: RunArgs): Promise<number> {
   writeFileSync(join(mirror, ".fleetjobs-changed"), changedSince(mirror, started));
   if (code !== 0 && ENVIRONMENT_ERROR.test(tail.slice(-TAIL_LENGTH))) {
     process.stderr.write(
-      "fleetjobs: the job needs git metadata or local /tmp files that the mirror lacks; running it locally instead\n",
+      `fleetjobs: the job needs git metadata, local /tmp files, a browser or a program that ${name} lacks; running it locally instead\n`,
     );
     return 206;
   }
