@@ -601,6 +601,8 @@ function changedSince(mirror: string, since: number): string {
     const installs = manifest !== undefined && manifest.mtimeMs < since;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if ((entry.name === "node_modules" && installs) || entry.name === ".git") continue;
+      // pnpm keeps its store at the root of the mount when it cannot link from the usual one.
+      if (rel === "" && entry.name === ".pnpm-store") continue;
       const path = join(dir, entry.name);
       const relPath = rel === "" ? entry.name : `${rel}/${entry.name}`;
       if (entry.isDirectory()) walk(path, relPath);
