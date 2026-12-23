@@ -335,6 +335,16 @@ exit 24
     }
   });
 
+  it("leaves the store pnpm makes at the mirror's root on the host", async () => {
+    const result = await runOn([
+      "sh",
+      "-c",
+      "mkdir -p .pnpm-store/v11/files out && echo package > .pnpm-store/v11/files/a && echo built > out/a.txt",
+    ]);
+    expect(result.stderr).toContain("copied back 1 file(s)");
+    expect(existsSync(join(repo(), ".pnpm-store"))).toBe(false);
+  });
+
   it("leaves git metadata and ignored output out of the mirror", async () => {
     await mkdir(join(repo(), "out"), { recursive: true });
     await writeFile(join(repo(), "out", "old.txt"), "ignored\n");
@@ -614,6 +624,17 @@ describe("which jobs may leave", () => {
       "only builds, tests, typechecks and lint run elsewhere",
     );
     expect(why(job({ remote: "any", argv: ["echo"] }))).toBeUndefined();
+  });
+
+  it("keeps a job in a folder with its own lockfile here", async () => {
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "");
+    const cwd = join(repo(), "packages", "ui", "frameworks", "steps");
+    await mkdir(cwd, { recursive: true });
+    const test = (remote: Job["remote"]) => job({ remote, cwd, argv: ["pnpm", "test"] });
+    expect(why(test("auto"))).toBeUndefined();
+    await writeFile(join(repo(), "packages", "ui", "frameworks", "pnpm-lock.yaml"), "");
+    expect(why(test("auto"))).toBe("packages/ui/frameworks installs from its own lockfile");
+    expect(why(test("any"))).toBeUndefined();
   });
 
   it("ignores the whole test name or message when deciding where a job runs", async () => {
