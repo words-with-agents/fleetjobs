@@ -136,7 +136,8 @@ function offloadable(argv: readonly string[]): boolean {
 
 function git(cwd: string, args: string[]): string | undefined {
   const result = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
-  return result.status === 0 ? result.stdout.trim() : undefined;
+  if (result.status !== 0) return undefined;
+  return args.includes("-z") ? result.stdout : result.stdout.trim();
 }
 
 /** `owner/repo` of the origin remote. */
@@ -148,7 +149,7 @@ function repoSlug(root: string): string | undefined {
 const glob = (pattern: string): RegExp =>
   new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", "[^/]*")}$`);
 
-const SECRET = /^(\.env|\.env\..*|\.dev\.vars.*|.*\.pem)$/;
+const SECRET = /^(\.env(?:\.|$)|\.dev\.vars)/;
 const NOT_SECRET = /\.(example|sample|template)$|^\.env\.dist$/;
 
 /**
@@ -161,9 +162,8 @@ function secretFile(root: string, fixtures: ReadonlySet<string>, depth = 0): str
     const path = join(root, entry.name);
     if (
       entry.isFile() &&
-      SECRET.test(entry.name) &&
       !NOT_SECRET.test(entry.name) &&
-      !fixtures.has(path)
+      (SECRET.test(entry.name) || (entry.name.endsWith(".pem") && !fixtures.has(path)))
     )
       return path;
     if (entry.isDirectory() && depth < 3) {

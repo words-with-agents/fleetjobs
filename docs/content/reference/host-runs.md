@@ -19,7 +19,7 @@ A job runs on a host only when every rule passes; waiting lines omit the first r
 | `origin` matches no `never` pattern | `the config keeps <pattern> here` |
 | No argument holds `$HOME` outside checkout root, or `/tmp/` | `it names files outside the checkout` |
 | No non-session variable matching `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `KEY`, `AUTH`, `CREDENTIAL`, `COOKIE`, or `SESSION` (any case) | `it sets variables that look like secrets: <names>` |
-| No `.env`, `.env.*`, `.dev.vars*`, or `*.pem` within four levels (exempts `*.example`, `*.sample`, `*.template`, `.env.dist` and a `*.pem` git tracks; skips `node_modules`, `.git`) | `<path> holds secrets` |
+| No `.env`, `.env.*`, `.dev.vars*`, or untracked `*.pem` within four levels (exempts `*.example`, `*.sample`, `*.template` and `.env.dist`; skips `node_modules`, `.git`) | `<path> holds secrets` |
 | Checkout root `.npmrc` has no `_auth` | `.npmrc holds a token` |
 | Checkout root has `pnpm-lock.yaml` or `package-lock.json` (lifted by `FLEETJOBS_REMOTE=1`, skipping install) | `the checkout has no lockfile to install from` |
 

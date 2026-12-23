@@ -33,14 +33,16 @@ const RSYNC_COPY = ["-a", "--modify-window=-1", "--from0"];
  * Left out of the mirror: what an install makes, git metadata, secrets, caches and build output
  * the job makes again. dist and .nuxt go along, because a typecheck or test may read them.
  */
-const RSYNC_FILTERS = [
+const rsyncFilters = (fixtures: string[]) => [
   "--exclude=node_modules/",
   "--exclude=.git",
   "--exclude=/.fleetjobs-*",
   "--exclude=.env",
   "--exclude=.env.*",
   "--exclude=.dev.vars*",
-  "--exclude=*.pem",
+  ...fixtures,
+  // Hide untracked keys on the sender so deleted fixtures disappear from reused mirrors.
+  "--filter=H *.pem",
   "--include=dist/",
   "--include=.nuxt/",
   // Git decides what else is ignored, from the list passed on stdin. rsync's own ':- .gitignore'
@@ -177,8 +179,7 @@ function scriptTransport(reach: Reach): Transport {
           "--delete",
           "--max-size=50m",
           ...target.options,
-          ...fixtures,
-          ...RSYNC_FILTERS,
+          ...rsyncFilters(fixtures),
           `${m.root}/`,
           target.path,
         ],
