@@ -252,6 +252,81 @@ describe("commands that do not exist", () => {
   });
 });
 
+describe("structured JSON failure output", () => {
+  async function captureMain(argv: readonly string[]) {
+    let stdout = "";
+    let stderr = "";
+    const outSpy = vi.spyOn(process.stdout, "write").mockImplementation(((chunk: string) => {
+      stdout += String(chunk);
+      return true;
+    }) as typeof process.stdout.write);
+    const errSpy = vi.spyOn(process.stderr, "write").mockImplementation(((chunk: string) => {
+      stderr += String(chunk);
+      return true;
+    }) as typeof process.stderr.write);
+    try {
+      const code = await main(argv);
+      return { code, stdout, stderr };
+    } finally {
+      outSpy.mockRestore();
+      errSpy.mockRestore();
+    }
+  }
+
+  it("emits a structured JSON error on stderr for refused commands (exit 64)", async () => {
+    const res = await captureMain(["--json", "pnpm", "store", "prune"]);
+    expect(res.code).toBe(64);
+    expect(res.stdout).toBe("");
+    expect(JSON.parse(res.stderr)).toMatchObject({
+      schema: "fleetjobs/result@1",
+      status: "failed",
+      error: { message: expect.stringContaining("pnpm store prune") },
+    });
+  });
+
+  it("emits a structured JSON error on stderr for missing commands (exit 127)", async () => {
+    const res = await captureMain(["--json", "fj-test-no-such-command"]);
+    expect(res.code).toBe(127);
+    expect(res.stdout).toBe("");
+    expect(JSON.parse(res.stderr)).toMatchObject({
+      schema: "fleetjobs/result@1",
+      status: "failed",
+      error: { message: expect.stringContaining("fj-test-no-such-command") },
+    });
+  });
+
+  it("emits a structured JSON error for bare --json while preserving text usage", async () => {
+    const jsonRes = await captureMain(["--json"]);
+    expect(jsonRes.code).toBe(2);
+    expect(jsonRes.stdout).toBe("");
+    expect(JSON.parse(jsonRes.stderr)).toMatchObject({
+      schema: "fleetjobs/result@1",
+      status: "failed",
+      error: {
+        message: "fleetjobs needs a command.",
+        fix: expect.stringContaining("--help"),
+      },
+    });
+
+    const textRes = await captureMain(["--format", "text"]);
+    expect(textRes.code).toBe(2);
+    expect(textRes.stdout).toContain("Usage:");
+    expect(textRes.stderr).toBe("");
+  });
+
+  it("preserves human text failure output for refused and missing commands", async () => {
+    const refused = await captureMain(["--format", "text", "pnpm", "store", "prune"]);
+    expect(refused.code).toBe(64);
+    expect(refused.stdout).toBe("");
+    expect(refused.stderr).toContain("pnpm store prune");
+
+    const missing = await captureMain(["--format", "text", "fj-test-no-such-command"]);
+    expect(missing.code).toBe(127);
+    expect(missing.stdout).toBe("");
+    expect(missing.stderr).toContain("fj-test-no-such-command");
+  });
+});
+
 describe("time against the limit", () => {
   it("writes the limit and the elapsed share", () => {
     expect(limitText(1200)).toBe("20m");
