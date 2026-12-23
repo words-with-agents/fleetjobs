@@ -37,6 +37,12 @@ describe("the key", () => {
     expect(trustKey("abc", ["pnpm", "test", "run", "test/a.test.ts"])).toBe("abc pnpm test run");
     expect(trustKey("abc", ["make"])).toBe("abc make");
   });
+
+  it("drops corepack and pnpm exec, so tools run through them keep separate entries", () => {
+    expect(trustKey("abc", ["corepack", "pnpm", "exec", "knip"])).toBe("abc knip");
+    expect(trustKey("abc", ["pnpm", "exec", "vp", "test", "run"])).toBe("abc vp test run");
+    expect(trustKey("abc", ["corepack", "pnpm", "run", "build"])).toBe("abc pnpm run build");
+  });
 });
 
 describe("which remote results run here again", () => {
