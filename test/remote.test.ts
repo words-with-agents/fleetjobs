@@ -428,6 +428,7 @@ describe("a run on a host", () => {
     "browserType.launch: Executable doesn't exist at /home/me/.cache/ms-playwright/webkit-2388/pw_run.sh",
     "Error: spawn deno ENOENT",
     "/usr/local/bin/git: line 3: grep: command not found",
+    "sh: 1: fj_missing_tool: not found",
   ])("asks for a local run when the host lacks a browser or a program: %s", async (line) => {
     const result = await runOn(["sh", "-c", 'echo "$1" >&2; exit 1', "sh", line]);
     expect(result.rerun).toBe("environment");

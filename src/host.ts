@@ -54,7 +54,7 @@ const USED = ".fleetjobs-mirror-used";
  * browsers, and a program the job starts that is not installed here.
  */
 const ENVIRONMENT_ERROR =
-  /not a git repository|\/tmp\/claude-\d+\/|Executable doesn't exist at \S*ms-playwright|spawn \S+ ENOENT|: command not found/;
+  /not a git repository|\/tmp\/claude-\d+\/|Executable doesn't exist at \S*ms-playwright|spawn \S+ ENOENT|: command not found|: \d+: \S+: not found$/m;
 const TAIL_LENGTH = 1_000_000;
 const KILL_AFTER_MS = 30_000;
 
