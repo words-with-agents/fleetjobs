@@ -31,7 +31,7 @@ const RSYNC_COPY = ["-a", "--modify-window=-1", "--from0"];
 
 /**
  * Left out of the mirror: what an install makes, git metadata, secrets, caches and build output
- * the job makes again. dist and .nuxt go along, because a typecheck or test may read them.
+ * the job makes again. dist, .nuxt and .vitehub go along, because a typecheck or test may read them.
  */
 const rsyncFilters = (fixtures: string[]) => [
   "--exclude=node_modules/",
@@ -46,6 +46,7 @@ const rsyncFilters = (fixtures: string[]) => [
   "--filter=H *.pem",
   "--include=dist/",
   "--include=.nuxt/",
+  "--include=.vitehub/",
   // Git decides what else is ignored, from the list passed on stdin. rsync's own ':- .gitignore'
   // filter has no '!' negation, which once left a tracked symlink dangling on the mirror.
   // Hide these paths only on the sender so --delete removes stale copies on a reused mirror.
@@ -164,7 +165,7 @@ function scriptTransport(reach: Reach): Transport {
       ]);
       const excludes = ignored
         .split("\0")
-        .filter((path) => path !== "" && !/(^|\/)(dist|\.nuxt)\/$/.test(path))
+        .filter((path) => path !== "" && !/(^|\/)(dist|\.nuxt|\.vitehub)\/$/.test(path))
         .map(anchored)
         .join("\0");
       // A .pem that git tracks is a fixture the repository already shares, not a key.
