@@ -246,6 +246,20 @@ describe("a stall for lack of memory in the slice jobs share with the agents", (
     expect(crowdsStall("heavy", [other], m)).toBe(false);
   });
 
+  it("counts idle cache below memory.max while keeping the guard reserve free", async () => {
+    const m = await fakeMachine(dir, {}, { T3CODE_THREAD_ID: "thread" });
+    await writeFile(join(m.env.FAKE_STATE!, "ControlGroup"), "/agents\n");
+    const slice = join(m.cgroup, "agents");
+    await fakeSlice(slice, 0, 19);
+    await writeFile(join(slice, "memory.stat"), `inactive_file ${2 * GB * 1024}\n`);
+    expect(crowdsStall("heavy", [other], m)).toBe(false);
+    await fakeSlice(slice, 0, 19.75);
+    expect(crowdsStall("heavy", [other], m)).toBe(true);
+    await fakeSlice(slice, 0, 21.75);
+    await writeFile(join(slice, "memory.stat"), `inactive_file ${6 * GB * 1024}\n`);
+    expect(crowdsStall("heavy", [other], m)).toBe(true);
+  });
+
   it("ignores a stall while memory is free, as disk throttling causes", async () => {
     const m = await fakeMachine(dir, {}, { T3CODE_THREAD_ID: "thread" });
     await writeFile(join(m.env.FAKE_STATE!, "ControlGroup"), "/agents\n");

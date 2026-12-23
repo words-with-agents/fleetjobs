@@ -448,7 +448,12 @@ function sliceHasRoom(machine: Machine, slice: string, kb: number, maxStall: num
   );
   if (full >= maxStall && memoryShort(machine, dir)) return false;
   const reserveKb = resourcesOf(machine.env) === undefined ? 0 : 512 * 1024;
-  return roomKb(dir, "memory.max") >= kb + reserveKb && chainRoomKb(machine, dir) >= kb;
+  const freeKb = roomKb(dir, "memory.max");
+  return (
+    freeKb >= reserveKb &&
+    freeKb + idleCacheKb(dir) >= kb + reserveKb &&
+    chainRoomKb(machine, dir) >= kb
+  );
 }
 
 /** Half the stall at which the wrapper host's guard kills, so jobs stop joining before it starts. */
