@@ -354,6 +354,21 @@ exit 24
     expect(result.stdout).toContain("no out");
   });
 
+  it("sends the ignored folders of generated types that a typecheck reads", async () => {
+    await writeFile(join(repo(), ".gitignore"), "out/\ndist/\n.nuxt/\n.vitehub/\n");
+    const folders = ["dist", ".nuxt", ".vitehub", join("apps", "web", ".vitehub")];
+    for (const folder of folders) {
+      await mkdir(join(repo(), folder), { recursive: true });
+      await writeFile(join(repo(), folder, "types.d.ts"), "export {};\n");
+    }
+    await writeFile(join(repo(), "apps", "web", "index.ts"), "export {};\n");
+    await localTransport(hosts()).sync(host(), mirrorOf(job()));
+    const mirror = join(hosts(), "h1", "overflow", `mirror${repo()}`);
+    expect(folders.filter((folder) => existsSync(join(mirror, folder, "types.d.ts")))).toEqual(
+      folders,
+    );
+  });
+
   it("sends a .pem that git tracks and keeps an untracked one here", async () => {
     const fixtures = join(repo(), "packages", "blob", "test", "fixtures");
     await mkdir(fixtures, { recursive: true });
