@@ -336,8 +336,8 @@ async function takeSlot(): Promise<boolean> {
       if (decision.start === "local") {
         if (!admit(job.lane, decision.slot, running, local, slots))
           closed = "the local slots are full";
-        else if (crowdsStall(running, machine))
-          closed = "memory stalls here while another job runs";
+        else if (crowdsStall(job.lane, running, machine))
+          closed = "memory is short here while another job runs";
       }
       if (closed !== undefined) {
         // This machine closed the slot the scheduler chose. With no local memory in its view the

@@ -14,7 +14,7 @@ import { commandArgs, words } from "./remote.ts";
 import { addNight } from "./night.ts";
 import { configFile, readConfig } from "./store.ts";
 import { readPressure } from "./pressure.ts";
-import { HALF_LIFE } from "./policy.ts";
+import { HALF_LIFE, needGb } from "./policy.ts";
 
 export interface Machine {
   /** Where /proc is. */
@@ -145,8 +145,7 @@ export function admit(
   local: QueueState["local"],
   config: LocalConfig,
 ): boolean {
-  const need = lane === "light" ? 2 : 4;
-  if (local.memAvailableKb < need * GB) return false;
+  if (local.memAvailableKb < needGb(lane) * GB) return false;
   const slotted = slot?.startsWith("light") ? "light" : "heavy";
   const limit =
     slotted === "light"
@@ -405,29 +404,37 @@ function idleCacheKb(dir: string): number {
 /** Less available memory than this is a shortage. the wrapper host's guard draws the same line. */
 const SHORT_KB = 4 * GB;
 
-/**
- * Whether memory is short: on the machine, or within 1 GB of a limit of the jobs' slice or one
- * above it. Idle file cache doesn't count, because it fills any limited cgroup. The kernel also
- * counts disk throttling (blk-iocost) as a memory stall, so a stall alone doesn't show that a job
- * lacks memory.
- */
-function memoryShort(machine: Machine, parent: string): boolean {
-  if (memAvailableKb(machine.proc) < SHORT_KB) return true;
+/** The kB left in the jobs' slice and the slices above it, counting idle file cache, which fills any limited cgroup. */
+function chainRoomKb(machine: Machine, parent: string): number {
   const root = resolve(machine.cgroup);
+  let room = Number.POSITIVE_INFINITY;
   for (
     let dir = join(parent, sliceOf(machine.env));
     dir !== root && dir !== dirname(dir);
     dir = dirname(dir)
   )
-    if (Math.min(roomKb(dir, "memory.high"), roomKb(dir, "memory.max")) + idleCacheKb(dir) < GB)
-      return true;
-  return false;
+    room = Math.min(
+      room,
+      Math.min(roomKb(dir, "memory.high"), roomKb(dir, "memory.max")) + idleCacheKb(dir),
+    );
+  return room;
+}
+
+/**
+ * Whether memory is short: on the machine, or within 1 GB of a limit of the jobs' slice or one
+ * above it. The kernel also counts disk throttling (blk-iocost) as a memory stall, so a stall
+ * alone doesn't show that a job lacks memory.
+ */
+function memoryShort(machine: Machine, parent: string): boolean {
+  return memAvailableKb(machine.proc) < SHORT_KB || chainRoomKb(machine, parent) < GB;
 }
 
 /**
  * Whether a slice has room for `kb` more: its memory full-stall avg10 is under `maxStall` or
- * memory isn't short, and `kb` fits under MemoryMax. Reserve 512 MB for the wrapper host's guard.
- * True when the slice isn't running.
+ * memory isn't short, and `kb` fits under every limit of the jobs' slice and the slices above it.
+ * systemd-oomd kills on the stall that starts at MemoryHigh, long before MemoryMax or the machine
+ * run out. Reserve 512 MB under MemoryMax for the wrapper host's guard. True when the slice isn't
+ * running.
  */
 function sliceHasRoom(machine: Machine, slice: string, kb: number, maxStall: number): boolean {
   const shown = spawnSync(machine.systemctl, ["--user", "show", "-P", "ControlGroup", slice], {
@@ -441,22 +448,28 @@ function sliceHasRoom(machine: Machine, slice: string, kb: number, maxStall: num
   );
   if (full >= maxStall && memoryShort(machine, dir)) return false;
   const reserveKb = resourcesOf(machine.env) === undefined ? 0 : 512 * 1024;
-  return roomKb(dir, "memory.max") >= kb + reserveKb;
+  const freeKb = roomKb(dir, "memory.max");
+  return (
+    freeKb >= reserveKb &&
+    freeKb + idleCacheKb(dir) >= kb + reserveKb &&
+    chainRoomKb(machine, dir) >= kb
+  );
 }
 
 /** Half the stall at which the wrapper host's guard kills, so jobs stop joining before it starts. */
 const ADMIT_STALL = 10;
 
 /**
- * Whether one more job would join others while the slice they share stalls for lack of memory. A
- * job with no other beside it still starts: a stall the agents cause themselves would otherwise
- * stop the queue. A job without a scope never enters the slice.
+ * Whether one more job would join others while the slice they share stalls for lack of memory or
+ * has less room than the job's lane needs. A job with no other beside it still starts: a shortage
+ * the agents cause themselves would otherwise stop the queue. A job without a scope never enters
+ * the slice.
  */
-export function crowdsStall(running: Job[], machine: Machine): boolean {
+export function crowdsStall(lane: Job["lane"], running: Job[], machine: Machine): boolean {
   return (
     !machine.env.FLEETJOBS_NO_SCOPE &&
     running.some((j) => slotLane(j) !== undefined) &&
-    !sliceHasRoom(machine, parentSlice(machine.env), 0, ADMIT_STALL)
+    !sliceHasRoom(machine, parentSlice(machine.env), needGb(lane) * GB, ADMIT_STALL)
   );
 }
 
@@ -595,7 +608,7 @@ export function runLocal(
    */
   async function waitForMemory(peakKb: number): Promise<boolean> {
     const wait = Number(machine.env.FLEETJOBS_OOM_WAIT ?? 180);
-    const floor = (job.lane === "light" ? 2 : 4) * GB;
+    const floor = needGb(job.lane) * GB;
     const need = Math.min(Math.max(peakKb + 2 * GB, floor), 12 * GB);
     say(
       `retrying it once, as soon as ${Math.round(need / GB)} GB are free and nothing stalls for lack of memory (up to ${duration(wait)}).`,
