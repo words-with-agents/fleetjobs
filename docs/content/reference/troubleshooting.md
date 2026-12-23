@@ -16,7 +16,7 @@ Printed once per wait with the first reason; reattach with `fj wait <id>` or ins
 | `the local slots are full` | Config `local` caps the lane below defaults; wait or raise `local` in [Config file](/reference/config) |
 | `memory stalls here while another job runs` | Shared slice is near its cap or stalling; wait for the other job |
 | `less than 4 GB of memory is free` | Free memory is below the lane floor (2 GB for `light`); wait |
-| `<slot>` or `<host> frees first` | Scheduler reserved the fastest busy slot or host; wait for it |
+| `<slot>` or `<host> frees first` | Scheduler reserved the fastest busy slot or host; wait for it. For a local slot the line names the job that holds it and how long it has run; `fj status` shows its command |
 | `another job of this checkout runs on <host>` | One host runs one job per checkout; wait for it |
 | `<host> is busy (<why>)` | Host failed its probe; see the busy entry below |
 

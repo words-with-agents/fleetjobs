@@ -188,8 +188,18 @@ function memoryShort(state: QueueState, lane: Job["lane"]): string | undefined {
     : undefined;
 }
 
-/** A place a job can run and when it frees, in epoch milliseconds. */
-type Place = Omit<PlacementOption, "finishAt">;
+/** A place a job can run and when it frees, in epoch milliseconds, with the job that runs there now. */
+type Place = Omit<PlacementOption, "finishAt"> & { holder?: Job };
+
+/**
+ * Who holds a busy slot and for how long, for the line a waiting job prints. The id is enough to
+ * find the command in `fj status`: its arguments may hold a secret, so they stay out of this line.
+ */
+function heldBy(holder: Job, now: number): string {
+  const ms = now - (holder.startedAt ?? now);
+  const time = ms < 60_000 ? `${Math.round(ms / 1000)}s` : `${Math.round(ms / 60_000)} min`;
+  return ` (job ${holder.id} has held it for ${time})`;
+}
 
 /** When a running job should end: its estimate, or as long again as it has run once past it. */
 export function expectedEnd(job: Job, now: number): number {
@@ -217,6 +227,7 @@ function localPlaces(state: QueueState, slots: readonly string[]): Place[] {
       freeAt: holder === undefined ? state.now : expectedEnd(holder, state.now),
       overhead: 0,
       speed: 1,
+      ...(holder === undefined ? {} : { holder }),
     });
   }
   return places;
@@ -263,7 +274,10 @@ function place(
   let best: { place: Place; finishAt: number } | undefined;
   for (const p of places) {
     const finishAt = p.freeAt + (p.overhead + estimate / p.speed) * 1000;
-    reason?.options.push({ ...p, finishAt });
+    if (reason !== undefined) {
+      const { holder: _holder, ...option } = p;
+      reason.options.push({ ...option, finishAt });
+    }
     if (best === undefined || finishAt < best.finishAt) best = { place: p, finishAt };
   }
   // A stable sort keeps the order `best` breaks ties in, so the first option is the chosen one.
@@ -273,7 +287,10 @@ function place(
   const { place: p, finishAt } = best;
   if (p.freeAt > now) {
     p.freeAt = finishAt;
-    return { id: job.id, wait: `${p.slot ?? p.where} frees first` };
+    return {
+      id: job.id,
+      wait: `${p.slot ?? p.where} frees first${p.holder === undefined ? "" : heldBy(p.holder, now)}`,
+    };
   }
   for (const list of lists) {
     const idx = list.indexOf(p);

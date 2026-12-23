@@ -212,6 +212,37 @@ it("returns the exit code to wait after the submitting client was killed with TE
   expect(await wait(id!)).toBe(7);
 });
 
+it("runs an absolute executable with a restricted PATH", async () => {
+  const path = process.env.PATH;
+  process.env.PATH = dir;
+  try {
+    const id = await submit(
+      [process.execPath, "-e", "process.exit(process.env.PATH === process.argv[1] ? 7 : 1)", dir],
+      { cwd: dir },
+    );
+    expect(await wait(id)).toBe(7);
+  } finally {
+    if (path === undefined) delete process.env.PATH;
+    else process.env.PATH = path;
+  }
+});
+
+it("keeps the job when the client's whole process tree is killed with TERM", async () => {
+  const client = fj(["sh", "-c", "sleep 1; exit 7"]);
+  await until(async () => (await status()).length === 1);
+  const parents = spawnSync("ps", ["-eo", "pid=,ppid="], { encoding: "utf8" })
+    .stdout.trim()
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/).map(Number));
+  const tree = [client.child.pid!];
+  for (const pid of tree)
+    for (const [child, parent] of parents) if (parent === pid) tree.push(child!);
+  for (const pid of tree) process.kill(pid, "SIGTERM");
+  expect((await client.done).code).toBe(143);
+  const [id] = await jobIds();
+  expect(await wait(id!)).toBe(7);
+});
+
 it("makes one record for two equal concurrent calls", async () => {
   const [a, b] = await Promise.all([
     fj(["submit", "sleep", "2"]).done,

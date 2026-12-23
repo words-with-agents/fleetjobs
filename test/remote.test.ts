@@ -346,12 +346,32 @@ exit 24
     expect(existsSync(join(repo(), ".pnpm-store"))).toBe(false);
   });
 
+  it("gives the job's temporary folder a node_modules of its own", async () => {
+    const result = await runOn(["sh", "-c", 'test -d "$TMPDIR/node_modules" && echo own']);
+    expect(result.stdout).toBe("own\n");
+  });
+
   it("leaves git metadata and ignored output out of the mirror", async () => {
     await mkdir(join(repo(), "out"), { recursive: true });
     await writeFile(join(repo(), "out", "old.txt"), "ignored\n");
     const result = await runOn(["sh", "-c", "ls -a; test -e out || echo no out"]);
     expect(result.stdout).not.toContain(".git\n");
     expect(result.stdout).toContain("no out");
+  });
+
+  it("sends the ignored folders of generated types that a typecheck reads", async () => {
+    await writeFile(join(repo(), ".gitignore"), "out/\ndist/\n.nuxt/\n.vitehub/\n");
+    const folders = ["dist", ".nuxt", ".vitehub", join("apps", "web", ".vitehub")];
+    for (const folder of folders) {
+      await mkdir(join(repo(), folder), { recursive: true });
+      await writeFile(join(repo(), folder, "types.d.ts"), "export {};\n");
+    }
+    await writeFile(join(repo(), "apps", "web", "index.ts"), "export {};\n");
+    await localTransport(hosts()).sync(host(), mirrorOf(job()));
+    const mirror = join(hosts(), "h1", "overflow", `mirror${repo()}`);
+    expect(folders.filter((folder) => existsSync(join(mirror, folder, "types.d.ts")))).toEqual(
+      folders,
+    );
   });
 
   it("sends a .pem that git tracks and keeps an untracked one here", async () => {
