@@ -86,7 +86,7 @@ it("shows the best place being busy when the job waits, and an assumed estimate"
     running: [running("x", "heavy-1"), running("y", "heavy-2")],
   });
   const { decisions, reasons } = explainSchedule(s);
-  expect(decisions).toEqual([{ id: "a", wait: "heavy-1 frees first" }]);
+  expect(decisions).toEqual([{ id: "a", wait: "heavy-1 frees first (job x has held it for 5s)" }]);
   expect(reasons[0]).toMatchObject({ estimate: 60, estimateAssumed: true });
   expect(reasons[0]!.options[0]!.freeAt).toBeGreaterThan(NOW);
 });

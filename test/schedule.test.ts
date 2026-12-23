@@ -38,6 +38,8 @@ const state = (extra: Partial<QueueState> = {}): QueueState => ({
 
 const host = { name: "servarica", slots: 1, running: 0, syncSeconds: 5, speed: 0.5 };
 const busy = [running("x", "heavy-1"), running("y", "heavy-2")];
+/** The end of a waiting reason, which names the job that holds the slot. */
+const held = (id: string, time = "5s"): string => ` (job ${id} has held it for ${time})`;
 
 it("starts the worktree that used least first", () => {
   const decisions = schedule(
@@ -101,7 +103,7 @@ it("sends a job where it finishes first, counting the copy and the host's speed"
   );
   // heavy-1 frees in 15 s, so `a` finishes there at 75 s and `b` would at 135 s; servarica takes 5 + 120 s.
   expect(decisions).toEqual([
-    { id: "a", wait: "heavy-1 frees first" },
+    { id: "a", wait: `heavy-1 frees first${held("x")}` },
     { id: "b", start: "servarica", finishAt: NOW + 125_000 },
   ]);
 });
@@ -187,7 +189,7 @@ it("keeps a job that must stay local here when a host would finish it sooner", (
   const queue = (remote: Job["remote"]) =>
     state({ queued: [job("a", { remote })], running: busy, hosts: [fast] });
   expect(schedule(queue("auto"))).toEqual([{ id: "a", start: "far", finishAt: NOW + 35_000 }]);
-  expect(schedule(queue("never"))).toEqual([{ id: "a", wait: "heavy-1 frees first" }]);
+  expect(schedule(queue("never"))).toEqual([{ id: "a", wait: `heavy-1 frees first${held("x")}` }]);
   expect(scheduleStarts(queue("never"))).toEqual([]);
 
   const short = { ...queue("never"), local: { ...state().local, memAvailableKb: 3 * GB } };
@@ -259,14 +261,29 @@ it("keeps light jobs in the light slots, and opens light-2 only with room", () =
       local: { memAvailableKb: 16 * GB, idle: true, lightRoom },
       hosts: [fast],
     });
-  expect(schedule(queue(false))).toEqual([{ id: "lint", wait: "light-1 frees first" }]);
+  expect(schedule(queue(false))).toEqual([{ id: "lint", wait: `light-1 frees first${held("l")}` }]);
   expect(schedule(queue(true))).toMatchObject([{ id: "lint", start: "local", slot: "light-2" }]);
+});
+
+it("names the job that holds the slot a job waits for and its time there, without its arguments", () => {
+  const preflight = running("p", "light-1", {
+    lane: "light",
+    argv: ["bash", "preflight", "--token=hunter2"],
+    startedAt: NOW - 250_000,
+  });
+  const [decision] = schedule(
+    state({ queued: [job("lint", { lane: "light" })], running: [preflight] }),
+  );
+  expect(decision).toEqual({
+    id: "lint",
+    wait: `light-1 frees first${held("p", "4 min")}`,
+  });
 });
 
 it("lends light-1 to short jobs only, and never light-2", () => {
   const roomy = { memAvailableKb: 16 * GB, idle: false, lightRoom: true };
   expect(schedule(state({ queued: [job("a")], running: busy, local: roomy }))).toEqual([
-    { id: "a", wait: "heavy-1 frees first" },
+    { id: "a", wait: `heavy-1 frees first${held("x")}` },
   ]);
   const decisions = schedule(
     state({
@@ -294,8 +311,8 @@ it("holds a busy slot for the job that waits for it", () => {
   );
   // heavy-1 frees in 15 s and `long` holds it until 615 s, so `quick` is done sooner behind heavy-2, at 655 s.
   expect(decisions).toEqual([
-    { id: "long", wait: "heavy-1 frees first" },
-    { id: "quick", wait: "heavy-2 frees first" },
+    { id: "long", wait: `heavy-1 frees first${held("x")}` },
+    { id: "quick", wait: `heavy-2 frees first${held("y")}` },
   ]);
 });
 
@@ -323,7 +340,7 @@ it("expects a job past its estimate to take half as long again", () => {
       hosts: [{ ...fast, syncSeconds: 36 }],
     }),
   );
-  expect(slower).toEqual([{ id: "a", wait: "heavy-1 frees first" }]);
+  expect(slower).toEqual([{ id: "a", wait: `heavy-1 frees first${held("x", "40s")}` }]);
 });
 
 it("holds only heavy jobs while between 2 and 4 GB are free", () => {
