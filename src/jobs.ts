@@ -104,11 +104,17 @@ async function startSupervisor(spec: Omit<Job, "owner">): Promise<Job> {
   let child;
   try {
     stderr = openSync(join(dir, "stderr"), "w");
-    child = spawn(process.execPath, [supervisor, JSON.stringify(spec)], {
-      cwd: spec.cwd,
-      detached: true,
-      stdio: ["ignore", stdout, stderr, "pipe"],
-    });
+    // The shell starts the supervisor and exits, so the supervisor is nobody's child: a harness
+    // that stops a call at its time limit signals every descendant, and TERM cancels a job.
+    child = spawn(
+      "/bin/sh",
+      ["-c", '"$@" &', "sh", process.execPath, supervisor, JSON.stringify(spec)],
+      {
+        cwd: spec.cwd,
+        detached: true,
+        stdio: ["ignore", stdout, stderr, "pipe"],
+      },
+    );
   } finally {
     closeSync(stdout);
     if (stderr !== undefined) closeSync(stderr);
