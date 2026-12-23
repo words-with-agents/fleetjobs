@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
   chmod,
@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { testJob } from "./job.ts";
 import { cancel, status, submit, wait } from "../src/index.ts";
@@ -364,8 +365,8 @@ exit 24
     );
     const home = join(hosts(), "h1");
     await mkdir(join(home, "overflow", "mirror", repo()), { recursive: true });
-    return () =>
-      execFileSync(
+    return async () => {
+      const result = promisify(execFile)(
         process.execPath,
         [
           script,
@@ -381,13 +382,12 @@ exit 24
           "-c",
           'echo made > "$TMPDIR/a.txt" && printf %s "$TMPDIR"',
         ],
-        {
-          env: { ...process.env, HOME: home },
-          input: "{}\n",
-          encoding: "utf8",
-          stdio: "pipe",
-        },
+        { env: { ...process.env, HOME: home } },
       );
+      // EOF tells the host to cancel the job. Keep stdin open until it exits.
+      result.child.stdin!.write("{}\n");
+      return (await result).stdout;
+    };
   }
 
   it("rejects a symlink temporary root before sweeping its target", async () => {
@@ -398,7 +398,7 @@ exit 24
     await writeFile(sentinel, "keep");
     await utimes(sentinel, 1, 1);
     await symlink(target, join(dir, "tmps"));
-    expect(() => run()).toThrow(/unsafe temporary root/);
+    await expect(run()).rejects.toThrow(/unsafe temporary root/);
     expect(await readFile(sentinel, "utf8")).toBe("keep");
   });
 
@@ -417,7 +417,7 @@ exit 24
     await chmod(locked, 0o500);
     let tmp: string;
     try {
-      tmp = run();
+      tmp = await run();
     } finally {
       if (existsSync(locked)) await chmod(locked, 0o700);
     }
