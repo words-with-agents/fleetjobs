@@ -107,7 +107,7 @@ async function startSupervisor(spec: Omit<Job, "owner">): Promise<Job> {
     // The shell starts the supervisor and exits, so the supervisor is nobody's child: a harness
     // that stops a call at its time limit signals every descendant, and TERM cancels a job.
     child = spawn(
-      "sh",
+      "/bin/sh",
       ["-c", '"$@" &', "sh", process.execPath, supervisor, JSON.stringify(spec)],
       {
         cwd: spec.cwd,
