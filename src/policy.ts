@@ -180,7 +180,8 @@ function isLocalHeavy(job: Job): boolean {
   return job.where === "local" && job.slot !== undefined && heavySlots.has(job.slot);
 }
 
-const needGb = (lane: Job["lane"]) => (lane === "light" ? 2 : 4);
+/** The GB of free memory a job of this lane needs to start. */
+export const needGb = (lane: Job["lane"]): number => (lane === "light" ? 2 : 4);
 
 function memoryShort(state: QueueState, lane: Job["lane"]): string | undefined {
   return state.local.memAvailableKb < needGb(lane) * GB

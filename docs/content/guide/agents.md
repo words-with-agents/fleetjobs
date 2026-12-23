@@ -61,7 +61,7 @@ info The same command already runs or waits here as job 8cc19b0140; following it
 
 ## Leave these decisions to fleetjobs
 
-- **Placement.** Set `FLEETJOBS_LOCAL=1` or `FLEETJOBS_REMOTE=1` only when a job needs it (see [Environment variables](/reference/environment)).
+- **Placement.** A second job can wait despite free machine memory if the shared slice lacks room. See [Limits](/guide/placement#limits). Set `FLEETJOBS_LOCAL=1` or `FLEETJOBS_REMOTE=1` only when a job needs it (see [Environment variables](/reference/environment)).
 - **Reruns and mirrors.** Leave host reruns to [Trust](/guide/trust) and mirror deletion to [Runs on a host](/reference/host-runs#mirror-cleanup).
 
 ## Next

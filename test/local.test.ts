@@ -224,12 +224,40 @@ describe("a stall for lack of memory in the slice jobs share with the agents", (
     const m = await fakeMachine(dir, {}, { T3CODE_THREAD_ID: "thread" });
     await writeFile(join(m.env.FAKE_STATE!, "ControlGroup"), "/agents\n");
     const slice = join(m.cgroup, "agents");
-    await fakeSlice(slice, 9.9, 21.2);
-    expect(crowdsStall([other], m)).toBe(false);
+    await fakeSlice(slice, 9.9, 17.2);
+    expect(crowdsStall("heavy", [other], m)).toBe(false);
     await fakeSlice(slice, 10, 21.2);
-    expect(crowdsStall([other], m)).toBe(true);
+    expect(crowdsStall("heavy", [other], m)).toBe(true);
     await fakeSlice(slice, 0, 22);
-    expect(crowdsStall([other], m)).toBe(true);
+    expect(crowdsStall("heavy", [other], m)).toBe(true);
+  });
+
+  it("keeps a job from joining another when the slice has less room than its lane needs", async () => {
+    const m = await fakeMachine(dir, {}, { T3CODE_THREAD_ID: "thread" });
+    await writeFile(join(m.env.FAKE_STATE!, "ControlGroup"), "/agents\n");
+    const slice = join(m.cgroup, "agents");
+    // No stall yet and 16 GB free on the machine, but 3 GB below the MemoryHigh that systemd-oomd acts on.
+    await fakeSlice(slice, 0, 17);
+    await writeFile(join(slice, "memory.high"), `${20 * GB * 1024}\n`);
+    expect(crowdsStall("heavy", [other], m)).toBe(true);
+    expect(crowdsStall("light", [other], m)).toBe(false);
+    expect(crowdsStall("heavy", [], m)).toBe(false);
+    await writeFile(join(slice, "memory.stat"), `inactive_file ${1 * GB * 1024}\n`);
+    expect(crowdsStall("heavy", [other], m)).toBe(false);
+  });
+
+  it("counts idle cache below memory.max while keeping the guard reserve free", async () => {
+    const m = await fakeMachine(dir, {}, { T3CODE_THREAD_ID: "thread" });
+    await writeFile(join(m.env.FAKE_STATE!, "ControlGroup"), "/agents\n");
+    const slice = join(m.cgroup, "agents");
+    await fakeSlice(slice, 0, 19);
+    await writeFile(join(slice, "memory.stat"), `inactive_file ${2 * GB * 1024}\n`);
+    expect(crowdsStall("heavy", [other], m)).toBe(false);
+    await fakeSlice(slice, 0, 19.75);
+    expect(crowdsStall("heavy", [other], m)).toBe(true);
+    await fakeSlice(slice, 0, 21.75);
+    await writeFile(join(slice, "memory.stat"), `inactive_file ${6 * GB * 1024}\n`);
+    expect(crowdsStall("heavy", [other], m)).toBe(true);
   });
 
   it("ignores a stall while memory is free, as disk throttling causes", async () => {
@@ -237,19 +265,19 @@ describe("a stall for lack of memory in the slice jobs share with the agents", (
     await writeFile(join(m.env.FAKE_STATE!, "ControlGroup"), "/agents\n");
     const slice = join(m.cgroup, "agents");
     await fakeSlice(slice, 60);
-    expect(crowdsStall([other], m)).toBe(false);
+    expect(crowdsStall("heavy", [other], m)).toBe(false);
     // The jobs' own slice near its MemoryHigh.
     const jobs = join(slice, "app-t3code-fleetjobs.slice");
     await mkdir(jobs);
     await writeFile(join(jobs, "memory.high"), `${16 * GB * 1024}\n`);
     await writeFile(join(jobs, "memory.current"), `${15.5 * GB * 1024}\n`);
-    expect(crowdsStall([other], m)).toBe(true);
+    expect(crowdsStall("heavy", [other], m)).toBe(true);
     // Most of it idle file cache, which the kernel drops first.
     await writeFile(join(jobs, "memory.stat"), `anon 1\ninactive_file ${6 * GB * 1024}\n`);
-    expect(crowdsStall([other], m)).toBe(false);
+    expect(crowdsStall("heavy", [other], m)).toBe(false);
     await rm(jobs, { recursive: true });
     await fakeProc(m.proc, { mem: 3 });
-    expect(crowdsStall([other], m)).toBe(true);
+    expect(crowdsStall("heavy", [other], m)).toBe(true);
   });
 
   it("lets a job start when only dev servers and jobs on hosts run, or when it has no scope", async () => {
@@ -258,12 +286,14 @@ describe("a stall for lack of memory in the slice jobs share with the agents", (
     await fakeSlice(join(m.cgroup, "agents"), 60, 21.2);
     const server = job({ where: "local", state: "running" });
     const far = job({ where: "servarica", state: "running" });
-    expect(crowdsStall([server, far], m)).toBe(false);
-    expect(crowdsStall([other], { ...m, env: { ...m.env, FLEETJOBS_NO_SCOPE: "1" } })).toBe(false);
+    expect(crowdsStall("heavy", [server, far], m)).toBe(false);
+    expect(
+      crowdsStall("heavy", [other], { ...m, env: { ...m.env, FLEETJOBS_NO_SCOPE: "1" } }),
+    ).toBe(false);
   });
 
   it("lets a job start where the slice does not run", async () => {
-    expect(crowdsStall([other], await fakeMachine(dir))).toBe(false);
+    expect(crowdsStall("heavy", [other], await fakeMachine(dir))).toBe(false);
   });
 });
 
@@ -769,9 +799,9 @@ describe("the detached supervisor", () => {
       await sleep(1500);
       expect(await stateOf(second)).toBe("queued");
       expect(await readFile(join(dir, "store/jobs", second, "stderr"), "utf8")).toContain(
-        "is waiting because memory stalls here while another job runs",
+        "is waiting because memory is short here while another job runs",
       );
-      await fakeSlice(slice, 2);
+      await fakeSlice(slice, 2, 17.2);
       expect(await wait(second)).toBe(6);
       expect(await stateOf(first)).toBe("running");
       await writeFile(join(dir, "go"), "");
