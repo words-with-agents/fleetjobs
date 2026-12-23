@@ -37,6 +37,7 @@ const RSYNC_FILTERS = [
   "--exclude=node_modules/",
   "--exclude=.git",
   "--exclude=/.fleetjobs-*",
+  "--exclude=/.pnpm-store/",
   "--exclude=.env",
   "--exclude=.env.*",
   "--exclude=.dev.vars*",
