@@ -311,6 +311,16 @@ describe("a run on a host", () => {
     expect(result.stdout).toContain("no out");
   });
 
+  it("sends a .pem that git tracks and keeps an untracked one here", async () => {
+    const fixtures = join(repo(), "packages", "blob", "test", "fixtures");
+    await mkdir(fixtures, { recursive: true });
+    await writeFile(join(fixtures, "key[1].pem"), "fixture\n");
+    await writeFile(join(fixtures, "private.pem"), "key\n");
+    git("add", join(fixtures, "key[1].pem"));
+    const result = await runOn(["ls", "packages/blob/test/fixtures"]);
+    expect(result.stdout).toBe("key[1].pem\n");
+  });
+
   it("treats ignored names as literal paths, including line breaks and pattern characters", async () => {
     const ignored = ["private\na.txt", "private\\name", "private]", "private[?*\\]"];
     for (const name of ignored) await writeFile(join(repo(), name), "ignored");
@@ -600,6 +610,12 @@ describe("which jobs may leave", () => {
     expect(why(job({ argv: ["cat", "/tmp/x/y"] }))).toBe("it names files outside the checkout");
     await writeFile(join(repo(), "src", ".env.example"), "");
     expect(why(job())).toBeUndefined();
+    await writeFile(join(repo(), "src", "fixture.pem"), "");
+    git("add", "src/fixture.pem");
+    expect(why(job())).toBeUndefined();
+    await writeFile(join(repo(), "src", "key.pem"), "");
+    expect(why(job())).toBe(`${join(repo(), "src", "key.pem")} holds secrets`);
+    await rm(join(repo(), "src", "key.pem"));
     await writeFile(join(repo(), "src", ".env"), "TOKEN=1\n");
     expect(why(job())).toBe(`${join(repo(), "src", ".env")} holds secrets`);
   });

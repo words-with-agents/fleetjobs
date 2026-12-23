@@ -162,9 +162,13 @@ function scriptTransport(reach: Reach): Transport {
       const excludes = ignored
         .split("\0")
         .filter((path) => path !== "" && !/(^|\/)(dist|\.nuxt)\/$/.test(path))
-        // rsync reads backslashes literally unless the pattern contains a wildcard.
-        .map((path) => `/${/[[*?]/.test(path) ? path.replace(/[[*?\\]/g, "\\$&") : path}`)
+        .map(anchored)
         .join("\0");
+      // A .pem that git tracks is a fixture the repository already shares, not a key.
+      const fixtures = (await output("git", ["-C", m.root, "ls-files", "-z", "--", "*.pem"]))
+        .split("\0")
+        .filter((path) => path !== "")
+        .map((path) => `--include=${anchored(path)}`);
       const target = await reach.mirror(h, m.root);
       const rsync = spawn(
         "rsync",
@@ -173,6 +177,7 @@ function scriptTransport(reach: Reach): Transport {
           "--delete",
           "--max-size=50m",
           ...target.options,
+          ...fixtures,
           ...RSYNC_FILTERS,
           `${m.root}/`,
           target.path,
@@ -243,6 +248,12 @@ function scriptTransport(reach: Reach): Transport {
       return { ok: true, files };
     },
   };
+}
+
+/** A path from the checkout's root as an rsync pattern that matches only that path. */
+function anchored(path: string): string {
+  // rsync reads backslashes literally unless the pattern contains a wildcard.
+  return `/${/[[*?]/.test(path) ? path.replace(/[[*?\\]/g, "\\$&") : path}`;
 }
 
 async function checksum(path: string, buffer: Buffer): Promise<string> {
