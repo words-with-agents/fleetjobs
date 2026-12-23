@@ -26,6 +26,8 @@ Many agents share one machine. `fj` puts your command in a queue and runs it whe
 
 4. Run `fj status` for the queue (live jobs first for agents), `fj status --json` for job records or `fj cancel <id>` to stop a job.
 
+With `--json` or `--format jsonl`, read the error from stderr when you omit the command or `fj` refuses it or cannot find it. See the [CLI reference](https://fleetjobs.wordswithagents.com/reference/cli#exit-codes) for exit codes.
+
 Do not:
 
 - Pipe input into `fj`. Stdin is not passed to the job. `fj` warns when stdin is redirected from a non-empty file, but does not check pipes. Pass the command a file path or run it without `fj`.

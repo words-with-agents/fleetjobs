@@ -142,8 +142,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     }
     const refused = name === "run" || name === "submit" ? refusal(cmd, process.env) : undefined;
     if (refused !== undefined) {
-      out.error(refused);
-      out.end();
+      out.fail(new FailureError(failure("runtime", refused)));
       return 64;
     }
     const lane = values.light ? "light" : "heavy";
@@ -151,8 +150,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     const missing =
       name === "run" || name === "submit" ? notFound(cmd, cwd, process.env) : undefined;
     if (missing !== undefined && !(await canOffload(cmd, cwd, lane))) {
-      out.error(missing);
-      out.end();
+      out.fail(new FailureError(failure("runtime", missing)));
       return 127;
     }
     if ((name === "run" || name === "submit") && stdinIsNonemptyFile())
@@ -162,6 +160,8 @@ export async function main(argv: readonly string[]): Promise<number> {
       );
     switch (name) {
       case undefined:
+        if (out.profile.format === "json" || out.profile.format === "jsonl")
+          throw usageError("fleetjobs needs a command.");
         process.stdout.write(usage);
         return 2;
       case "run":
