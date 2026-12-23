@@ -124,7 +124,7 @@ export interface Transport {
   fetch(h: Host, m: Mirror): Promise<{ ok: boolean; files: number }>;
 }
 
-/** `trust.json` maps `${rootCommit} ${first three words}` to one of these. */
+/** `trust.json` maps `${rootCommit} ${command}` (see `trustKey`) to one of these. */
 export interface TrustEntry {
   remotePass: number;
   remoteFail: number;
