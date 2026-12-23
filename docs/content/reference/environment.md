@@ -37,4 +37,4 @@ Set in the host's non-interactive SSH environment (such as `/etc/environment`); 
 
 ## Kept by night jobs
 
-[Night jobs](/guide/night) keep caller `PATH`, `LANG`, `LC_*`, `NODE_OPTIONS`, `NODE_ENV`, `CI`, `VITEST_MAX_WORKERS`, `COREPACK_*`, and `PNPM_HOME`. They also keep caller `FLEETJOBS_CONFIG`, `FLEETJOBS_DIR`, `FLEETJOBS_MAX`, `FLEETJOBS_LOCAL`, `FLEETJOBS_REMOTE`, `FLEETJOBS_SLICE`, `FLEETJOBS_NO_SCOPE`, `FLEETJOBS_OOM_WAIT`, and `FLEETJOBS_ABANDON`, and take `HOME`, `USER`, and `XDG_RUNTIME_DIR` from `fj night run`.
+[Night jobs](/guide/night) keep caller `PATH`, `LANG`, `LC_*`, `NODE_OPTIONS`, `NODE_ENV`, `CI`, `VITEST_MAX_WORKERS`, `COREPACK_*`, and `PNPM_HOME`. They also keep caller `FLEETJOBS_CONFIG`, `FLEETJOBS_DIR`, `FLEETJOBS_MAX`, `FLEETJOBS_LOCAL`, `FLEETJOBS_REMOTE`, `FLEETJOBS_SLICE`, `FLEETJOBS_NO_SCOPE`, `FLEETJOBS_OOM_WAIT`, and `FLEETJOBS_ABANDON`, plus the variable that names the caller's [wrapper host](/guide/placement#when-memory-runs-out), so its slice and memory rules apply at night too. They take `HOME`, `USER`, and `XDG_RUNTIME_DIR` from `fj night run`.
