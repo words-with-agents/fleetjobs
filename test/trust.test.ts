@@ -89,7 +89,7 @@ describe("the table", () => {
       remotePass: 0,
       remoteFail: 1,
       disagreements: 1,
-      localOnlyCommands: { "vp test run a.test.ts": 1000 + DAY },
+      localOnlyCommands: { [JSON.stringify(a)]: 1000 + DAY },
     });
     expect(localOnly(entry, a, 1000 + DAY - 1)).toBe(true);
     expect(localOnly(entry, a, 1000 + DAY)).toBe(false);
@@ -97,6 +97,14 @@ describe("the table", () => {
     // The full suite's text is also the entry's key, and must not stand for every file.
     await recordConfirmation("k", a.slice(0, 3), 1, 0, 1000);
     expect(localOnly((await readTrust()).k, b, 1000)).toBe(false);
+  });
+
+  it("distinguishes a path containing a space from two arguments", async () => {
+    const path = ["vp", "test", "run", "a b.test.ts"];
+    await recordConfirmation("k", path, 1, 0, 1000);
+    const entry = (await readTrust()).k!;
+    expect(localOnly(entry, path, 1000)).toBe(true);
+    expect(localOnly(entry, ["vp", "test", "run", "a", "b.test.ts"], 1000)).toBe(false);
   });
 
   it("keeps every command of the entry here after a host passed what failed here", async () => {
@@ -110,7 +118,7 @@ describe("the table", () => {
     await recordConfirmation("k", a, 1, 0, 1000);
     await recordConfirmation("k", b, 1, 0, 1000 + DAY);
     expect((await readTrust()).k!.localOnlyCommands).toEqual({
-      "vp test run b.test.ts": 1000 + 2 * DAY,
+      [JSON.stringify(b)]: 1000 + 2 * DAY,
     });
   });
 

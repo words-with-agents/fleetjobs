@@ -25,7 +25,7 @@ export function trustKey(rootCommit: string, argv: readonly string[]): string {
   return `${rootCommit} ${command.slice(0, 3).join(" ")}`;
 }
 
-const commandText = (argv: readonly string[]): string => argv.join(" ");
+const commandKey = (argv: readonly string[]): string => JSON.stringify(argv);
 
 export async function readTrust(): Promise<Record<string, TrustEntry>> {
   // No file until the first remote result.
@@ -44,7 +44,7 @@ export const localOnly = (
   argv: readonly string[],
   now: number,
 ): boolean =>
-  Math.max(entry?.localOnlyUntil ?? 0, entry?.localOnlyCommands?.[commandText(argv)] ?? 0) > now;
+  Math.max(entry?.localOnlyUntil ?? 0, entry?.localOnlyCommands?.[commandKey(argv)] ?? 0) > now;
 
 /**
  * The class of the local rerun a remote result needs, if any. Of 490 remote failures rerun here
@@ -97,7 +97,7 @@ export async function recordConfirmation(
       const active = Object.entries(e.localOnlyCommands ?? {}).filter(([, end]) => end > now);
       return {
         ...counted,
-        localOnlyCommands: { ...Object.fromEntries(active), [commandText(argv)]: until },
+        localOnlyCommands: { ...Object.fromEntries(active), [commandKey(argv)]: until },
       };
     });
   return disagree;

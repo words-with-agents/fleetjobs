@@ -33,12 +33,12 @@ A disagreement happens when host and local pass/fail outcomes differ, adding `1`
     "remotePass": 41,
     "remoteFail": 2,
     "disagreements": 1,
-    "localOnlyCommands": { "pnpm test run src/git.test.ts": 1796600000 }
+    "localOnlyCommands": { "[\"pnpm\",\"test\",\"run\",\"src/git.test.ts\"]": 1796600000 }
   }
 }
 ```
 
-`remotePass` and `remoteFail` count host outcomes. `localOnlyCommands` holds the commands that stay here and until when, in epoch seconds. `localOnlyUntil` does the same for the whole entry. Delete a key or the file to reset. A missing file starts empty. An unreadable one keeps jobs local.
+`remotePass` and `remoteFail` count host outcomes. `localOnlyCommands` maps each JSON-encoded argument array to its expiration time in epoch seconds. `localOnlyUntil` does the same for the whole entry. Delete a key or the file to reset. A missing file starts empty. An unreadable one keeps jobs local.
 
 ## Related
 
