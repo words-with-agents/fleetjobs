@@ -461,6 +461,9 @@ async function run(a: RunArgs): Promise<number> {
 
   const tmp = `/tmp/fleetjobs-${process.getuid!()}`;
   mkdirSync(tmp, { recursive: true, mode: 0o700 });
+  // Vite keeps its temporary config in the nearest node_modules above a project. For a project a
+  // test makes under TMPDIR that is /tmp/node_modules, which may be another user's on a host.
+  mkdirSync(join(tmp, "node_modules"), { recursive: true });
   const workers = String(Math.max(1, Math.floor(availableParallelism() / 2)));
   const env = {
     ...process.env,
