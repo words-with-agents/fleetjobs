@@ -271,6 +271,19 @@ it("cancels the job when the client gets Ctrl-C", async () => {
   expect(await wait(id!)).toBe(130);
 });
 
+it("says that the job was stopped from outside when its supervisor gets TERM, not when it is cancelled", async () => {
+  const stopped = await submit(["sleep", "30"], { cwd: dir, lane: "light" });
+  process.kill((await readJob(stopped))!.owner.pid, "SIGTERM");
+  expect(await wait(stopped)).toBe(130);
+  expect(await readFile(join(jobDir(stopped), "stderr"), "utf8")).toContain(
+    "was stopped from outside",
+  );
+  const cancelled = await submit(["sleep", "31"], { cwd: dir, lane: "light" });
+  await cancel(cancelled);
+  expect(await wait(cancelled)).toBe(130);
+  expect(await readFile(join(jobDir(cancelled), "stderr"), "utf8")).toBe("");
+});
+
 it("says how long a queued job waited, and how much of its limit a job that timed out used", async () => {
   const home = join(dir, "home");
   const config = join(home, ".config/fleetjobs/config.json");
