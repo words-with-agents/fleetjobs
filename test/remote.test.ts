@@ -578,16 +578,26 @@ exit 24
     const result = await runOn([
       "sh",
       "-c",
-      "echo 'not a git repository'; head -c 1000000 /dev/zero; exit 9",
+      "echo 'Error: spawn deno ENOENT'; head -c 1000000 /dev/zero; exit 9",
     ]);
     expect(result.exit).toBe(9);
     expect(result.rerun).toBeUndefined();
   });
 
-  it("asks for a local run when the output shows the mirror lacked git metadata", async () => {
-    const result = await runOn(["sh", "-c", "echo 'fatal: not a git repository' >&2; exit 128"]);
+  it("asks for a local run when a git command of the job failed, whatever the job printed", async () => {
+    const result = await runOn([
+      "sh",
+      "-c",
+      "git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo 'The root is not inside a Git worktree.'; exit 2; }",
+    ]);
     expect(result.rerun).toBe("environment");
     expect(result.attempt).toMatchObject({ where: "h1", why: "environment" });
+  });
+
+  it("keeps the exit code of a job that failed after its git commands worked", async () => {
+    const result = await runOn(["sh", "-c", "git --version >/dev/null && exit 3"]);
+    expect(result.exit).toBe(3);
+    expect(result.rerun).toBeUndefined();
   });
 
   it.each([
