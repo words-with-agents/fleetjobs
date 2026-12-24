@@ -12,6 +12,7 @@ A host can lack a tool or file in its mirror, or pass what fails here. Fleetjobs
 | Host result | Action |
 | --- | --- |
 | Fails with an environment error (exit `206`: a job’s `git` command found through `PATH` failed, or the output matches `not a git repository`, `/tmp/claude-<number>/`, Playwright's `Executable doesn't exist at <path>ms-playwright`, `spawn <program> ENOENT`, `: command not found` or `: <line>: <program>: not found`) | Prints `fleetjobs: the job needs git metadata, local /tmp files, a browser or a program that <host> lacks; running it locally instead` and reruns locally as `confirm` |
+| Fails and its output has Node's `ENOENT: no such file or directory, <call> '<path>'` for a path inside the checkout that exists on your computer | Prints `fleetjobs: the job did not find <path> on <host>: this checkout has it, but git-ignored files and caches are not copied to a host; running it locally instead` and reruns locally as `confirm` |
 | Fails after a disagreement or while the table is unavailable | Reruns locally as class `confirm` |
 | Fails for any other reason | Host exit code stands |
 | Passes | Stands; about 2% rerun locally as class `sample` while this machine is idle |
