@@ -199,6 +199,6 @@ export async function cancelJob(id: string): Promise<void> {
   const job = await readJob(id);
   if (job === undefined) throw new Error(`No job ${id}.`);
   if (!live(job)) return;
-  process.kill(job.owner.pid, "SIGTERM");
+  process.kill(job.owner.pid, "SIGINT");
   await follow(id);
 }

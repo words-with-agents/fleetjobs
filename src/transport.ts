@@ -4,7 +4,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdir, open, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readlink, writeFile } from "node:fs/promises";
 import { dirname, extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Host, Transport } from "./schema.ts";
@@ -265,8 +265,10 @@ function anchored(path: string): string {
   return `/${/[[*?]/.test(path) ? path.replace(/[[*?\\]/g, "\\$&") : path}`;
 }
 
+/** The sum host.ts printed for this path: of a file's bytes, or of a symlink's target. */
 async function checksum(path: string, buffer: Buffer): Promise<string> {
   const hash = createHash("sha256");
+  if ((await lstat(path)).isSymbolicLink()) return hash.update(await readlink(path)).digest("hex");
   const file = await open(path);
   try {
     for (;;) {

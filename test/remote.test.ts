@@ -7,6 +7,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  readlink,
   rm,
   symlink,
   utimes,
@@ -295,14 +296,64 @@ describe("a run on a host", () => {
     const result = await runOn([
       "sh",
       "-c",
-      "mkdir -p node_modules/.cache out/server/node_modules/dep && echo cache > node_modules/.cache/a && echo '{}' > out/server/package.json && echo traced > out/server/node_modules/dep/index.js",
+      "mkdir -p node_modules/.cache out/server/node_modules/dep && echo cache > node_modules/.cache/a && echo '{}' > out/server/package.json && echo traced > out/server/node_modules/dep/index.js && ln -s dep out/server/node_modules/link && touch -d 2020-01-01 out/server/package.json",
     ]);
     expect(result.exit).toBe(0);
-    expect(result.stderr).toContain("copied back 2 file(s)");
+    expect(result.stderr).toContain("copied back 3 file(s)");
+    expect(await readlink(join(repo(), "out/server/node_modules/link"))).toBe("dep");
     expect(
       await readFile(join(repo(), "out", "server", "node_modules", "dep", "index.js"), "utf8"),
     ).toBe("traced\n");
     expect(existsSync(join(repo(), "node_modules"))).toBe(false);
+  });
+
+  it("leaves the installed node_modules on the host when the job rewrites its package.json", async () => {
+    await writeFile(join(repo(), "package.json"), "{}\n");
+    await localTransport(hosts()).sync(host(), mirrorOf(job()));
+    const installed = join(hosts(), "h1", "overflow", `mirror${repo()}`, "node_modules", "dep");
+    await mkdir(installed, { recursive: true });
+    await writeFile(join(installed, "index.js"), "installed\n");
+    const result = await runOn([
+      "sh",
+      "-c",
+      'echo \'{"version":"2"}\' > package.json && echo cache > node_modules/dep/cache',
+    ]);
+    expect(result.exit).toBe(0);
+    expect(await readdir(join(repo(), "node_modules", "dep"))).toEqual(["cache"]);
+  });
+
+  it("returns a repeated cache restore after a local clean without stale output", async () => {
+    const build =
+      "mkdir -p .output/server && echo built > .output/server/index.mjs && touch -d 2020-01-01 .output/server/index.mjs";
+    expect((await runOn(["sh", "-c", build + " && touch .output/stale"])).exit).toBe(0);
+    const output = join(repo(), ".output");
+    await rm(output, { recursive: true });
+    expect((await runOn(["sh", "-c", build])).exit).toBe(0);
+    expect(await readFile(join(output, "server/index.mjs"), "utf8")).toBe("built\n");
+    expect(existsSync(join(output, "stale"))).toBe(false);
+  });
+
+  it("brings back a file the job restored from a cache with its old time", async () => {
+    const result = await runOn([
+      "sh",
+      "-c",
+      "mkdir -p out && echo built > out/cached.js && touch -d 2020-01-01 out/cached.js",
+    ]);
+    expect(result.exit).toBe(0);
+    expect(await readFile(join(repo(), "out", "cached.js"), "utf8")).toBe("built\n");
+  });
+
+  it("brings back the symlinks the job made in its output", async () => {
+    const result = await runOn([
+      "sh",
+      "-c",
+      "mkdir -p out/modules/.store/dep@1 && echo traced > out/modules/.store/dep@1/index.js && ln -s .store/dep@1 out/modules/dep",
+    ]);
+    expect(result.exit).toBe(0);
+    expect(await readlink(join(repo(), "out", "modules", "dep"))).toBe(".store/dep@1");
+    expect(await readFile(join(repo(), "out", "modules", "dep", "index.js"), "utf8")).toBe(
+      "traced\n",
+    );
   });
 
   it("runs the job when a file vanished while the checkout was copied", async () => {

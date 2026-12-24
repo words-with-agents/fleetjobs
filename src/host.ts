@@ -3,7 +3,7 @@
 //   probe <slots>                                         prints {"free":n,"busy":"..."}
 //   run <slots> <root> <rel> <lockHash> <install> <wrap> -- <argv...>
 //                                                         reads the job's variables from stdin
-//   changed <root>                                        prints the files the last run wrote
+//   changed <root>                                        prints the files the last run changed
 //   evict                                                 deletes old mirrors, started by busy()
 // The mirror of a checkout at <root> is ~/overflow/mirror<root>. Exit codes 200-205 mean the job
 // did not start; 206 means it failed for something the mirror or this host lacks, not for the code.
@@ -18,6 +18,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   rmdirSync,
   rmSync,
   statfsSync,
@@ -549,7 +550,8 @@ async function run(a: RunArgs): Promise<number> {
   if (!existsSync(join(mirror, a.rel))) exit(202, `no ${a.rel} in the mirror`);
   const marker = join(mirror, ".fleetjobs-marker");
   touch(marker);
-  const started = statSync(marker).mtimeMs;
+  const started = statSync(marker, { bigint: true }).ctimeNs;
+  const before = outputs(mirror, started);
   const [cmd, cmdArgs, spawnCwd] = command(a, mirror, a.rel, a.argv);
   const child = spawn(cmd, cmdArgs, {
     cwd: spawnCwd,
@@ -581,7 +583,7 @@ async function run(a: RunArgs): Promise<number> {
   // The caller keeps stdin open until we exit. Let the output pipes drain before then.
   process.stdin.off("end", stop).destroy();
 
-  writeFileSync(join(mirror, ".fleetjobs-changed"), changedSince(mirror, started));
+  writeFileSync(join(mirror, ".fleetjobs-changed"), changedSince(mirror, before, started));
   if (code !== 0 && (existsSync(gitFailed) || ENVIRONMENT_ERROR.test(tail.slice(-TAIL_LENGTH)))) {
     process.stderr.write(
       `fleetjobs: the job needs git metadata, local /tmp files, a browser or a program that ${name} lacks; running it locally instead\n`,
@@ -635,30 +637,65 @@ function touch(file: string): void {
   utimesSync(file, now, now);
 }
 
-/** `<sha256>  <path>` for every file under `mirror` written since `since`, as sha256sum -z prints. */
-function changedSince(mirror: string, since: number): string {
-  const lines: string[] = [];
-  const walk = (dir: string, rel: string): void => {
-    // An install puts node_modules beside a package.json of the checkout, which is older than the
-    // job. One beside a package.json the job wrote, or beside none, is build output.
-    const manifest = statSync(join(dir, "package.json"), { throwIfNoEntry: false });
-    const installs = manifest !== undefined && manifest.mtimeMs < since;
+interface Outputs {
+  /** Each file and symlink a job's output can hold, with its identity and metadata. */
+  entries: Map<string, string>;
+  /** The node_modules folders an install made, which are not output. */
+  installed: Set<string>;
+}
+
+// A warm mirror can already hold the same bytes and mtime after a local clean.
+function fingerprint(stat: import("node:fs").BigIntStats): string {
+  return `${stat.ino} ${stat.ctimeNs} ${stat.mtimeNs} ${stat.size}`;
+}
+
+/** What the mirror holds outside its installs. `since` is when the job started. */
+function outputs(mirror: string, since: bigint, before?: Outputs): Outputs {
+  const entries = new Map<string, string>();
+  const installed = new Set<string>();
+  const walk = (dir: string, rel: string, written: boolean): void => {
+    // A cache can restore the server manifest and its dependencies with old timestamps.
+    const manifest = lstatSync(join(dir, "package.json"), { bigint: true, throwIfNoEntry: false });
+    const installs =
+      manifest !== undefined &&
+      (!before ||
+        before.entries.get(rel ? rel + "/package.json" : "package.json") === fingerprint(manifest));
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if ((entry.name === "node_modules" && installs) || entry.name === ".git") continue;
+      if (entry.name === ".git") continue;
       // pnpm keeps its store at the root of the mount when it cannot link from the usual one.
       if (rel === "" && entry.name === ".pnpm-store") continue;
       const path = join(dir, entry.name);
       const relPath = rel === "" ? entry.name : `${rel}/${entry.name}`;
-      if (entry.isDirectory()) walk(path, relPath);
+      if (entry.name === "node_modules" && installs) installed.add(relPath);
+      // The job rewrote the package.json beside an install, so only what it wrote there is output.
+      else if (entry.isDirectory())
+        walk(path, relPath, written || before?.installed.has(relPath) === true);
       else if (
-        entry.isFile() &&
-        !entry.name.startsWith(".fleetjobs-") &&
-        statSync(path).mtimeMs >= since
-      )
-        lines.push(`${createHash("sha256").update(readFileSync(path)).digest("hex")}  ${relPath}`);
+        (entry.isFile() || entry.isSymbolicLink()) &&
+        !entry.name.startsWith(".fleetjobs-")
+      ) {
+        const stat = lstatSync(path, { bigint: true });
+        if (!written || stat.ctimeNs >= since) entries.set(relPath, fingerprint(stat));
+      }
     }
   };
-  walk(mirror, "");
+  walk(mirror, "", false);
+  return { entries, installed };
+}
+
+/**
+ * `<sha256>  <path>` for every file and symlink the job left different from `before`, as
+ * sha256sum -z prints. A build that restores its output from a cache keeps the files' old times,
+ * so a file counts by what it was before the job, not by its time. A symlink's sum is its target's.
+ */
+function changedSince(mirror: string, before: Outputs, since: bigint): string {
+  const lines: string[] = [];
+  for (const [relPath, state] of outputs(mirror, since, before).entries) {
+    if (before.entries.get(relPath) === state) continue;
+    const path = join(mirror, relPath);
+    const content = lstatSync(path).isSymbolicLink() ? readlinkSync(path) : readFileSync(path);
+    lines.push(`${createHash("sha256").update(content).digest("hex")}  ${relPath}`);
+  }
   return lines.map((line) => `${line}\0`).join("");
 }
 

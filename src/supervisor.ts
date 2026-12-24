@@ -93,7 +93,15 @@ function cancel(): void {
   cancelled = true;
   run?.stop();
 }
-process.on("SIGTERM", cancel);
+// `fj cancel` and Ctrl-C send INT. TERM comes from outside, as when systemd stops the session that
+// started the job, so the caller that returns for the job reads why it has no result.
+process.on("SIGTERM", () => {
+  if (!cancelled && job.state !== "done")
+    say(
+      `job ${job.id} was stopped from outside (TERM), as when the session that started it ends, so it exits ${CANCELLED}. Run it again if you still need it.`,
+    );
+  cancel();
+});
 process.on("SIGINT", cancel);
 
 let logged: { at: number; jobs: Job[] } | undefined;
@@ -264,7 +272,8 @@ while (await takeSlot()) {
   queuedAt = now();
   await writeJob(job);
 }
-await finish(exit, attempts);
+// A cancelled local confirmation must never inherit the remote attempt’s exit code.
+await finish(cancelled ? CANCELLED : exit, attempts);
 process.exit(0);
 
 /** Waits until the scheduler starts this job; false when the job was cancelled first. */
