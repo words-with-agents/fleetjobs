@@ -496,10 +496,21 @@ async function run(a: RunArgs): Promise<number> {
   // test makes under TMPDIR that is /tmp/node_modules, which may be another user's on a host.
   mkdirSync(join(tmp, "node_modules"), { recursive: true });
   const workers = String(Math.max(1, Math.floor(availableParallelism() / 2)));
+  const path = `${homedir()}/.local/bin:${homedir()}/.npm-global/bin:/usr/local/bin:${process.env.PATH}`;
+  // The mirror has no .git, and each tool words that failure its own way. This git stands first
+  // on PATH and leaves a mark when a git command fails, so such a job runs again at the caller's.
+  const gitFailed = join(tmp, "git-failed");
+  const quote = (word: string): string => `'${word.replaceAll("'", `'\\''`)}'`;
+  mkdirSync(join(tmp, "bin"));
+  writeFileSync(
+    join(tmp, "bin", "git"),
+    `#!/bin/sh\nPATH=${quote(path)} git "$@"\nstatus=$?\n[ "$status" -eq 0 ] || : > ${quote(gitFailed)}\nexit "$status"\n`,
+    { mode: 0o755 },
+  );
   const env = {
     ...process.env,
     ...a.env,
-    PATH: `${homedir()}/.local/bin:${homedir()}/.npm-global/bin:/usr/local/bin:${process.env.PATH}`,
+    PATH: path,
     TMPDIR: tmp,
     VITEST_MAX_WORKERS: workers,
     // English messages, which the check for what a mirror lacks reads.
@@ -544,7 +555,7 @@ async function run(a: RunArgs): Promise<number> {
   const [cmd, cmdArgs, spawnCwd] = command(a, mirror, a.rel, a.argv);
   const child = spawn(cmd, cmdArgs, {
     cwd: spawnCwd,
-    env,
+    env: { ...env, PATH: `${join(tmp, "bin")}:${path}` },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });
@@ -573,7 +584,7 @@ async function run(a: RunArgs): Promise<number> {
   process.stdin.off("end", stop).destroy();
 
   writeFileSync(join(mirror, ".fleetjobs-changed"), changedSince(mirror, before, started));
-  if (code !== 0 && ENVIRONMENT_ERROR.test(tail.slice(-TAIL_LENGTH))) {
+  if (code !== 0 && (existsSync(gitFailed) || ENVIRONMENT_ERROR.test(tail.slice(-TAIL_LENGTH)))) {
     process.stderr.write(
       `fleetjobs: the job needs git metadata, local /tmp files, a browser or a program that ${name} lacks; running it locally instead\n`,
     );
