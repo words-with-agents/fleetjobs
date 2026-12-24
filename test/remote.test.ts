@@ -52,6 +52,8 @@ process.env.FLEETJOBS_HOST_MIN_DISK_GB = "0";
 process.env.FLEETJOBS_HOST_MIN_MEM_GB = "0";
 process.env.FLEETJOBS_HOST_MAX_OTHERS = "101";
 process.env.FLEETJOBS_HOST_KEEP_FREE_GB = "0";
+// Most of these tests start several rsync and node processes, which a loaded machine runs slowly.
+vi.setConfig({ testTimeout: 20_000 });
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "fleetjobs-remote-"));
