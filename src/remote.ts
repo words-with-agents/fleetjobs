@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Host, Job, Mirror, QueueState, Sinks, Transport } from "./schema.ts";
 import { allHosts } from "whohosts/adapters";
 import { readConfig } from "./store.ts";
@@ -466,6 +466,21 @@ function rerunFor(started: boolean, exit: number): RemoteResult["rerun"] {
   return exit === ENVIRONMENT_EXIT ? "environment" : undefined;
 }
 
+const MISSING_PATH = /ENOENT: no such file or directory, \w+ '([^'\n]+)'/g;
+const TAIL_LENGTH = 100_000;
+
+/**
+ * A path the failed job could not find on the host although this checkout has it. The mirror gets
+ * every file of the checkout except the withheld ones, so the job missed a withheld file.
+ */
+function withheld(mirror: Mirror, tail: string): string | undefined {
+  for (const [, path] of tail.matchAll(MISSING_PATH)) {
+    const here = resolve(mirror.cwd, path!);
+    if (!relative(mirror.root, here).startsWith("..") && existsSync(here)) return path;
+  }
+  return undefined;
+}
+
 /**
  * Copies the checkout to `h`, runs the job there under its time limit, and copies back the files
  * it wrote, checking each one's checksum. `say` receives fleetjobs' own lines for the job's stderr.
@@ -517,7 +532,15 @@ export function runRemote(run: {
             controller.abort();
           }, job.max * 1000)
         : undefined;
-    const result = await transport.run(h, mirror, job.argv, out, controller.signal, job.env);
+    let tail = "";
+    const keep =
+      (sink: Sinks[keyof Sinks]): Sinks[keyof Sinks] =>
+      (chunk) => {
+        tail = (tail + Buffer.from(chunk).toString()).slice(-TAIL_LENGTH);
+        return sink(chunk);
+      };
+    const sinks = { stdout: keep(out.stdout), stderr: keep(out.stderr) };
+    const result = await transport.run(h, mirror, job.argv, sinks, controller.signal, job.env);
     clearTimeout(limit);
     const ran = (Date.now() - ranAt) / 1000;
     await onRun?.(undefined);
@@ -525,6 +548,18 @@ export function runRemote(run: {
     const rerun = rerunFor(result.started, result.exit);
     if (rerun !== undefined)
       return { exit: result.exit, attempt: attempt(result.exit, rerun), rerun, ran };
+    const missing = result.exit === 0 || timedOut ? undefined : withheld(mirror, tail);
+    if (missing !== undefined) {
+      say(
+        `the job did not find ${missing} on ${h.name}: this checkout has it, but git-ignored files and caches are not copied to a host; running it locally instead`,
+      );
+      return {
+        exit: result.exit,
+        attempt: attempt(result.exit, "environment"),
+        rerun: "environment",
+        ran,
+      };
+    }
     if (timedOut) {
       say(
         `stopped after ${job.max}s because FLEETJOBS_MAX is ${job.max}s. If it needs longer, rerun with a higher FLEETJOBS_MAX; if it hung, find out why.`,

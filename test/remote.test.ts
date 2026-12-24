@@ -652,6 +652,26 @@ exit 24
     expect(result.stderr).toContain("running it locally instead");
   });
 
+  const scan = (path: string) => [
+    "node",
+    "-e",
+    `require("node:fs").readdirSync(${JSON.stringify(path)})`,
+  ];
+
+  it("asks for a local run when the job missed a git-ignored file this checkout has", async () => {
+    await mkdir(join(repo(), "out", "fixtures"), { recursive: true });
+    const result = await runOn(scan("out/fixtures"));
+    expect(result.rerun).toBe("environment");
+    expect(result.attempt).toMatchObject({ where: "h1", exit: 1, why: "environment" });
+    expect(result.stderr).toContain("did not find out/fixtures on h1");
+  });
+
+  it("keeps the failure of a job that missed a file this checkout lacks too", async () => {
+    const result = await runOn(scan("out/nowhere"));
+    expect(result).toMatchObject({ exit: 1 });
+    expect(result.rerun).toBeUndefined();
+  });
+
   it("does not start on a host with overflow switched off", async () => {
     await rm(join(hosts(), "h1", "overflow", "ENABLED"));
     const result = await runOn(["sh", "-c", "true"]);
