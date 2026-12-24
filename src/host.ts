@@ -52,11 +52,11 @@ const INSTALLING = "installing";
 /** Touched when a mirror is synced and when a job starts in it. */
 const USED = ".fleetjobs-mirror-used";
 /**
- * Matches what a mirror or its host lacks: the caller's own /tmp files, Playwright's browsers,
- * and a program the job starts that is not installed here.
+ * Matches what a mirror or its host lacks: .git, the caller's own /tmp files, Playwright's
+ * browsers, and a program the job starts that is not installed here.
  */
 const ENVIRONMENT_ERROR =
-  /\/tmp\/claude-\d+\/|Executable doesn't exist at \S*ms-playwright|spawn \S+ ENOENT|: command not found|: \d+: \S+: not found$/m;
+  /not a git repository|\/tmp\/claude-\d+\/|Executable doesn't exist at \S*ms-playwright|spawn \S+ ENOENT|: command not found|: \d+: \S+: not found$/m;
 const TAIL_LENGTH = 1_000_000;
 const KILL_AFTER_MS = 30_000;
 const DAY_MS = 24 * 3600_000;
@@ -509,7 +509,7 @@ async function run(a: RunArgs): Promise<number> {
   const env = {
     ...process.env,
     ...a.env,
-    PATH: `${join(tmp, "bin")}:${path}`,
+    PATH: path,
     TMPDIR: tmp,
     VITEST_MAX_WORKERS: workers,
     // English messages, which the check for what a mirror lacks reads.
@@ -553,7 +553,7 @@ async function run(a: RunArgs): Promise<number> {
   const [cmd, cmdArgs, spawnCwd] = command(a, mirror, a.rel, a.argv);
   const child = spawn(cmd, cmdArgs, {
     cwd: spawnCwd,
-    env,
+    env: { ...env, PATH: `${join(tmp, "bin")}:${path}` },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });
