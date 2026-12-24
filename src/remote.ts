@@ -536,7 +536,8 @@ export function runRemote(run: {
     const keep =
       (sink: Sinks[keyof Sinks]): Sinks[keyof Sinks] =>
       (chunk) => {
-        tail = (tail + Buffer.from(chunk).toString()).slice(-TAIL_LENGTH);
+        tail += Buffer.from(chunk).toString();
+        if (tail.length > 2 * TAIL_LENGTH) tail = tail.slice(-TAIL_LENGTH);
         return sink(chunk);
       };
     const sinks = { stdout: keep(out.stdout), stderr: keep(out.stderr) };

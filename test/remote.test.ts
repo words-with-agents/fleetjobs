@@ -629,24 +629,35 @@ exit 24
     const result = await runOn([
       "sh",
       "-c",
-      "echo 'not a git repository'; head -c 1000000 /dev/zero; exit 9",
+      "echo 'Error: spawn deno ENOENT'; head -c 1000000 /dev/zero; exit 9",
     ]);
     expect(result.exit).toBe(9);
     expect(result.rerun).toBeUndefined();
   });
 
-  it("asks for a local run when the output shows the mirror lacked git metadata", async () => {
-    const result = await runOn(["sh", "-c", "echo 'fatal: not a git repository' >&2; exit 128"]);
+  it("asks for a local run when a git command of the job failed, whatever the job printed", async () => {
+    const result = await runOn([
+      "sh",
+      "-c",
+      "git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo 'The root is not inside a Git worktree.'; exit 2; }",
+    ]);
     expect(result.rerun).toBe("environment");
     expect(result.attempt).toMatchObject({ where: "h1", why: "environment" });
   });
 
+  it("keeps the exit code of a job that failed after its git commands worked", async () => {
+    const result = await runOn(["sh", "-c", "git --version >/dev/null && exit 3"]);
+    expect(result.exit).toBe(3);
+    expect(result.rerun).toBeUndefined();
+  });
+
   it.each([
+    "fatal: not a git repository",
     "browserType.launch: Executable doesn't exist at /home/me/.cache/ms-playwright/webkit-2388/pw_run.sh",
     "Error: spawn deno ENOENT",
     "/usr/local/bin/git: line 3: grep: command not found",
     "sh: 1: fj_missing_tool: not found",
-  ])("asks for a local run when the host lacks a browser or a program: %s", async (line) => {
+  ])("asks for a local run when the output shows a missing host resource: %s", async (line) => {
     const result = await runOn(["sh", "-c", 'echo "$1" >&2; exit 1', "sh", line]);
     expect(result.rerun).toBe("environment");
     expect(result.stderr).toContain("running it locally instead");
@@ -676,6 +687,23 @@ exit 24
     await rm(join(hosts(), "h1", "overflow", "ENABLED"));
     const result = await runOn(["sh", "-c", "true"]);
     expect(result).toMatchObject({ exit: 200, rerun: "not started" });
+  });
+
+  it("ignores a failed git probe during installation when the job fails", async () => {
+    const bin = join(hosts(), "h1", ".local", "bin");
+    await mkdir(bin, { recursive: true });
+    await writeFile(
+      join(bin, "pnpm"),
+      "#!/bin/sh\ngit rev-parse HEAD || true\nmkdir -p node_modules\n",
+      {
+        mode: 0o755,
+      },
+    );
+    await writeFile(join(repo(), "package.json"), "{}\n");
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+    const result = await runOn(["sh", "-c", "test -d node_modules && exit 3"]);
+    expect(result.exit).toBe(3);
+    expect(result.rerun).toBeUndefined();
   });
 
   it("installs dependencies once per lockfile", async () => {
