@@ -21,7 +21,7 @@ Many agents share one machine. `fj` puts your command in a queue and runs it whe
    - `75`: the job was dropped because nobody waited for it in time. Run it again.
    - `124`: the job passed its time limit. Find out why it hangs before you raise `FLEETJOBS_MAX`.
    - `127`: the command was not found. Check its name and `PATH`.
-   - `130`: the job was cancelled.
+   - `130`: the job was cancelled, or stopped with the session that started it (stderr says `was stopped from outside`). Run it again if you still need it.
    - `137`: the job may have been killed for memory or forcibly stopped after a local timeout. Check what fleetjobs reports; the code alone does not mean the job is in the night queue.
 
 4. Run `fj status` for the queue (live jobs first for agents), `fj status --json` for job records or `fj cancel <id>` to stop a job.

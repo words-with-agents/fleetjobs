@@ -93,7 +93,15 @@ function cancel(): void {
   cancelled = true;
   run?.stop();
 }
-process.on("SIGTERM", cancel);
+// `fj cancel` and Ctrl-C send INT. TERM comes from outside, as when systemd stops the session that
+// started the job, so the caller that returns for the job reads why it has no result.
+process.on("SIGTERM", () => {
+  if (!cancelled)
+    say(
+      `job ${job.id} was stopped from outside (TERM), as when the session that started it ends, so it exits ${CANCELLED}. Run it again if you still need it.`,
+    );
+  cancel();
+});
 process.on("SIGINT", cancel);
 
 let logged: { at: number; jobs: Job[] } | undefined;
