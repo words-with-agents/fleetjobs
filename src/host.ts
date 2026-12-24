@@ -539,7 +539,7 @@ async function run(a: RunArgs): Promise<number> {
   if (!existsSync(join(mirror, a.rel))) exit(202, `no ${a.rel} in the mirror`);
   const marker = join(mirror, ".fleetjobs-marker");
   touch(marker);
-  const started = statSync(marker).mtimeMs;
+  const started = statSync(marker, { bigint: true }).ctimeNs;
   const before = outputs(mirror, started);
   const [cmd, cmdArgs, spawnCwd] = command(a, mirror, a.rel, a.argv);
   const child = spawn(cmd, cmdArgs, {
@@ -627,21 +627,28 @@ function touch(file: string): void {
 }
 
 interface Outputs {
-  /** Each file and symlink a job's output can hold, with its time and size. */
+  /** Each file and symlink a job's output can hold, with its identity and metadata. */
   entries: Map<string, string>;
   /** The node_modules folders an install made, which are not output. */
   installed: Set<string>;
 }
 
+// A warm mirror can already hold the same bytes and mtime after a local clean.
+function fingerprint(stat: import("node:fs").BigIntStats): string {
+  return `${stat.ino} ${stat.ctimeNs} ${stat.mtimeNs} ${stat.size}`;
+}
+
 /** What the mirror holds outside its installs. `since` is when the job started. */
-function outputs(mirror: string, since: number, before?: Outputs): Outputs {
+function outputs(mirror: string, since: bigint, before?: Outputs): Outputs {
   const entries = new Map<string, string>();
   const installed = new Set<string>();
   const walk = (dir: string, rel: string, written: boolean): void => {
-    // An install puts node_modules beside a package.json of the checkout, which is older than the
-    // job. One beside a package.json the job wrote, or beside none, is build output.
-    const manifest = statSync(join(dir, "package.json"), { throwIfNoEntry: false });
-    const installs = manifest !== undefined && manifest.mtimeMs < since;
+    // A cache can restore the server manifest and its dependencies with old timestamps.
+    const manifest = lstatSync(join(dir, "package.json"), { bigint: true, throwIfNoEntry: false });
+    const installs =
+      manifest !== undefined &&
+      (!before ||
+        before.entries.get(rel ? rel + "/package.json" : "package.json") === fingerprint(manifest));
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (entry.name === ".git") continue;
       // pnpm keeps its store at the root of the mount when it cannot link from the usual one.
@@ -656,8 +663,8 @@ function outputs(mirror: string, since: number, before?: Outputs): Outputs {
         (entry.isFile() || entry.isSymbolicLink()) &&
         !entry.name.startsWith(".fleetjobs-")
       ) {
-        const stat = lstatSync(path);
-        if (!written || stat.mtimeMs >= since) entries.set(relPath, `${stat.mtimeMs} ${stat.size}`);
+        const stat = lstatSync(path, { bigint: true });
+        if (!written || stat.ctimeNs >= since) entries.set(relPath, fingerprint(stat));
       }
     }
   };
@@ -670,7 +677,7 @@ function outputs(mirror: string, since: number, before?: Outputs): Outputs {
  * sha256sum -z prints. A build that restores its output from a cache keeps the files' old times,
  * so a file counts by what it was before the job, not by its time. A symlink's sum is its target's.
  */
-function changedSince(mirror: string, before: Outputs, since: number): string {
+function changedSince(mirror: string, before: Outputs, since: bigint): string {
   const lines: string[] = [];
   for (const [relPath, state] of outputs(mirror, since, before).entries) {
     if (before.entries.get(relPath) === state) continue;
