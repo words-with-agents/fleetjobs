@@ -131,6 +131,22 @@ export function localState(proc: string): QueueState["local"] {
   };
 }
 
+/**
+ * What slowed the jobs of the last five minutes, for the line a job stopped at its time limit
+ * prints: on a busy machine a build that is only slow reaches the limit too. Undefined on a quiet one.
+ */
+function busyText(proc: string): string | undefined {
+  const cpu = readPressure(proc, "cpu", "some", "avg300") ?? 0;
+  const memory = readPressure(proc, "memory", "full", "avg300") ?? 0;
+  const io = readPressure(proc, "io", "full", "avg300") ?? 0;
+  const parts = [
+    ...(cpu >= 50 ? [`tasks waited for a CPU ${cpu}% of the time`] : []),
+    ...(memory >= 10 ? [`everything stalled for memory ${memory}%`] : []),
+    ...(io >= 25 ? [`everything stalled for disk ${io}%`] : []),
+  ];
+  return parts.length === 0 ? undefined : `in the last 5 minutes ${parts.join(", ")}`;
+}
+
 const slotLane = (job: Job): Job["lane"] | undefined =>
   job.slot === undefined ? undefined : job.slot.startsWith("light") ? "light" : "heavy";
 
@@ -576,10 +592,16 @@ export function runLocal(
         ...(oom === undefined ? (stopped ? { why: "cancelled" } : {}) : { why: "oom" }),
       });
       if (oom === undefined) {
-        if (result.timedOut)
+        if (result.timedOut) {
+          const busy = busyText(machine.proc);
           say(
-            `stopped after ${duration(job.max)} because FLEETJOBS_MAX is ${job.max}s. If it needs longer, rerun with a higher FLEETJOBS_MAX; if it hung, find out why.`,
+            `stopped after ${duration(job.max)} because FLEETJOBS_MAX is ${job.max}s. ${
+              busy === undefined
+                ? "If it needs longer, rerun with a higher FLEETJOBS_MAX; if it hung, find out why."
+                : `This machine was busy while it ran (${busy}), so the job may only have been slow: rerun it with FLEETJOBS_MAX=${job.max * 2}. If it stops again at a quieter time, find out why it hangs.`
+            }`,
           );
+        }
         break;
       }
       exit = OOM_EXIT;
