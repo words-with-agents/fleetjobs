@@ -650,7 +650,7 @@ describe("a job killed for memory", () => {
     const m = await fakeMachine(dir, {}, { FLEETJOBS_OOM_WAIT: "5" });
     await state(m, "Result", "oom-kill\n");
     const lines: string[] = [];
-    const killed = 'n=$(cat count 2>/dev/null || echo 0); echo $((n + 1)) > count; exit 137';
+    const killed = "n=$(cat count 2>/dev/null || echo 0); echo $((n + 1)) > count; exit 137";
     const { exit, attempts } = await run(m, { argv: ["sh", "-c", killed] }, lines).done;
     expect(exit).toBe(137);
     expect(attempts.map((a) => a.why)).toEqual(["oom", undefined]);
