@@ -671,6 +671,7 @@ exit 24
     "fatal: not a git repository",
     "browserType.launch: Executable doesn't exist at /home/me/.cache/ms-playwright/webkit-2388/pw_run.sh",
     "Error: spawn deno ENOENT",
+    "Error: spawnSync unzip ENOENT",
     "/usr/local/bin/git: line 3: grep: command not found",
     "sh: 1: fj_missing_tool: not found",
   ])("asks for a local run when the output shows a missing host resource: %s", async (line) => {

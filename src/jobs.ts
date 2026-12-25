@@ -140,7 +140,7 @@ async function startSupervisor(spec: Omit<Job, "owner">): Promise<Job> {
 }
 
 /** The nearest folder up from `cwd` that holds `.git`, which fair share counts usage by. */
-function worktreeOf(cwd: string): string {
+export function worktreeOf(cwd: string): string {
   for (let dir = cwd; ; dir = dirname(dir)) {
     if (existsSync(join(dir, ".git"))) return dir;
     if (dir === dirname(dir)) return cwd;
