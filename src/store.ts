@@ -140,10 +140,17 @@ export async function shareWaits(decisions: Decision[], now: number): Promise<vo
   });
 }
 
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 async function sharedWait(id: string, tick: number): Promise<string | undefined> {
   try {
     const text = await readFile(waitsFile(), "utf8");
-    const { now, waits }: { now: number; waits: Record<string, unknown> } = JSON.parse(text);
+    const snapshot: unknown = JSON.parse(text);
+    if (!isRecord(snapshot)) return;
+    const { now, waits } = snapshot;
+    if (typeof now !== "number" || !isRecord(waits)) return;
     const age = Date.now() - now;
     if (age >= 0 && age < tick && typeof waits[id] === "string") return waits[id];
   } catch {

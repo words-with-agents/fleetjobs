@@ -209,6 +209,14 @@ exec "$@"
 });
 
 describe("the queue lock", () => {
+  it("checks the queue when a shared wait has a nonnumeric timestamp", async () => {
+    await ensureStore();
+    const local = job({ remote: "never", state: "queued" });
+    const snapshot = { now: String(Date.now()), waits: { [local.id]: "busy" } };
+    await writeFile(join(dir, "store/queue.waits"), JSON.stringify(snapshot));
+    expect(await checkSlot(local, 10_000, async () => undefined)).toBeUndefined();
+  });
+
   it("lets one of many waiters take it from a dead holder", async () => {
     await ensureStore();
     // A pid above the kernel's maximum names no process.
