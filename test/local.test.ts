@@ -374,7 +374,7 @@ describe("the scheduler's inputs", () => {
   });
 
   it("takes the history of the same command in the repository's other worktrees", () => {
-    const next = job({ key: "new", repo: "/r/.git", worktree: "/w/b", cwd: "/w/b/pkg" });
+    const next = job({ key: "new", repo: "/r/.git", worktree: "/w/b", cwd: "/w/b/pkg", max: 1200 });
     const sibling = { key: "old", repo: "/r/.git", worktree: "/w/a", cwd: "/w/a/pkg" };
     expect(classify(next, [done(sibling, 12)])).toEqual({ class: "short", estimate: 12 });
     expect(classify(next, [done(sibling, 12), done({ key: "new" }, 60)])).toEqual({
