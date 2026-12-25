@@ -944,6 +944,10 @@ describe("which jobs may leave", () => {
     expect(
       why(job({ env: { NO_PROXY: "localhost,127.0.0.1", API: "https://db.example:5432" } })),
     ).toBeUndefined();
+    // Here `localhost` is a user name and the number its password, which must not be printed.
+    expect(
+      why(job({ env: { DB_URL: "postgres://localhost:123456@db.example/app" } })),
+    ).toBeUndefined();
   });
 
   it("keeps checkouts with secrets and commands that name /tmp here", async () => {
