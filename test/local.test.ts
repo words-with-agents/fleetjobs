@@ -522,6 +522,27 @@ describe("the time limit", () => {
     expect(lines.join("\n")).toContain("because FLEETJOBS_MAX is 0.2s");
   });
 
+  it("names the recent pressure when a job reaches its limit on a busy machine", async () => {
+    const m = await fakeMachine(dir, {}, { FLEETJOBS_NO_SCOPE: "1" });
+    const quiet: string[] = [];
+    await run(m, { argv: ["sleep", "30"], max: 0.2 }, quiet).done;
+    expect(quiet.join("\n")).toContain("if it hung, find out why.");
+    expect(quiet.join("\n")).not.toContain("pressure");
+    await writeFile(
+      join(m.proc, "pressure/cpu"),
+      "some avg10=12.00 avg60=80.00 avg300=93.41 total=0\n",
+    );
+    await writeFile(
+      join(m.proc, "pressure/memory"),
+      "some avg10=0.00 avg60=0.00 avg300=30.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=12.89 total=0\n",
+    );
+    const lines: string[] = [];
+    expect((await run(m, { argv: ["sleep", "30"], max: 0.2 }, lines).done).exit).toBe(124);
+    expect(lines.join("\n")).toContain(
+      "This machine showed pressure lately (in the last 5 minutes tasks waited for a CPU 93% of the time, everything stalled for memory 12%), so the job may only have been slow: rerun it with FLEETJOBS_MAX=0.4.",
+    );
+  });
+
   it("kills with KILL a job that ignores TERM", async () => {
     const m = await fakeMachine(dir, {}, { FLEETJOBS_NO_SCOPE: "1" });
     const stubborn = 'trap "" TERM; while true; do sleep 0.05; done';
