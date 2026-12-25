@@ -208,7 +208,7 @@ export function callerEnv(env: NodeJS.ProcessEnv): Pick<Job, "env" | "secretEnv"
  */
 const LOOPBACK_HOST = String.raw`(?:127\.0\.0\.1|localhost|\[::1\])`;
 const LOOPBACK = new RegExp(
-  String.raw`(?:(?:^|[^\w.-])(${LOOPBACK_HOST}:\d+)|://(?:[^/@\s]*@)?(${LOOPBACK_HOST}(?::\d+)?)(?![\w.-]))(?![^/\s]*@)`,
+  String.raw`(?:(?:^|[^\w.-])(${LOOPBACK_HOST}:\d+)|://(?:[^/@\s]*@)?(${LOOPBACK_HOST}(?::\d+)?)(?![\w.-]))(?![^/?#\s]*@)`,
   "i",
 );
 

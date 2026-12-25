@@ -937,6 +937,9 @@ describe("which jobs may leave", () => {
     expect(why(job({ remote: "any", env: { BASE: "http://localhost/api" } }))).toBe(
       "it names a service on this machine (localhost)",
     );
+    expect(why(job({ env: { BASE: "http://localhost:8080?email=a@b.example" } }))).toBe(
+      "it names a service on this machine (localhost:8080)",
+    );
     expect(why(job({ argv: ["vp", "test", "--api", "[::1]:8080"] }))).toBe(
       "it names a service on this machine ([::1]:8080)",
     );
