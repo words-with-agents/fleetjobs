@@ -470,6 +470,26 @@ function sliceHasRoom(machine: Machine, slice: string, kb: number, maxStall: num
   );
 }
 
+/**
+ * Whether systemd-oomd is set to kill in a slice whose memory stall has reached its limit. It acts
+ * on the stall alone, whether or not memory is short, so a job that starts above the limit is
+ * killed within seconds.
+ */
+function oomdWouldKill(machine: Machine, slice: string): boolean {
+  const show = (property: string): string =>
+    spawnSync(machine.systemctl, ["--user", "show", "-P", property, slice], {
+      encoding: "utf8",
+      env: runtimeEnv(machine),
+    }).stdout.trim();
+  if (show("ManagedOOMMemoryPressure") !== "kill") return false;
+  // systemd gives the limit as a share of 2^32; 0 leaves it to oomd.conf, which this does not read.
+  const limit = (Number(show("ManagedOOMMemoryPressureLimit")) / 2 ** 32) * 100;
+  const group = show("ControlGroup");
+  if (group === "" || !(limit > 0)) return false;
+  const pressure = cgroupFile(join(machine.cgroup, group), "memory.pressure") ?? "";
+  return Number(/^full .*avg10=([\d.]+)/m.exec(pressure)?.[1]) >= limit;
+}
+
 /** Half the stall at which the wrapper host's guard kills, so jobs stop joining before it starts. */
 const ADMIT_STALL = 10;
 
@@ -576,6 +596,13 @@ export function runLocal(
         ...(oom === undefined ? (stopped ? { why: "cancelled" } : {}) : { why: "oom" }),
       });
       if (oom === undefined) {
+        // The lines above announced a retry, so the caller reads here how it ended.
+        if (attempt === 2 && !stopped)
+          say(
+            exit === 0
+              ? "the retry passed."
+              : `the retry exited ${exit}, and nothing reports a memory kill this time, so that is the job's result.`,
+          );
         if (result.timedOut)
           say(
             `stopped after ${duration(job.max)} because FLEETJOBS_MAX is ${job.max}s. If it needs longer, rerun with a higher FLEETJOBS_MAX; if it hung, find out why.`,
@@ -617,8 +644,8 @@ export function runLocal(
 
   /**
    * Waits up to FLEETJOBS_OOM_WAIT seconds (default 180) until the killed job's peak plus 2 GB is free
-   * (at least what the lane needs, at most 12 GB) and nothing stalls for lack of it, on the host or
-   * in the slice above fleetjobs'.
+   * (at least what the lane needs, at most 12 GB), nothing stalls for lack of it, on the host or
+   * in the slice above fleetjobs', and that slice's stall is under the limit systemd-oomd kills at.
    */
   async function waitForMemory(peakKb: number): Promise<boolean> {
     const wait = Number(machine.env.FLEETJOBS_OOM_WAIT ?? 180);
@@ -632,7 +659,8 @@ export function runLocal(
       if (
         available >= need &&
         (available >= SHORT_KB || pressure(machine.proc, "memory", "full") < 5) &&
-        sliceHasRoom(machine, parentSlice(machine.env), peakKb, 5)
+        sliceHasRoom(machine, parentSlice(machine.env), peakKb, 5) &&
+        !oomdWouldKill(machine, parentSlice(machine.env))
       )
         return true;
       await sleep(machine.pollMs);
