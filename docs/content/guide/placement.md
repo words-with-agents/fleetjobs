@@ -31,7 +31,7 @@ Light jobs place before heavy ones. Within a lane, lowest score goes first; olde
 
 In score order, each job takes the worker where it finishes first.
 
-- **Local slot**: when the slot frees plus estimate (median of the last five runs of the same command in the same folder, or 60 s without history).
+- **Local slot**: when the slot frees plus estimate (median of the last five runs of the same command in the same folder, else in the same folder of another worktree of the repository, or 60 s without history).
 - **Host slot**: when a slot frees, plus copy time, plus estimate divided by `speed` ([Config file](/reference/config)), skipping down or busy hosts.
 
 When the fastest worker is busy, the job waits and reserves it so later jobs may start elsewhere.
