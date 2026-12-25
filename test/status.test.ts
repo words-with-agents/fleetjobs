@@ -100,16 +100,15 @@ it("shows live jobs before finished jobs can fill the agent report", async () =>
 });
 
 it("reports a lane whose oldest queued job has waited 15 minutes, not no problems", async () => {
-  // The warning goes to stderr, the summary and the rows to stdout.
-  const status = (): string => {
+  const status = (format: string): string => {
     const cli = join(import.meta.dirname, "../src/cli.ts");
-    const ran = spawnSync(process.execPath, [cli, "status", "--format", "agent"], {
+    const ran = spawnSync(process.execPath, [cli, "status", "--format", format], {
       encoding: "utf8",
     });
     return ran.stdout + ran.stderr;
   };
   const job = await running();
-  expect(status()).toContain("no problems");
+  expect(status("agent")).toContain("no problems");
   for (const [n, minutes] of [
     [2, 82],
     [3, 20],
@@ -119,12 +118,13 @@ it("reports a lane whose oldest queued job has waited 15 minutes, not no problem
     await writeJob({ ...waiting, submittedAt: Date.now() / 1000 - minutes * 60 });
     await setKey(waiting.key, waiting.id);
   }
-  const report = status();
-  expect(report).not.toContain("no problems");
-  expect(report).toMatch(
+  // The agent report leaves a warning's text out, so its first line has to carry the numbers.
+  const [verdict] = status("agent").split("\n");
+  expect(verdict).not.toContain("no problems");
+  expect(verdict).toMatch(/; slow: heavy has 2 queued, the oldest for 82m\d\ds\.$/);
+  expect(status("text")).toMatch(
     /The heavy lane is slow: 2 queued, the oldest for 82m\d\ds, and 1 running\. A new heavy job may wait as long/,
   );
-  expect(report).not.toContain("light lane");
 });
 
 describe("status with a stale queue lock", () => {

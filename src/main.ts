@@ -294,17 +294,21 @@ function showStatus(out: Out, jobs: Job[]): number {
   out.write(lines.length === 0 ? "No jobs.\n" : `${lines.join("\n")}\n`);
   // A queue that does not move is a problem the summary has to name: a caller who reads
   // "no problems" starts a job with a shell timeout far shorter than its wait.
+  // The agent report prints the rows and the summary but not a warning's text, so the summary
+  // carries the numbers too.
+  const slow: string[] = [];
   for (const lane of ["heavy", "light"] as const) {
     const queued = live.filter((job) => job.lane === lane && job.state === "queued");
     const oldest = Math.max(0, ...queued.map((job) => now - job.submittedAt));
     if (oldest < SLOW_LANE_SECONDS) continue;
     const running = live.filter((job) => job.lane === lane && job.state === "running").length;
+    slow.push(`${lane} has ${queued.length} queued, the oldest for ${duration(oldest)}`);
     out.warn(
       `The ${lane} lane is slow: ${queued.length} queued, the oldest for ${duration(oldest)}, and ${running} running. A new ${lane} job may wait as long, so give your shell that much time or use fj submit and fj wait.`,
     );
   }
   return out.end({
-    summary: `${live.length} live, ${jobs.length - live.length} done in the last 10 minutes`,
+    summary: `${live.length} live, ${jobs.length - live.length} done in the last 10 minutes${slow.length === 0 ? "" : `; slow: ${slow.join(", ")}`}`,
   });
 }
 
