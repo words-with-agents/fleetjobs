@@ -35,6 +35,7 @@ import { schedule } from "./schedule.ts";
 import type { Host, Job, Mirror, QueueState } from "./schema.ts";
 import {
   abandoned,
+  checkSlot,
   endJob,
   errorCode,
   liveJobs,
@@ -43,9 +44,9 @@ import {
   pruneJobs,
   readCurrentLogDelta,
   self,
+  shareWaits,
   storeDir,
   watched,
-  withLock,
   writeJob,
 } from "./store.ts";
 import {
@@ -326,7 +327,9 @@ async function takeSlot(): Promise<boolean> {
       job.remote === "never"
         ? []
         : await hostStates(storeDir(), config, transportFor, Date.now() / 1000);
-    const reason = await withLock(async () => {
+    // A waiting line needs the job's current place in its lane.
+    const announce = saidAt === undefined || now() - saidAt >= WAIT_REPEAT_SECONDS;
+    const reason = await checkSlot(job, announce ? 0 : TICK_MS, async () => {
       const jobs = await liveJobs();
       const running = jobs.filter((j) => j.state === "running");
       const local = localState(machine.proc);
@@ -352,7 +355,10 @@ async function takeSlot(): Promise<boolean> {
       if (decision === undefined) return "the scheduler skipped it";
       const lanes = new Map(state.queued.map((j) => [j.id, j.lane]));
       ahead = decisions.slice(0, at).filter((d) => lanes.get(d.id) === job.lane).length;
-      if ("wait" in decision) return decision.wait;
+      if ("wait" in decision) {
+        if (job.remote === "never") await shareWaits(decisions, state.now);
+        return decision.wait;
+      }
       let closed: string | undefined;
       if (decision.start === "local") {
         if (!admit(job.lane, decision.slot, running, local, slots))
@@ -398,11 +404,11 @@ async function takeSlot(): Promise<boolean> {
       );
     // The reason and the place in the queue change while a job waits, and a caller who reads only
     // the first line takes a slot's holder of an hour ago for the one that blocks it now.
-    else if (now() - saidAt >= WAIT_REPEAT_SECONDS)
+    else if (announce)
       say(
         `job ${job.id} still waits after ${duration(now() - queuedAt)} because ${reason}${behind}.`,
       );
-    if (saidAt === undefined || now() - saidAt >= WAIT_REPEAT_SECONDS) saidAt = now();
+    if (announce) saidAt = now();
     waited = true;
     await sleep(TICK_MS);
     // The log has to show what kept a slot closed. Detail in brackets changes on every tick, so

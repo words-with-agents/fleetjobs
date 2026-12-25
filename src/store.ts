@@ -18,7 +18,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { JOB_SCHEMA, type Job } from "./schema.ts";
+import { JOB_SCHEMA, type Decision, type Job } from "./schema.ts";
 
 /** The process that owns a record or the lock. */
 export type Owner = Job["owner"];
@@ -117,11 +117,49 @@ export async function readJob(id: string): Promise<Job | undefined> {
   return text === undefined ? undefined : parseJob(text);
 }
 
+export async function writeAtomic(file: string, text: string): Promise<void> {
+  const tmp = `${file}.${process.pid}`;
+  await writeFile(tmp, text);
+  await rename(tmp, file);
+}
+
 /** Replaces job.json in one rename, so a reader never sees half a record. Owner only. */
 export async function writeJob(job: Job): Promise<void> {
-  const tmp = `${jobFile(job.id)}.${process.pid}`;
-  await writeFile(tmp, `${JSON.stringify(job)}\n`);
-  await rename(tmp, jobFile(job.id));
+  await writeAtomic(jobFile(job.id), `${JSON.stringify(job)}\n`);
+}
+
+const waitsFile = (): string => join(storeDir(), "queue.waits");
+
+// Starts always need a fresh decision under the lock, including the owner's admission checks.
+export async function shareWaits(decisions: Decision[], now: number): Promise<void> {
+  if (decisions.length < 2) return;
+  const waits: Record<string, string> = {};
+  for (const d of decisions) if ("wait" in d) waits[d.id] = d.wait;
+  await writeAtomic(waitsFile(), JSON.stringify({ now, waits })).catch(() => {
+    // Without a snapshot each supervisor reads the queue itself.
+  });
+}
+
+async function sharedWait(id: string, tick: number): Promise<string | undefined> {
+  try {
+    const text = await readFile(waitsFile(), "utf8");
+    const { now, waits }: { now: number; waits: Record<string, unknown> } = JSON.parse(text);
+    const age = Date.now() - now;
+    if (age >= 0 && age < tick && typeof waits[id] === "string") return waits[id];
+  } catch {
+    // A missing or unreadable snapshot must never block a start.
+  }
+}
+
+export async function checkSlot(
+  job: Job,
+  tick: number,
+  check: () => Promise<string | undefined>,
+): Promise<string | undefined> {
+  if (tick === 0 || job.remote !== "never") return withLock(check);
+  // Another local supervisor may have decided our wait while we were taking the lock.
+  const read = () => sharedWait(job.id, tick);
+  return (await read()) ?? withLock(async () => (await read()) ?? check(), storeDir(), read);
 }
 
 /** A job still holds its slot while it is not done and its owner lives. */
@@ -137,7 +175,11 @@ function named(text: string): boolean {
  * Runs `fn` while holding queue.lock. The lock file is linked into place whole, so it always
  * names its holder, and a holder that died is cleared by the next caller.
  */
-export async function withLock<T>(fn: () => Promise<T>, dir = storeDir()): Promise<T> {
+export async function withLock<T>(
+  fn: () => Promise<T>,
+  dir = storeDir(),
+  whileWaiting?: () => Promise<T | undefined>,
+): Promise<T> {
   const lock = join(dir, "queue.lock");
   const me = self();
   const tmp = `${lock}.${me.pid}.${randomBytes(3).toString("hex")}`;
@@ -157,6 +199,10 @@ export async function withLock<T>(fn: () => Promise<T>, dir = storeDir()): Promi
         continue;
       }
       await sleep(5 + Math.random() * 10);
+      if (whileWaiting) {
+        const result = await whileWaiting();
+        if (result !== undefined) return result;
+      }
     }
   } finally {
     await unlink(tmp);
@@ -238,6 +284,10 @@ export async function endJob(job: Job): Promise<void> {
   await withLock(async () => {
     await writeJob(job);
     await clearKey(job.key, job.id);
+    // Let the next waiter see the freed slot without waiting out the tick.
+    await rm(waitsFile(), { force: true }).catch(() => {
+      // The snapshot also expires after one tick.
+    });
     await appendLog(job);
   });
 }
