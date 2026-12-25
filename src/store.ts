@@ -193,6 +193,27 @@ async function clearDead(lock: string, tmp: string, held: string): Promise<void>
   }
 }
 
+/**
+ * Deletes the files that processes killed while they waited for the lock left behind: `withLock`
+ * removes its own only when it returns. A file a minute old is no longer being written, so its
+ * text names its process, and a live one keeps its file.
+ */
+async function pruneLockFiles(now: number): Promise<void> {
+  const dir = storeDir();
+  for (const name of await readdir(dir)) {
+    if (!/^queue\.lock\.\d+\.[0-9a-f]{6}$/.test(name)) continue;
+    const file = join(dir, name);
+    try {
+      if (now - statSync(file).mtimeMs / 1000 < 60) continue;
+    } catch {
+      // Its process, or another supervisor, removed it.
+      continue;
+    }
+    const waiter = await readIfPresent(file);
+    if (waiter !== undefined && !named(waiter)) await rm(file, { force: true });
+  }
+}
+
 /** The job a live key points at. Call it under the lock. */
 export async function keyedJob(key: string): Promise<Job | undefined> {
   const id = await readIfPresent(keyFile(key));
@@ -437,6 +458,7 @@ export async function readConfig(file: string, warn?: (message: string) => void)
  * that finish together prune together, so a folder may be gone by the time it is read.
  */
 export async function pruneJobs(now: number): Promise<void> {
+  await pruneLockFiles(now);
   const root = join(storeDir(), "jobs");
   for (const id of await readdir(root)) {
     // The detached supervisor has no work left. Avoid a thread pool round trip per folder.

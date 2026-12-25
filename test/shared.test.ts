@@ -226,6 +226,26 @@ describe("the queue lock", () => {
     expect(overlaps).toBe(0);
   });
 
+  it("removes the files that killed waiters left, and keeps a live or new one", async () => {
+    await ensureStore();
+    const old = Date.now() / 1000 - 3600;
+    const { pid, start } = self();
+    const files = {
+      "queue.lock.4194305.aaaaaa": "4194305 1",
+      "queue.lock.4194306.bbbbbb": "4194306 1",
+      [`queue.lock.${pid}.cccccc`]: `${pid} ${start}`,
+    };
+    for (const [name, text] of Object.entries(files))
+      await writeFile(join(dir, "store", name), text);
+    for (const name of ["queue.lock.4194305.aaaaaa", `queue.lock.${pid}.cccccc`])
+      await utimes(join(dir, "store", name), old, old);
+    await pruneJobs(Date.now() / 1000);
+    const left = (await readdir(join(dir, "store"))).filter((name) =>
+      name.startsWith("queue.lock."),
+    );
+    expect(left.sort()).toEqual(["queue.lock.4194306.bbbbbb", `queue.lock.${pid}.cccccc`].sort());
+  });
+
   it("takes the lock from a dead holder whose clearer died too", async () => {
     await ensureStore();
     // Pids above the kernel's maximum name no process.

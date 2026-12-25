@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -67,6 +67,32 @@ async function running(n = 1): Promise<Job> {
   return job;
 }
 
+it("shows the caller's own jobs before a busy queue can hide them", async () => {
+  const mine = await fs.mkdtemp(join(tmpdir(), "fleetjobs-mine-"));
+  await fs.mkdir(join(mine, ".git"));
+  const first = await running();
+  for (let n = 2; n <= 40; n++) {
+    const job = { ...first, id: `j${n}`, key: `k${n}`, submittedAt: first.submittedAt + n };
+    // The caller's job is the newest one, as it is right after a submit.
+    if (n === 40) Object.assign(job, { cwd: mine, worktree: mine, state: "queued" });
+    await fs.mkdir(jobDir(job.id));
+    await writeJob(job);
+    await setKey(job.key, job.id);
+  }
+  const status = (cwd: string, ...args: string[]) =>
+    execFileSync(
+      process.execPath,
+      [join(import.meta.dirname, "../src/cli.ts"), "status", "--format", "agent", ...args],
+      { encoding: "utf8", cwd },
+    );
+  const elsewhere = status(tmpdir(), "--max-chars", "1000");
+  expect(elsewhere).toMatch(/hidden: \d+ lines\. rerun: .*--full/);
+  expect(elsewhere).not.toContain("j40  queued");
+  expect(status(mine, "--max-chars", "1000")).toMatch(/^[^\n]*\nj40  queued/);
+  expect(status(mine, "--full")).toMatch(/j39 .*\nj40  queued/);
+  await fs.rm(mine, { recursive: true, force: true });
+});
+
 it("shows live jobs before finished jobs can fill the agent report", async () => {
   const job = await running();
   const finished = Array.from({ length: 20 }, (_, i) =>
@@ -97,6 +123,40 @@ it("shows live jobs before finished jobs can fill the agent report", async () =>
     schema: "fleetjobs/status@1",
     jobs: await listJobs(),
   });
+});
+
+it("reports a lane whose oldest queued job has waited 15 minutes, not no problems", async () => {
+  const status = (format: string): string => {
+    const cli = join(import.meta.dirname, "../src/cli.ts");
+    const ran = spawnSync(process.execPath, [cli, "status", "--format", format], {
+      encoding: "utf8",
+    });
+    return ran.stdout + ran.stderr;
+  };
+  const job = await running();
+  expect(status("agent")).toContain("no problems");
+  for (const [n, minutes] of [
+    [2, 82],
+    [3, 20],
+  ] as const) {
+    const waiting = { ...job, id: `j${n}`, key: `k${n}`, state: "queued" as const };
+    await fs.mkdir(jobDir(waiting.id));
+    await writeJob({ ...waiting, submittedAt: Date.now() / 1000 - minutes * 60 });
+    await setKey(waiting.key, waiting.id);
+  }
+  // Back from three hours on a host a minute ago: only that minute is time in this queue.
+  const back = { ...job, id: "j4", key: "k4", state: "queued" as const };
+  await fs.mkdir(jobDir(back.id));
+  const at = Date.now() / 1000;
+  await writeJob({ ...back, submittedAt: at - 3 * 3600, requeuedAt: at - 60 });
+  await setKey(back.key, back.id);
+  // The agent report leaves a warning's text out, so its first line has to carry the numbers.
+  const [verdict] = status("agent").split("\n");
+  expect(verdict).not.toContain("no problems");
+  expect(verdict).toMatch(/; slow: heavy has 3 queued, the oldest for 82m\d\ds\.$/);
+  expect(status("text")).toMatch(
+    /The heavy lane is slow: 3 queued, the oldest for 82m\d\ds, and 1 running\. A new heavy job may wait as long/,
+  );
 });
 
 describe("status with a stale queue lock", () => {

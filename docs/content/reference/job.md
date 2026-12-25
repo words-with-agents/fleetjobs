@@ -67,6 +67,7 @@ Only a job's supervisor writes its `job.json`; a record whose owner died frees i
 | `blocking` | `boolean?` | `true` when started by waiting `fj <cmd>` |
 | `state` | `"queued"` \| `"running"` \| `"done"` | Current state |
 | `submittedAt` | `number` | Submission time |
+| `requeuedAt` | `number?` | When the job went back to the queue after a run on a host; `fj status` counts its wait from here, the scheduler still from `submittedAt` |
 | `startedAt`, `endedAt` | `number?` | When the job took a slot and ended |
 | `commandStartedAt` | `number?` | When the active attempt started; absent during transfers and between attempts |
 | `where` | `string?` | `"local"` or host name |
@@ -88,4 +89,5 @@ The store lives at `$FLEETJOBS_DIR` (default `~/.local/state/fleetjobs`).
 | `hosts/<name>.json` | Last host probe |
 | `trust.json` | The [trust table](/guide/trust) |
 | `night/<id>/` | [Night queue](/guide/night) `entry.json` and `out`; deleted 14 days after last change on `fj night run` |
+| `queue.lock`, `queue.lock.<pid>.<hex>` | The store lock and the file of each process that waits for it; a file whose process was killed is deleted when a job finishes, once the file is at least a minute old |
 | `log/jobs.jsonl` | Finished jobs; rolls at 2 MB to `jobs.jsonl.<epoch>-<pid>`, deleted after 30 days on roll |
