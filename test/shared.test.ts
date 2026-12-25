@@ -190,6 +190,7 @@ exec "$@"
       cgroup: join(dir, "cgroup"),
       systemdRun,
       systemctl,
+      oomctl: "oomctl",
       choom: undefined,
       configFile: join(dir, "config.json"),
       storeDir: store,

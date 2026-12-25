@@ -59,6 +59,11 @@ import {
 } from "./trust.ts";
 
 const TICK_MS = 500;
+/**
+ * The longest a queued job goes without looking at the queue, in ticks. A look takes the queue lock
+ * and reads every live job, so in a long queue the jobs far from a slot look less often.
+ */
+const MAX_WAIT_TICKS = 10;
 /** How often a queued job says again why it waits. */
 const WAIT_REPEAT_SECONDS = Number(process.env.FLEETJOBS_WAIT_REPEAT ?? 300);
 /** How long to reuse the log for fair-share usage. */
@@ -410,7 +415,9 @@ async function takeSlot(): Promise<boolean> {
       );
     if (announce) saidAt = now();
     waited = true;
-    await sleep(TICK_MS);
+    // One tick per job ahead. In steps, so a cancelled job still leaves within one tick.
+    for (let tick = Math.min(ahead + 1, MAX_WAIT_TICKS); tick > 0 && !cancelled; tick--)
+      await sleep(TICK_MS);
     // The log has to show what kept a slot closed. Detail in brackets changes on every tick, so
     // it stays out of the key.
     const why = reason.replace(/ \([^)]*\)/g, "");
@@ -434,5 +441,5 @@ async function finish(exit: number, attempts: Job["attempts"]): Promise<void> {
 /** The record of a job that goes back to the queue after an attempt elsewhere. */
 function requeued(from: Job): Job {
   const { startedAt: _started, commandStartedAt: _ran, where: _where, slot: _slot, ...rest } = from;
-  return { ...rest, state: "queued" };
+  return { ...rest, state: "queued", requeuedAt: now() };
 }

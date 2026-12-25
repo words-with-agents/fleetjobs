@@ -671,6 +671,7 @@ exit 24
     "fatal: not a git repository",
     "browserType.launch: Executable doesn't exist at /home/me/.cache/ms-playwright/webkit-2388/pw_run.sh",
     "Error: spawn deno ENOENT",
+    "Error: spawnSync unzip ENOENT",
     "/usr/local/bin/git: line 3: grep: command not found",
     "sh: 1: fj_missing_tool: not found",
   ])("asks for a local run when the output shows a missing host resource: %s", async (line) => {
@@ -926,6 +927,31 @@ describe("which jobs may leave", () => {
     await writeFile(join(repo(), " fixture.pem"), "");
     git("add", " fixture.pem");
     expect(why(job())).toBeUndefined();
+  });
+
+  it("keeps a job that names a service on this machine here", async () => {
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "");
+    const url = "postgres://postgres:bench@127.0.0.1:54433/postgres";
+    const named = "it names a service on this machine (127.0.0.1:54433)";
+    expect(why(job({ argv: ["env", `DB_URL=${url}`, "vp", "test", "run"] }))).toBe(named);
+    expect(why(job({ env: { DB_URL: url } }))).toBe(named);
+    expect(why(job({ remote: "any", env: { BASE: "http://localhost/api" } }))).toBe(
+      "it names a service on this machine (localhost)",
+    );
+    expect(why(job({ env: { BASE: "http://localhost:8080?email=a@b.example" } }))).toBe(
+      "it names a service on this machine (localhost:8080)",
+    );
+    expect(why(job({ argv: ["vp", "test", "--api", "[::1]:8080"] }))).toBe(
+      "it names a service on this machine ([::1]:8080)",
+    );
+    // A proxy exception list and another machine's address name no service here.
+    expect(
+      why(job({ env: { NO_PROXY: "localhost,127.0.0.1", API: "https://db.example:5432" } })),
+    ).toBeUndefined();
+    // Here `localhost` is a user name and the number its password, which must not be printed.
+    expect(
+      why(job({ env: { DB_URL: "postgres://localhost:123456@db.example/app" } })),
+    ).toBeUndefined();
   });
 
   it("keeps checkouts with secrets and commands that name /tmp here", async () => {
