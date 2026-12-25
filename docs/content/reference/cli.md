@@ -76,7 +76,7 @@ fj cancel <id>
 
 ## `fj status`
 
-Lists [jobs](/reference/job) oldest first or prints `No jobs.` Agent output puts queued and running jobs before recent completions (10 min) unless you pass `--full`. Each row shows ID, state (`exit <code>`), time in state (elapsed/limit while running), lane, folder and command. The limit includes host installs but excludes transfers and memory retry waits.
+Lists [jobs](/reference/job) oldest first or prints `No jobs.` Agent output puts the queued and running jobs of the checkout you call from first, then the other live jobs, then recent completions (10 min), unless you pass `--full`. A long queue does not fit an agent report: its last line counts the hidden rows, and `--full` or `--json` shows them all. Each row shows ID, state (`exit <code>`), time in state (elapsed/limit while running), lane, folder and command. The limit includes host installs but excludes transfers and memory retry waits.
 
 ```sh
 fj status [--json]

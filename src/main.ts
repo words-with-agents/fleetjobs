@@ -12,7 +12,7 @@ import {
   type Renderer,
 } from "readerly";
 import { duration, limitText, notFound, refusal } from "./local.ts";
-import { cancelJob, canOffload, follow, listJobs, submitJob } from "./jobs.ts";
+import { cancelJob, canOffload, follow, listJobs, submitJob, worktreeOf } from "./jobs.ts";
 import { defaultLogFiles, readLogs } from "./log.ts";
 import { REPLAY_SCHEMA, replay, replayText } from "./replay.ts";
 import { decideNight, listNight, runNight, showNight } from "./night.ts";
@@ -275,10 +275,16 @@ function showStatus(out: Out, jobs: Job[]): number {
   out.set({ schema: STATUS_SCHEMA, jobs });
   const now = Date.now() / 1000;
   const live = jobs.filter((job) => job.state !== "done");
-  // The agent report drops trailing lines when it reaches its character limit.
+  // The agent report drops trailing lines when it reaches its character limit, and the job a
+  // caller has just submitted is the newest row: in a busy queue it was the first one hidden.
+  const here = worktreeOf(process.cwd());
   const rows =
     out.profile.format === "agent" && !out.profile.full
-      ? [...live, ...jobs.filter((job) => job.state === "done")]
+      ? [
+          ...live.filter((job) => job.worktree === here),
+          ...live.filter((job) => job.worktree !== here),
+          ...jobs.filter((job) => job.state === "done"),
+        ]
       : jobs;
   const lines = rows.map((job) => {
     const since = job.endedAt ?? job.startedAt ?? job.submittedAt;

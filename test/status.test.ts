@@ -67,6 +67,32 @@ async function running(n = 1): Promise<Job> {
   return job;
 }
 
+it("shows the caller's own jobs before a busy queue can hide them", async () => {
+  const mine = await fs.mkdtemp(join(tmpdir(), "fleetjobs-mine-"));
+  await fs.mkdir(join(mine, ".git"));
+  const first = await running();
+  for (let n = 2; n <= 40; n++) {
+    const job = { ...first, id: `j${n}`, key: `k${n}`, submittedAt: first.submittedAt + n };
+    // The caller's job is the newest one, as it is right after a submit.
+    if (n === 40) Object.assign(job, { cwd: mine, worktree: mine, state: "queued" });
+    await fs.mkdir(jobDir(job.id));
+    await writeJob(job);
+    await setKey(job.key, job.id);
+  }
+  const status = (cwd: string, ...args: string[]) =>
+    execFileSync(
+      process.execPath,
+      [join(import.meta.dirname, "../src/cli.ts"), "status", "--format", "agent", ...args],
+      { encoding: "utf8", cwd },
+    );
+  const elsewhere = status(tmpdir(), "--max-chars", "1000");
+  expect(elsewhere).toMatch(/hidden: \d+ lines\. rerun: .*--full/);
+  expect(elsewhere).not.toContain("j40  queued");
+  expect(status(mine, "--max-chars", "1000")).toMatch(/^[^\n]*\nj40  queued/);
+  expect(status(mine, "--full")).toMatch(/j39 .*\nj40  queued/);
+  await fs.rm(mine, { recursive: true, force: true });
+});
+
 it("shows live jobs before finished jobs can fill the agent report", async () => {
   const job = await running();
   const finished = Array.from({ length: 20 }, (_, i) =>
