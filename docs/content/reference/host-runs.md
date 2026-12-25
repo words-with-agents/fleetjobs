@@ -18,6 +18,7 @@ A job runs on a host only when every rule passes; waiting lines omit the first r
 | Inside a git checkout | `it is not in a git checkout` |
 | `origin` matches no `never` pattern | `the config keeps <pattern> here` |
 | No argument holds `$HOME` outside checkout root, or `/tmp/` | `it names files outside the checkout` |
+| No argument or non-session variable holds `127.0.0.1`, `localhost` or `[::1]` with a port or after `://` | `it names a service on this machine (<address>)` |
 | No non-session variable matching `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `KEY`, `AUTH`, `CREDENTIAL`, `COOKIE`, or `SESSION` (any case) | `it sets variables that look like secrets: <names>` |
 | No `.env`, `.env.*`, `.dev.vars*`, or untracked `*.pem` within four levels (exempts `*.example`, `*.sample`, `*.template` and `.env.dist`; skips `node_modules`, `.git`) | `<path> holds secrets` |
 | Checkout root `.npmrc` has no `_auth` | `.npmrc holds a token` |

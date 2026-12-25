@@ -928,6 +928,23 @@ describe("which jobs may leave", () => {
     expect(why(job())).toBeUndefined();
   });
 
+  it("keeps a job that names a service on this machine here", async () => {
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "");
+    const url = "postgres://postgres:bench@127.0.0.1:54433/postgres";
+    const named = "it names a service on this machine (127.0.0.1:54433)";
+    expect(why(job({ argv: ["env", `DB_URL=${url}`, "vp", "test", "run"] }))).toBe(named);
+    expect(why(job({ env: { DB_URL: url } }))).toBe(named);
+    expect(why(job({ remote: "any", env: { BASE: "http://localhost/api" } }))).toBe(
+      "it names a service on this machine (localhost)",
+    );
+    expect(why(job({ argv: ["vp", "test", "--api", "[::1]:8080"] }))).toBe(
+      "it names a service on this machine ([::1]:8080)",
+    );
+    // A proxy exception list and another machine's address name no service here.
+    expect(why(job({ env: { NO_PROXY: "localhost,127.0.0.1", API: "https://db.example:5432" } })))
+      .toBeUndefined();
+  });
+
   it("keeps checkouts with secrets and commands that name /tmp here", async () => {
     expect(why(job({ argv: ["cat", "/tmp/x/y"] }))).toBe("it names files outside the checkout");
     await writeFile(join(repo(), "src", ".env.example"), "");

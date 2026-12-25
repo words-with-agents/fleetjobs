@@ -202,6 +202,16 @@ export function callerEnv(env: NodeJS.ProcessEnv): Pick<Job, "env" | "secretEnv"
   };
 }
 
+/**
+ * A loopback address with a port or after a URL scheme. A bare `localhost`, as in NO_PROXY, names
+ * no service.
+ */
+const LOOPBACK_HOST = String.raw`(?:127\.0\.0\.1|localhost|\[::1\])`;
+const LOOPBACK = new RegExp(
+  String.raw`(?:^|[^\w.-])(${LOOPBACK_HOST}:\d+)|://(?:[^/@\s]*@)?(${LOOPBACK_HOST}(?::\d+)?)(?![\w.-])`,
+  "i",
+);
+
 const read = (file: string): string => (existsSync(file) ? readFileSync(file, "utf8") : "");
 const LOCKFILES = ["pnpm-lock.yaml", "package-lock.json"];
 
@@ -234,7 +244,7 @@ function lockHash(root: string): string {
  * command go; `auto` only builds, tests, typechecks and lint in a checkout with a lockfile.
  */
 export function eligibility(
-  job: Pick<Job, "argv" | "cwd" | "lane" | "remote" | "secretEnv">,
+  job: Pick<Job, "argv" | "cwd" | "env" | "lane" | "remote" | "secretEnv">,
   config: RemoteConfig,
 ): Mirror | { local: string } {
   if (job.lane !== "heavy") return { local: "light jobs run here" };
@@ -269,6 +279,12 @@ export function eligibility(
   const home = homedir();
   if (job.argv.some((arg) => (arg.includes(home) && !arg.includes(root)) || arg.includes("/tmp/")))
     return { local: "it names files outside the checkout" };
+  // A database or server the caller started listens on this machine only.
+  const service = [...job.argv, ...Object.values(job.env ?? {})]
+    .map((word) => LOOPBACK.exec(word))
+    .map((found) => found?.[1] ?? found?.[2])
+    .find((found) => found !== undefined);
+  if (service !== undefined) return { local: `it names a service on this machine (${service})` };
   // Secrets stay here, and a job that needs them would fail on the mirror.
   if (job.secretEnv !== undefined)
     return { local: `it sets variables that look like secrets: ${job.secretEnv.join(", ")}` };
