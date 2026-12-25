@@ -428,5 +428,5 @@ async function finish(exit: number, attempts: Job["attempts"]): Promise<void> {
 /** The record of a job that goes back to the queue after an attempt elsewhere. */
 function requeued(from: Job): Job {
   const { startedAt: _started, commandStartedAt: _ran, where: _where, slot: _slot, ...rest } = from;
-  return { ...rest, state: "queued" };
+  return { ...rest, state: "queued", requeuedAt: now() };
 }
