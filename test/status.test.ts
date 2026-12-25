@@ -118,12 +118,18 @@ it("reports a lane whose oldest queued job has waited 15 minutes, not no problem
     await writeJob({ ...waiting, submittedAt: Date.now() / 1000 - minutes * 60 });
     await setKey(waiting.key, waiting.id);
   }
+  // Back from three hours on a host a minute ago: only that minute is time in this queue.
+  const back = { ...job, id: "j4", key: "k4", state: "queued" as const };
+  await fs.mkdir(jobDir(back.id));
+  const at = Date.now() / 1000;
+  await writeJob({ ...back, submittedAt: at - 3 * 3600, requeuedAt: at - 60 });
+  await setKey(back.key, back.id);
   // The agent report leaves a warning's text out, so its first line has to carry the numbers.
   const [verdict] = status("agent").split("\n");
   expect(verdict).not.toContain("no problems");
-  expect(verdict).toMatch(/; slow: heavy has 2 queued, the oldest for 82m\d\ds\.$/);
+  expect(verdict).toMatch(/; slow: heavy has 3 queued, the oldest for 82m\d\ds\.$/);
   expect(status("text")).toMatch(
-    /The heavy lane is slow: 2 queued, the oldest for 82m\d\ds, and 1 running\. A new heavy job may wait as long/,
+    /The heavy lane is slow: 3 queued, the oldest for 82m\d\ds, and 1 running\. A new heavy job may wait as long/,
   );
 });
 
