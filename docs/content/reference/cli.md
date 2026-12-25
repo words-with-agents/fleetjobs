@@ -76,7 +76,7 @@ fj cancel <id>
 
 ## `fj status`
 
-Lists [jobs](/reference/job) oldest first or prints `No jobs.` Agent output puts queued and running jobs before recent completions (10 min) unless you pass `--full`. Each row shows ID, state (`exit <code>`), time in state (elapsed/limit while running), lane, folder and command. The limit includes host installs but excludes transfers and memory retry waits.
+Lists [jobs](/reference/job) oldest first or prints `No jobs.` Agent output puts queued and running jobs before recent completions (10 min) unless you pass `--full`. Each row shows ID, state (`exit <code>`), time in state (elapsed/limit while running), lane, folder and command. The limit includes host installs but excludes transfers and memory retry waits. When the oldest queued job of a lane has waited 15 minutes or more, the summary reports a warning in place of `no problems`: `The heavy lane is slow: <n> queued, the oldest for <time>, and <n> running. …`
 
 ```sh
 fj status [--json]

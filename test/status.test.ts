@@ -99,6 +99,32 @@ it("shows live jobs before finished jobs can fill the agent report", async () =>
   });
 });
 
+it("reports a lane whose oldest queued job has waited 15 minutes, not no problems", async () => {
+  const status = (): string =>
+    execFileSync(
+      process.execPath,
+      [join(import.meta.dirname, "../src/cli.ts"), "status", "--format", "agent"],
+      { encoding: "utf8" },
+    );
+  const job = await running();
+  expect(status()).toContain("no problems");
+  for (const [n, minutes] of [
+    [2, 82],
+    [3, 20],
+  ] as const) {
+    const waiting = { ...job, id: `j${n}`, key: `k${n}`, state: "queued" as const };
+    await fs.mkdir(jobDir(waiting.id));
+    await writeJob({ ...waiting, submittedAt: Date.now() / 1000 - minutes * 60 });
+    await setKey(waiting.key, waiting.id);
+  }
+  const report = status();
+  expect(report).not.toContain("no problems");
+  expect(report).toMatch(
+    /The heavy lane is slow: 2 queued, the oldest for 82m\d\ds, and 1 running\. A new heavy job may wait as long/,
+  );
+  expect(report).not.toContain("light lane");
+});
+
 describe("status with a stale queue lock", () => {
   it.each([
     ["lock", 1],
