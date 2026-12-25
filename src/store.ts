@@ -1,7 +1,7 @@
 // The job store on disk. A job's supervisor is the only writer of its job.json; every other
 // change to shared state (keys, the log) happens while one process holds queue.lock.
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import {
   appendFile,
   link,
@@ -27,7 +27,6 @@ export const ROLLED_LOG = /^jobs\.jsonl\.(\d+)-\d+$/;
 const LOG_ROLL_BYTES = 2 * 1024 * 1024;
 const LOG_KEEP_SECONDS = 30 * 24 * 3600;
 const JOB_KEEP_SECONDS = 24 * 3600;
-const KEY_BATCH = 8;
 
 /** `$FLEETJOBS_DIR`, read on every call so each test and each supervisor sees its own. */
 export function storeDir(): string {
@@ -106,6 +105,19 @@ export const errorCode = (error: unknown): unknown =>
 export async function readIfPresent(file: string): Promise<string | undefined> {
   try {
     return await readFile(file, "utf8");
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+/**
+ * Waiting supervisors read every live job on every tick. A synchronous read costs a sixth of an
+ * asynchronous one, which makes about eight thread pool round trips per job.
+ */
+function readIfPresentSync(file: string): string | undefined {
+  try {
+    return readFileSync(file, "utf8");
   } catch (error) {
     if (errorCode(error) === "ENOENT") return undefined;
     throw error;
@@ -193,11 +205,12 @@ async function clearDead(lock: string, tmp: string, held: string): Promise<void>
   }
 }
 
-/** The job a live key points at. Call it under the lock. */
-export async function keyedJob(key: string): Promise<Job | undefined> {
-  const id = await readIfPresent(keyFile(key));
+/** The job a live key points at. Under the lock the answer holds; without it, it may be stale. */
+export function keyedJob(key: string): Job | undefined {
+  const id = readIfPresentSync(keyFile(key));
   if (id === undefined) return undefined;
-  const job = await readJob(id);
+  const text = readIfPresentSync(jobFile(id));
+  const job = text === undefined ? undefined : parseJob(text);
   return job !== undefined && live(job) ? job : undefined;
 }
 
@@ -222,21 +235,24 @@ export async function endJob(job: Job): Promise<void> {
 }
 
 /**
- * The live jobs. Every live job has a key, so keys/ is the index; a key whose job ended or
- * whose owner died is removed here, which frees that job's slot. Call it under the lock.
+ * The live jobs. Every live job has a key, so keys/ is the index. Waiters call it without the lock
+ * to learn whether they could start, then read again under it.
  */
-export async function liveJobs(): Promise<Job[]> {
-  const keys = await readdir(join(storeDir(), "keys"));
+export function peekJobs(): Job[] {
+  return readdirSync(join(storeDir(), "keys")).flatMap((key) => keyedJob(key) ?? []);
+}
+
+/**
+ * The live jobs; a key whose job ended or whose owner died is removed, which frees that job's slot.
+ * Call it under the lock.
+ */
+export function liveJobs(): Job[] {
+  const keys = readdirSync(join(storeDir(), "keys"));
   const jobs: Job[] = [];
-  // Bound open files and finish the reads before removing stale keys under the lock.
-  for (let i = 0; i < keys.length; i += KEY_BATCH) {
-    const batch = keys.slice(i, i + KEY_BATCH);
-    const results = await Promise.allSettled(batch.map(keyedJob));
-    for (const [index, result] of results.entries()) {
-      if (result.status === "rejected") throw result.reason;
-      if (result.value === undefined) await unlink(keyFile(batch[index]!));
-      else jobs.push(result.value);
-    }
+  for (const key of keys) {
+    const job = keyedJob(key);
+    if (job === undefined) unlinkSync(keyFile(key));
+    else jobs.push(job);
   }
   return jobs;
 }

@@ -7,7 +7,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { testJob } from "./job.ts";
 import { listJobs } from "../src/jobs.ts";
 import type { Job } from "../src/schema.ts";
-import { endJob, ensureStore, jobDir, loggedSince, self, setKey, writeJob } from "../src/store.ts";
+import {
+  endJob,
+  ensureStore,
+  jobDir,
+  liveJobs,
+  loggedSince,
+  peekJobs,
+  self,
+  setKey,
+  writeJob,
+} from "../src/store.ts";
 
 let after: ((op: string, path: string) => Promise<void>) | undefined;
 
@@ -143,27 +153,43 @@ describe("status while a job ends", () => {
     expect((await fs.readdir(join(dir, "keys"))).sort()).toEqual([first.key, last.key]);
   });
 
+  it("looks without removing the key of a job whose owner died", async () => {
+    const dead = { ...(await running(2)), owner: { pid: 4194305, start: 1 } };
+    await writeJob(dead);
+    const live = await running();
+    expect(peekJobs()).toEqual([live]);
+    expect((await fs.readdir(join(dir, "keys"))).sort()).toEqual(["k1", "k2"]);
+    expect(liveJobs()).toEqual([live]);
+    expect(await fs.readdir(join(dir, "keys"))).toEqual(["k1"]);
+  });
+
   it("keeps a live job's key after a read error", async () => {
     const job = await running();
-    after = async (op, path) => {
-      if (op === "readFile" && path === join(dir, "keys", job.key))
+    const real = await vi.importActual<typeof import("node:fs")>("node:fs");
+    vi.mocked(readFileSync).mockImplementation(((path: string, options: "utf8") => {
+      if (path === join(dir, "keys", job.key))
         throw Object.assign(new Error("key read failed"), { code: "EIO" });
-    };
+      return real.readFileSync(path, options);
+    }) as typeof readFileSync);
     await expect(listJobs()).rejects.toThrow("key read failed");
-    after = undefined;
+    vi.mocked(readFileSync).mockRestore();
     expect(await listJobs()).toEqual([job]);
   });
 
   it("keeps a job when reading its owner's process fails", async () => {
-    const job = await running();
-    after = async (op, path) => {
-      if (op === "readFile" && path === join(jobDir(job.id), "job.json"))
-        vi.mocked(readFileSync).mockImplementationOnce(() => {
-          throw Object.assign(new Error("process read failed"), { code: "EMFILE" });
-        });
-    };
+    // Another live process, so the read that fails is the job's and not the lock's.
+    const stat = readFileSync(`/proc/${process.ppid}/stat`, "utf8");
+    const start = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
+    const job = { ...(await running()), owner: { pid: process.ppid, start } };
+    await writeJob(job);
+    const real = await vi.importActual<typeof import("node:fs")>("node:fs");
+    vi.mocked(readFileSync).mockImplementation(((path: string, options: "utf8") => {
+      if (path === `/proc/${process.ppid}/stat`)
+        throw Object.assign(new Error("process read failed"), { code: "EMFILE" });
+      return real.readFileSync(path, options);
+    }) as typeof readFileSync);
     await expect(listJobs()).rejects.toThrow("process read failed");
-    after = undefined;
+    vi.mocked(readFileSync).mockRestore();
     expect(await listJobs()).toEqual([job]);
   });
 

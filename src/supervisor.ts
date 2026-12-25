@@ -3,8 +3,8 @@
 // stderr are the job's files, opened by the client that started it; fd 3 tells that client the
 // record exists.
 import { closeSync, writeSync } from "node:fs";
+import { join } from "node:path";
 import { createOut } from "readerly";
-import { setTimeout as sleep } from "node:timers/promises";
 import {
   admit,
   CANCELLED,
@@ -39,6 +39,7 @@ import {
   liveJobs,
   type LogCursor,
   parseJob,
+  peekJobs,
   pruneJobs,
   readCurrentLogDelta,
   self,
@@ -55,8 +56,12 @@ import {
   rerunClass,
   trustKey,
 } from "./trust.ts";
+import { type DirWatch, watchDir } from "./watch.ts";
 
+/** The longest a waiter sleeps; a job that ends or is submitted wakes it sooner. */
 const TICK_MS = 500;
+/** A submit burst writes keys/ many times; waiters look at most this often. */
+const MIN_TICK_MS = 100;
 /** How long to reuse the log for fair-share usage. */
 const LOG_READ_SECONDS = 10;
 
@@ -287,6 +292,16 @@ async function takeSlot(): Promise<boolean> {
     await writeJob(job);
     return true;
   }
+  // A job that ends removes its key, so waiters look then instead of at their next tick.
+  const keys = watchDir(join(storeDir(), "keys"), MIN_TICK_MS);
+  try {
+    return await queueUp(keys);
+  } finally {
+    keys.close();
+  }
+}
+
+async function queueUp(keys: DirWatch): Promise<boolean> {
   let announced = false;
   let warnedWaiter = false;
   let watchedAt = now();
@@ -318,8 +333,8 @@ async function takeSlot(): Promise<boolean> {
       job.remote === "never"
         ? []
         : await hostStates(storeDir(), config, transportFor, Date.now() / 1000);
-    const reason = await withLock(async () => {
-      const jobs = await liveJobs();
+    // Waiters look without the lock and take it only to start, with a fresh read.
+    const decide = async (jobs: Job[], commit: boolean): Promise<string | undefined> => {
       const running = jobs.filter((j) => j.state === "running");
       const local = localState(machine.proc);
       // The scheduler counts time in milliseconds; records and usage are in seconds.
@@ -367,6 +382,8 @@ async function takeSlot(): Promise<boolean> {
           return `another job of this checkout runs on ${where}`;
         chosen = config.hosts.find((h) => h.name === where);
       }
+      // Without the lock it only learns that the job could start.
+      if (!commit) return undefined;
       job = {
         ...job,
         state: "running",
@@ -376,7 +393,12 @@ async function takeSlot(): Promise<boolean> {
       };
       await writeJob(job);
       return undefined;
-    });
+    };
+    // The client writes the key after this process is up, so the first look may not list the job.
+    const seen = peekJobs();
+    const peeked = seen.some((j) => j.id === job.id) ? await decide(seen, false) : undefined;
+    const reason =
+      peeked === undefined ? await withLock(async () => decide(liveJobs(), true)) : peeked;
     if (reason === undefined) return true;
     if (!announced)
       say(
@@ -384,7 +406,7 @@ async function takeSlot(): Promise<boolean> {
       );
     announced = true;
     waited = true;
-    await sleep(TICK_MS);
+    await keys.next(TICK_MS);
     // The log has to show what kept a slot closed. Detail in brackets changes on every tick, so
     // it stays out of the key.
     const why = reason.replace(/ \([^)]*\)/g, "");

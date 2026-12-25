@@ -91,7 +91,7 @@ export async function submitJob(
   await ensureStore();
   // The lock stays held until the key is written, so an equal call that comes meanwhile follows.
   return withLock(async () => {
-    const existing = await keyedJob(key);
+    const existing = keyedJob(key);
     if (existing !== undefined) return { job: existing, followed: true };
     const job = await startSupervisor(spec);
     await setKey(key, job.id);
@@ -215,7 +215,7 @@ export async function listJobs(): Promise<Job[]> {
   // Hold the lock across both reads so a job cannot move between them.
   const jobs = await withLock(async () => [
     ...(await loggedSince(Date.now() / 1000 - RECENT_SECONDS, "all")),
-    ...(await liveJobs()),
+    ...liveJobs(),
   ]);
   return jobs.sort((a, b) => a.submittedAt - b.submittedAt);
 }

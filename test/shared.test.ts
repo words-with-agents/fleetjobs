@@ -26,6 +26,7 @@ import {
   jobDir,
   loggedSince,
   pruneJobs,
+  readJob,
   self,
   watched,
   withLock,
@@ -301,6 +302,31 @@ describe("queued jobs", () => {
     expect(stderr).toContain(`job ${id} is waiting`);
     expect(stderr).toContain(`fj wait ${id}`);
   }, 10_000);
+
+  it("starts a queued job as soon as the one before it ends, not at its next tick", async () => {
+    await config({ heavy: 1, idle: 0, light: 0, lightExtra: 0 });
+    const stop = join(dir, "stop");
+    const gaps: number[] = [];
+    for (let i = 0; i < 8; i++) {
+      await rm(stop, { force: true });
+      const options = { cwd: dir, lane: "heavy" } as const;
+      const holder = await submit(
+        ["sh", "-c", `while [ ! -e ${stop} ]; do sleep 0.02; done`],
+        options,
+      );
+      while ((await readJob(holder))?.state !== "running") await sleep(20);
+      const next = await submit(["sh", "-c", "exit 0", String(i)], options);
+      // Past its first look, so the next one is a tick away.
+      await sleep(700);
+      await writeFile(stop, "");
+      await wait(holder);
+      await wait(next);
+      gaps.push((await readJob(next))!.startedAt! - (await readJob(holder))!.endedAt!);
+    }
+    const mean = gaps.reduce((a, b) => a + b) / gaps.length;
+    // A job that sleeps to its tick starts about 250 ms after the slot frees.
+    expect(mean).toBeLessThan(0.1);
+  }, 30_000);
 
   it("leaves the queue with exit 75 when nobody waits for it, and not while someone does", async () => {
     process.env.FLEETJOBS_ABANDON = "1";
