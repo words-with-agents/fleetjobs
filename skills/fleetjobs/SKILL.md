@@ -24,7 +24,7 @@ Many agents share one machine. `fj` puts your command in a queue and runs it whe
    - `130`: the job was cancelled, or stopped with the session that started it (stderr says `was stopped from outside`). Run it again if you still need it.
    - `137`: the job may have been killed for memory or forcibly stopped after a local timeout. Check what fleetjobs reports; the code alone does not mean the job is in the night queue.
 
-4. Run `fj status` for the queue (live jobs first for agents), `fj status --json` for job records or `fj cancel <id>` to stop a job. A queued job prints why it waits and how many jobs of its lane rank before it now, and prints that again every 5 minutes with the reason and the count at that moment, so read the last such line, not the first. The count is the current priority, not a start order.
+4. Run `fj status` for the queue (for agents: this checkout's live jobs first; `--json` shows rows a long queue hides), `fj status --json` for job records or `fj cancel <id>` to stop a job. A queued job prints why it waits and how many jobs of its lane rank before it now, and prints that again every 5 minutes with the reason and the count at that moment, so read the last such line, not the first. The count is the current priority, not a start order.
 
    When the first line of `fj status` ends with `; slow: heavy has <n> queued, the oldest for <time>` (text output prints a warning that the lane is slow), a new job of that lane may wait as long as the oldest queued one: give your shell that much time, or use `fj submit` and `fj wait`.
 
