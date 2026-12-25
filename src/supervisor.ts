@@ -294,7 +294,7 @@ async function takeSlot(): Promise<boolean> {
     return true;
   }
   let saidAt: number | undefined;
-  /** The jobs of this lane the scheduler places before this one. */
+  /** The jobs of this lane the scheduler ranks before this one now; not the order they start in. */
   let ahead = 0;
   let warnedWaiter = false;
   let watchedAt = now();

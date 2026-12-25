@@ -9,7 +9,7 @@ Look up a `fleetjobs:` or `fj:` stderr message below to find its cause and fix.
 
 ## `fleetjobs: job <id> is waiting because <reason>`
 
-Printed when a job queues, and again every 5 minutes as `still waits after <time> because <reason>` with the reason at that moment. `behind <n> other <lane> jobs` counts the jobs of the lane that start before it. When jobs of the lane started in the last hour, the first line says how long they waited. Reattach with `fj wait <id>` or inspect with `fj status`.
+Printed when a job queues, and again every 5 minutes as `still waits after <time> because <reason>` with the reason at that moment. `behind <n> other <lane> jobs` counts the jobs of the lane that the scheduler ranks before it at that moment. It is no start order: a later job can start first when a place opens that the earlier ones cannot use, and the count rises when a job with more priority arrives. The first line adds how long the lane's jobs that started in the last hour waited, as the median over the jobs in the log, when that is a minute or more. Reattach with `fj wait <id>` or inspect with `fj status`.
 
 | Reason | Cause and fix |
 | --- | --- |
