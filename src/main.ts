@@ -11,13 +11,13 @@ import {
   type Out,
   type Renderer,
 } from "readerly";
-import { duration, limitText, notFound, refusal } from "./local.ts";
+import { duration, isServer, limitText, notFound, refusal } from "./local.ts";
 import { cancelJob, canOffload, follow, listJobs, submitJob } from "./jobs.ts";
 import { defaultLogFiles, readLogs } from "./log.ts";
 import { REPLAY_SCHEMA, replay, replayText } from "./replay.ts";
 import { decideNight, listNight, runNight, showNight } from "./night.ts";
 import type { Job } from "./schema.ts";
-import { storeDir } from "./store.ts";
+import { abandonAfter, storeDir } from "./store.ts";
 import { version } from "./version.ts";
 
 const usage = `fleetjobs: runs your agents' builds and tests on whichever machine finishes them first.
@@ -35,6 +35,10 @@ Usage:
 A job outlives the fleetjobs that started it: Ctrl-C cancels it, a killed fleetjobs leaves it
 running, and fj wait <id> picks it up again. Stdin is not passed to the job. A non-empty file
 redirected to stdin gets a warning; pipes are not checked.
+
+A queued job that nobody waits for leaves the queue with exit 75: after 10 minutes for fj <cmd>,
+after 60 for fj submit. Start fj wait <id> soon after fj submit and keep it running; a job that
+already runs is never dropped. FLEETJOBS_ABANDON sets the 10 minutes, in seconds.
 
 Options:
   --light          use the light lane
@@ -170,6 +174,12 @@ export async function main(argv: readonly string[]): Promise<number> {
         if (cmd.length === 0) throw usageError("fleetjobs submit needs a command.");
         const { job } = await submitJob(cmd, { lane });
         process.stdout.write(`${job.id}\n`);
+        // The rule that drops a queued job is easy to meet on a busy day, when the queue is longer
+        // than the time the job may wait alone.
+        if (job.state === "queued" && !isServer(job.argv))
+          process.stderr.write(
+            `fleetjobs: job ${job.id} is queued. Start \`fj wait ${job.id}\` within ${limitText(abandonAfter(job, process.env))}: while it is queued and nobody waits for it that long, it leaves the queue with exit 75. Once it runs it is never dropped.\n`,
+          );
         return 0;
       }
       case "wait":

@@ -49,6 +49,14 @@ fj submit --light sleep 2
 4af365f5cd
 ```
 
+While the job is queued, stderr also says how long it may wait without a waiter:
+
+```text [stderr]
+fleetjobs: job 4af365f5cd is queued. Start `fj wait 4af365f5cd` within 60m: while it is queued and nobody waits for it that long, it leaves the queue with exit 75. Once it runs it is never dropped.
+```
+
+A plain `fj <cmd>` whose shell gave up gets 10 minutes. [`FLEETJOBS_ABANDON`](/reference/environment) sets both.
+
 ## `fj wait`
 
 Streams output from start and exits with the job's code.

@@ -391,13 +391,18 @@ export async function watched(id: string): Promise<boolean> {
 }
 
 /**
- * Whether a queued job nobody has waited for in `idle` seconds is given up. A job from a blocking
+ * The seconds a queued job keeps its place with nobody waiting for it. A job from a blocking
  * `fj <cmd>` loses its client when the shell times out; one from `fj submit` is meant to be
  * picked up later, so it keeps its place six times as long. FLEETJOBS_ABANDON replaces the 10 minutes.
  */
-export function abandoned(job: Job, idle: number, env: NodeJS.ProcessEnv): boolean {
+export function abandonAfter(job: Pick<Job, "blocking">, env: NodeJS.ProcessEnv): number {
   const base = Number(env.FLEETJOBS_ABANDON ?? 600);
-  return idle >= (job.blocking === true ? base : base * 6);
+  return job.blocking === true ? base : base * 6;
+}
+
+/** Whether a queued job nobody has waited for in `idle` seconds is given up. */
+export function abandoned(job: Job, idle: number, env: NodeJS.ProcessEnv): boolean {
+  return idle >= abandonAfter(job, env);
 }
 
 const lastGood = new Map<string, unknown>();
