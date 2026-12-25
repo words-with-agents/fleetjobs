@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -100,12 +100,14 @@ it("shows live jobs before finished jobs can fill the agent report", async () =>
 });
 
 it("reports a lane whose oldest queued job has waited 15 minutes, not no problems", async () => {
-  const status = (): string =>
-    execFileSync(
-      process.execPath,
-      [join(import.meta.dirname, "../src/cli.ts"), "status", "--format", "agent"],
-      { encoding: "utf8" },
-    );
+  // The warning goes to stderr, the summary and the rows to stdout.
+  const status = (): string => {
+    const cli = join(import.meta.dirname, "../src/cli.ts");
+    const ran = spawnSync(process.execPath, [cli, "status", "--format", "agent"], {
+      encoding: "utf8",
+    });
+    return ran.stdout + ran.stderr;
+  };
   const job = await running();
   expect(status()).toContain("no problems");
   for (const [n, minutes] of [
