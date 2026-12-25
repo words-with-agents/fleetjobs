@@ -38,6 +38,8 @@ it("prints usage for --help", async () => {
     process.stdout.write = stdout;
   }
   expect(text).toContain("fj submit");
+  // The rule that drops a submitted job nobody waits for has to be where callers look first.
+  expect(text).toContain("leaves the queue with exit 75");
 });
 
 it("prints the version for --version alongside reader flags", async () => {
