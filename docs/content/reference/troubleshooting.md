@@ -9,7 +9,7 @@ Look up a `fleetjobs:` or `fj:` stderr message below to find its cause and fix.
 
 ## `fleetjobs: job <id> is waiting because <reason>`
 
-Printed once per wait with the first reason; reattach with `fj wait <id>` or inspect with `fj status`.
+Printed when a job queues, and again every 5 minutes as `still waits after <time> because <reason>` with the reason at that moment. `behind <n> other <lane> jobs` counts the jobs of the lane that start before it. When jobs of the lane started in the last hour, the first line says how long they waited. Reattach with `fj wait <id>` or inspect with `fj status`.
 
 | Reason | Cause and fix |
 | --- | --- |

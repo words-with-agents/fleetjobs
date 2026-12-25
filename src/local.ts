@@ -169,6 +169,18 @@ function recent(logged: Job[], match: (job: Job) => boolean): number | undefined
 }
 
 /**
+ * The median time the lane's jobs that started in the last hour spent in the queue, for the line a
+ * waiting job prints. Undefined when none started.
+ */
+export function recentWait(logged: Job[], lane: Job["lane"], now: number): number | undefined {
+  const waits = logged
+    .filter((j) => j.lane === lane && j.startedAt !== undefined && now - j.startedAt <= 3600)
+    .map((j) => j.startedAt! - j.submittedAt)
+    .sort((a, b) => a - b);
+  return waits[Math.floor((waits.length - 1) / 2)];
+}
+
+/**
  * Short jobs: the last runs here took 30 seconds or less. Long jobs: they took 15 minutes or
  * more. A command without history of its own takes that of the same command in the repository's
  * other worktrees, since most tasks run in a new worktree; without that, a long job takes that of

@@ -16,6 +16,7 @@ import {
   limitText,
   localState,
   readLocalConfig,
+  recentWait,
   runLocal,
   systemMachine,
   usageFrom,
@@ -57,6 +58,8 @@ import {
 } from "./trust.ts";
 
 const TICK_MS = 500;
+/** How often a queued job says again why it waits. */
+const WAIT_REPEAT_SECONDS = Number(process.env.FLEETJOBS_WAIT_REPEAT ?? 300);
 /** How long to reuse the log for fair-share usage. */
 const LOG_READ_SECONDS = 10;
 
@@ -151,7 +154,10 @@ async function usage(): Promise<QueueState["usage"]> {
   return usageFrom(jobs, now());
 }
 
-job = { ...job, ...classify(job, await readHistory()) };
+const history = await readHistory();
+job = { ...job, ...classify(job, history) };
+/** What the lane's jobs waited lately, read once: the first waiting line says it. */
+const usualWait = recentWait(history, job.lane, now());
 const remoteConfig = await readRemoteConfig(machine.configFile, warn);
 const remote = eligibility(job, remoteConfig);
 // The scheduler places a job on a host only while its record allows it.
@@ -287,7 +293,9 @@ async function takeSlot(): Promise<boolean> {
     await writeJob(job);
     return true;
   }
-  let announced = false;
+  let saidAt: number | undefined;
+  /** The jobs of this lane the scheduler places before this one. */
+  let ahead = 0;
   let warnedWaiter = false;
   let watchedAt = now();
   for (;;) {
@@ -338,8 +346,12 @@ async function takeSlot(): Promise<boolean> {
       };
       // The config is read on every tick, so a change of slot counts applies to the next one.
       const slots = await readLocalConfig(machine.configFile, warn);
-      let decision = schedule(state).find((d) => d.id === job.id);
+      const decisions = schedule(state);
+      const at = decisions.findIndex((d) => d.id === job.id);
+      let decision = decisions[at];
       if (decision === undefined) return "the scheduler skipped it";
+      const lanes = new Map(state.queued.map((j) => [j.id, j.lane]));
+      ahead = decisions.slice(0, at).filter((d) => lanes.get(d.id) === job.lane).length;
       if ("wait" in decision) return decision.wait;
       let closed: string | undefined;
       if (decision.start === "local") {
@@ -378,11 +390,19 @@ async function takeSlot(): Promise<boolean> {
       return undefined;
     });
     if (reason === undefined) return true;
-    if (!announced)
+    const behind =
+      ahead === 0 ? "" : `, behind ${ahead} other ${job.lane} job${ahead === 1 ? "" : "s"}`;
+    if (saidAt === undefined)
       say(
-        `job ${job.id} is waiting because ${reason}${stays === undefined ? "" : `, and it stays on this machine because ${stays}`}. If your shell gives up, \`fj wait ${job.id}\` picks it up again; \`fj status\` lists the queue.`,
+        `job ${job.id} is waiting because ${reason}${behind}${stays === undefined ? "" : `, and it stays on this machine because ${stays}`}.${usualWait === undefined || usualWait < 60 ? "" : ` The ${job.lane} jobs that started in the last hour waited about ${duration(usualWait)}.`} If your shell gives up, \`fj wait ${job.id}\` picks it up again; \`fj status\` lists the queue.`,
       );
-    announced = true;
+    // The reason and the place in the queue change while a job waits, and a caller who reads only
+    // the first line takes a slot's holder of an hour ago for the one that blocks it now.
+    else if (now() - saidAt >= WAIT_REPEAT_SECONDS)
+      say(
+        `job ${job.id} still waits after ${duration(now() - queuedAt)} because ${reason}${behind}.`,
+      );
+    if (saidAt === undefined || now() - saidAt >= WAIT_REPEAT_SECONDS) saidAt = now();
     waited = true;
     await sleep(TICK_MS);
     // The log has to show what kept a slot closed. Detail in brackets changes on every tick, so
