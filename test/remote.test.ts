@@ -941,8 +941,9 @@ describe("which jobs may leave", () => {
       "it names a service on this machine ([::1]:8080)",
     );
     // A proxy exception list and another machine's address name no service here.
-    expect(why(job({ env: { NO_PROXY: "localhost,127.0.0.1", API: "https://db.example:5432" } })))
-      .toBeUndefined();
+    expect(
+      why(job({ env: { NO_PROXY: "localhost,127.0.0.1", API: "https://db.example:5432" } })),
+    ).toBeUndefined();
   });
 
   it("keeps checkouts with secrets and commands that name /tmp here", async () => {
