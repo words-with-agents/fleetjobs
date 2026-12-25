@@ -154,13 +154,16 @@ function worktreeOf(cwd: string): string {
 function repoOf(worktree: string): string | undefined {
   const dotGit = join(worktree, ".git");
   try {
-    if (statSync(dotGit).isDirectory()) return realpathSync.native(dotGit);
+    const entry = statSync(dotGit);
+    if (entry.isDirectory()) return realpathSync.native(dotGit);
+    if (!entry.isFile()) return undefined;
     // A linked worktree's `.git` is a file that names its own folder, whose `commondir` names the shared one.
     const own = resolve(worktree, readFileSync(dotGit, "utf8").replace("gitdir: ", "").trim());
     const common = join(own, "commondir");
-    return realpathSync.native(
-      existsSync(common) ? resolve(own, readFileSync(common, "utf8").trim()) : own,
-    );
+    const metadata = statSync(common, { throwIfNoEntry: false });
+    if (!metadata) return realpathSync.native(own);
+    if (!metadata.isFile()) return undefined;
+    return realpathSync.native(resolve(own, readFileSync(common, "utf8").trim()));
   } catch {
     // No `.git`, or one whose repository is gone: the job runs without a sibling estimate.
     return undefined;

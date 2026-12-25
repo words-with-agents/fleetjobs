@@ -815,8 +815,11 @@ describe("the detached supervisor", () => {
     await writeFile(join(shared, "worktrees/linked/commondir"), "../..\n");
     await mkdir(join(dir, "linked/pkg"), { recursive: true });
     await writeFile(join(dir, "linked/.git"), `gitdir: ${shared}/worktrees/linked\n`);
+    // The temporary folder may itself be inside a checkout.
+    await mkdir(join(dir, "unlinked"));
+    await writeFile(join(dir, "unlinked/.git"), "gitdir: ../missing\n");
     const repos = [];
-    for (const cwd of ["main", "linked/pkg", "."]) {
+    for (const cwd of ["main", "linked/pkg", "unlinked"]) {
       const id = await submit(["true"], { cwd: join(dir, cwd) });
       await wait(id);
       repos.push((await status()).find((j) => j.id === id)?.repo);
