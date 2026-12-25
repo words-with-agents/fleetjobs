@@ -60,6 +60,7 @@ info The same command already runs or waits here as job 8cc19b0140; following it
 
 - **Shell timeouts.** Jobs outlive their client. Check `fj status` (live jobs first for agents) and resume with `fj wait <id>`.
 - **Night jobs.** Use `fj night show <id>` to inspect one job. `fj night run` takes no ID and starts all queued and accepted jobs.
+- **Slow lanes.** When the first line of `fj status` ends with `; slow: heavy has <n> queued, the oldest for <time>`, a new job of that lane may wait as long: give your shell that much time, or use `fj submit` and `fj wait`.
 - **Environment scope.** Local jobs get the caller's full environment outside the [night queue](/guide/night). A job on a host gets the host's environment plus the variables you set, without session variables such as `HOME` or `SSH_*` ([Runs on a host](/reference/host-runs#environment-variables)).
 
 ## Leave these decisions to fleetjobs

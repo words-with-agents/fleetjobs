@@ -84,6 +84,8 @@ Lists [jobs](/reference/job) oldest first or prints `No jobs.` Agent output puts
 fj status [--json]
 ```
 
+When the oldest queued job of a lane has waited 15 minutes or more, the summary counts a warning in place of `no problems`. Text output prints it: `The heavy lane is slow: <n> queued, the oldest for <time>, and <n> running. …`, with the advice to give the shell that much time or use `fj submit` and `fj wait`. Agent output leaves a warning's text out, so its first line ends with `; slow: heavy has <n> queued, the oldest for <time>`. A job back from a host counts from its return to the queue.
+
 ```sh
 fj status
 ```

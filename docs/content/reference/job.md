@@ -67,6 +67,7 @@ Only a job's supervisor writes its `job.json`; a record whose owner died frees i
 | `blocking` | `boolean?` | `true` when started by waiting `fj <cmd>` |
 | `state` | `"queued"` \| `"running"` \| `"done"` | Current state |
 | `submittedAt` | `number` | Submission time |
+| `requeuedAt` | `number?` | When the job went back to the queue after a run on a host; `fj status` counts its wait from here, the scheduler still from `submittedAt` |
 | `startedAt`, `endedAt` | `number?` | When the job took a slot and ended |
 | `commandStartedAt` | `number?` | When the active attempt started; absent during transfers and between attempts |
 | `where` | `string?` | `"local"` or host name |
