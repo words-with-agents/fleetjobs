@@ -275,6 +275,17 @@ describe("a run on a host", () => {
     expect(result.stderr).toContain("copied back 128 file(s)");
   });
 
+  it("keeps the result of a job that wrote a file over 2 GiB", async () => {
+    // A sparse file, and no copy back: rsync would write all of it to disk.
+    const result = await runOn(
+      ["sh", "-c", "truncate -s 2147483648 big"],
+      {},
+      { ...localTransport(hosts()), fetch: async () => ({ ok: true, files: 1 }) },
+    );
+    expect(result.stderr).not.toContain("ERR_FS_FILE_TOO_LARGE");
+    expect(result.exit).toBe(0);
+  });
+
   it("rejects a file that changed after the host recorded its checksum", async () => {
     const transport = localTransport(hosts());
     const result = await runOn(

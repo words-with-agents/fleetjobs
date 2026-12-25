@@ -18,6 +18,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  readSync,
   readlinkSync,
   rmdirSync,
   rmSync,
@@ -690,11 +691,23 @@ function outputs(mirror: string, since: bigint, before?: Outputs): Outputs {
  */
 function changedSince(mirror: string, before: Outputs, since: bigint): string {
   const lines: string[] = [];
+  // One buffer for every file: output can be gigabytes, and readFileSync refuses over 2 GiB.
+  const buffer = Buffer.alloc(256 * 1024);
   for (const [relPath, state] of outputs(mirror, since, before).entries) {
     if (before.entries.get(relPath) === state) continue;
     const path = join(mirror, relPath);
-    const content = lstatSync(path).isSymbolicLink() ? readlinkSync(path) : readFileSync(path);
-    lines.push(`${createHash("sha256").update(content).digest("hex")}  ${relPath}`);
+    const hash = createHash("sha256");
+    if (lstatSync(path).isSymbolicLink()) hash.update(readlinkSync(path));
+    else {
+      const file = openSync(path, "r");
+      try {
+        for (let n = readSync(file, buffer); n > 0; n = readSync(file, buffer))
+          hash.update(buffer.subarray(0, n));
+      } finally {
+        closeSync(file);
+      }
+    }
+    lines.push(`${hash.digest("hex")}  ${relPath}`);
   }
   return lines.map((line) => `${line}\0`).join("");
 }
