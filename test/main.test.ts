@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -38,6 +38,8 @@ it("prints usage for --help", async () => {
     process.stdout.write = stdout;
   }
   expect(text).toContain("fj submit");
+  // The rule that drops a submitted job nobody waits for has to be where callers look first.
+  expect(text).toContain("leaves the queue with exit 75");
 });
 
 it("prints the version for --version alongside reader flags", async () => {
@@ -204,36 +206,6 @@ describe("refused commands", () => {
     expect(refusal(["pnpm", "store", "status"], {})).toBeUndefined();
   });
 });
-
-it("says at submit how long the job may wait in the queue without a waiter", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "fleetjobs-"));
-  vi.stubEnv("FLEETJOBS_DIR", dir);
-  // No slot opens, so the job is still queued when submit returns.
-  vi.stubEnv("FLEETJOBS_CONFIG", join(dir, "config.json"));
-  await writeFile(
-    join(dir, "config.json"),
-    '{"local":{"heavy":0,"idle":0,"light":0,"lightExtra":0}}',
-  );
-  const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
-  const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
-  try {
-    expect(await main(["submit", "sh", "-c", "exit 0"])).toBe(0);
-    const id = String(stdout.mock.calls[0]![0]).trim();
-    expect(stderr.mock.calls.map(([chunk]) => String(chunk)).join("")).toContain(
-      `fleetjobs: job ${id} is queued. Start \`fj wait ${id}\` within 60m: while it is queued and nobody waits for it that long, it leaves the queue with exit 75.`,
-    );
-    stderr.mockClear();
-    expect(await main(["submit", "sh", "-c", "exit 0", "dev"])).toBe(0);
-    expect(stderr.mock.calls).toEqual([]);
-    await Promise.all((await status()).map((job) => cancel(job.id)));
-  } finally {
-    stdout.mockRestore();
-    stderr.mockRestore();
-    await settle(dir);
-    vi.unstubAllEnvs();
-    await rm(dir, { recursive: true, force: true });
-  }
-}, 15_000);
 
 describe("commands that do not exist", () => {
   it("refuses a missing light submission even with remote mode enabled", async () => {
