@@ -58,7 +58,8 @@ Only a job's supervisor writes its `job.json`; a record whose owner died frees i
 | `lane` | `"heavy"` \| `"light"` | Requested lane |
 | `class` | `"short" \| "normal" \| "long" \| "confirm" \| "sample"` | Heavy runs >= 900 s (or no history and limit `0` or > 1200 s) are `long` (no order change); light is `short` or `normal`; `confirm`/`sample` are host reruns |
 | `worktree` | `string` | Checkout path for fair-share usage |
-| `estimate` | `number?` | Median seconds of last five runs |
+| `repo` | `string?` | Git folder shared by the repository's worktrees; absent outside git |
+| `estimate` | `number?` | Median seconds of last five runs here, or of the same command in the repository's other worktrees |
 | `max` | `number` | Time limit in seconds (`0` none) |
 | `remote` | `"auto" \| "any" \| "never"` | Host placement mode |
 | `env` | `Record<string, string>?` | Caller variables forwarded to a host |

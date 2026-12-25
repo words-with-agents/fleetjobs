@@ -1,7 +1,7 @@
 // The client side: start a job's supervisor, follow a job's output, list and cancel jobs.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { closeSync, existsSync, openSync, realpathSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { mkdir, open, type FileHandle } from "node:fs/promises";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import type { Readable } from "node:stream";
@@ -70,6 +70,8 @@ export async function submitJob(
   const cwd = input.split(sep).includes("..") ? realpathSync.native(input) : resolve(input);
   const lane = options.lane ?? "heavy";
   const key = jobKey(cwd, argv);
+  const worktree = worktreeOf(cwd);
+  const repo = repoOf(worktree);
   const env = process.env;
   const spec: Omit<Job, "owner"> = {
     schema: JOB_SCHEMA,
@@ -77,7 +79,8 @@ export async function submitJob(
     key,
     ...placementOf(argv, cwd, lane, options.remote),
     class: "normal",
-    worktree: worktreeOf(cwd),
+    worktree,
+    ...(repo === undefined ? {} : { repo }),
     max:
       env.FLEETJOBS_MAX === undefined ? (lane === "light" ? 300 : 1200) : Number(env.FLEETJOBS_MAX),
     ...(options.blocking === true ? { blocking: true } : {}),
@@ -141,6 +144,26 @@ function worktreeOf(cwd: string): string {
   for (let dir = cwd; ; dir = dirname(dir)) {
     if (existsSync(join(dir, ".git"))) return dir;
     if (dir === dirname(dir)) return cwd;
+  }
+}
+
+/**
+ * The git folder every worktree of a checkout's repository shares, read from the files git keeps
+ * so that a submit starts no process; nothing outside git.
+ */
+function repoOf(worktree: string): string | undefined {
+  const dotGit = join(worktree, ".git");
+  try {
+    if (statSync(dotGit).isDirectory()) return realpathSync.native(dotGit);
+    // A linked worktree's `.git` is a file that names its own folder, whose `commondir` names the shared one.
+    const own = resolve(worktree, readFileSync(dotGit, "utf8").replace("gitdir: ", "").trim());
+    const common = join(own, "commondir");
+    return realpathSync.native(
+      existsSync(common) ? resolve(own, readFileSync(common, "utf8").trim()) : own,
+    );
+  } catch {
+    // No `.git`, or one whose repository is gone: the job runs without a sibling estimate.
+    return undefined;
   }
 }
 

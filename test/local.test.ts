@@ -1,4 +1,13 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -362,6 +371,27 @@ describe("the scheduler's inputs", () => {
       done({ attempts: [] }, 0),
     ];
     expect(classify(job(), logged)).toEqual({ class: "short", estimate: 3 });
+  });
+
+  it("takes the history of the same command in the repository's other worktrees", () => {
+    const next = job({ key: "new", repo: "/r/.git", worktree: "/w/b", cwd: "/w/b/pkg" });
+    const sibling = { key: "old", repo: "/r/.git", worktree: "/w/a", cwd: "/w/a/pkg" };
+    expect(classify(next, [done(sibling, 12)])).toEqual({ class: "short", estimate: 12 });
+    expect(classify(next, [done(sibling, 12), done({ key: "new" }, 60)])).toEqual({
+      class: "normal",
+      estimate: 60,
+    });
+    for (const other of [
+      { repo: "/other/.git" },
+      { repo: undefined },
+      { cwd: "/w/a" },
+      { argv: ["false"] },
+    ])
+      expect(classify(next, [done({ ...sibling, ...other }, 12)])).toEqual({ class: "normal" });
+    const { repo: _, ...outside } = next;
+    expect(classify(outside, [done({ ...sibling, repo: undefined }, 12)])).toEqual({
+      class: "normal",
+    });
   });
 
   it("keeps spaces inside arguments when matching a command's history", () => {
@@ -777,6 +807,21 @@ describe("the detached supervisor", () => {
     expect((await status()).find((j) => j.id === id)?.state).toBe("queued");
     await config({ heavy: 2 });
     expect(await wait(id)).toBe(6);
+  }, 15_000);
+
+  it("records the git folder a linked worktree shares with its repository", async () => {
+    const shared = join(dir, "main/.git");
+    await mkdir(join(shared, "worktrees/linked"), { recursive: true });
+    await writeFile(join(shared, "worktrees/linked/commondir"), "../..\n");
+    await mkdir(join(dir, "linked/pkg"), { recursive: true });
+    await writeFile(join(dir, "linked/.git"), `gitdir: ${shared}/worktrees/linked\n`);
+    const repos = [];
+    for (const cwd of ["main", "linked/pkg", "."]) {
+      const id = await submit(["true"], { cwd: join(dir, cwd) });
+      await wait(id);
+      repos.push((await status()).find((j) => j.id === id)?.repo);
+    }
+    expect(repos).toEqual([await realpath(shared), await realpath(shared), undefined]);
   }, 15_000);
 
   it("starts one job during a memory stall and holds the next until the stall ends", async () => {

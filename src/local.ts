@@ -5,7 +5,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { accessSync, constants as fsConstants, readFileSync, statSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { detectHost } from "whohosts";
 import { allHosts } from "whohosts/adapters";
@@ -170,11 +170,25 @@ function recent(logged: Job[], match: (job: Job) => boolean): number | undefined
 
 /**
  * Short jobs: the last runs here took 30 seconds or less. Long jobs: they took 15 minutes or
- * more; a command without history of its own takes that of the same first three words in this
- * directory, and with neither, a time limit above the default says the caller expects a long run.
+ * more. A command without history of its own takes that of the same command in the repository's
+ * other worktrees, since most tasks run in a new worktree; without that, a long job takes that of
+ * the same first three words in this directory, and with neither, a time limit above the default
+ * says the caller expects a long run.
  */
 export function classify(job: Job, logged: Job[]): Pick<Job, "class" | "estimate"> {
-  const estimate = recent(logged, (j) => j.key === job.key);
+  const below = relative(job.worktree, job.cwd);
+  const argv = JSON.stringify(job.argv);
+  const estimate =
+    recent(logged, (j) => j.key === job.key) ??
+    (job.repo === undefined
+      ? undefined
+      : recent(
+          logged,
+          (j) =>
+            j.repo === job.repo &&
+            relative(j.worktree, j.cwd) === below &&
+            JSON.stringify(j.argv) === argv,
+        ));
   if (estimate !== undefined && estimate <= 30) return { class: "short", estimate };
   if (job.lane !== "heavy")
     return { class: "normal", ...(estimate === undefined ? {} : { estimate }) };

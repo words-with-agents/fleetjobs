@@ -12,6 +12,8 @@ export interface Job {
   lane: "heavy" | "light";
   class: "short" | "normal" | "long" | "confirm" | "sample";
   worktree: string;
+  /** The git folder the worktrees of one repository share; absent outside git. */
+  repo?: string;
   estimate?: number;
   max: number;
   remote: "auto" | "any" | "never";
