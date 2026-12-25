@@ -294,6 +294,22 @@ describe("queued jobs", () => {
     expect(await wait(id)).toBe(0);
   }, 10_000);
 
+  it("hands the next chunk of output to a sink only after the previous one resolved", async () => {
+    let pending = 0;
+    let overlaps = 0;
+    let bytes = 0;
+    const slow = async (chunk: Uint8Array): Promise<void> => {
+      if (++pending > 1) overlaps++;
+      bytes += chunk.length;
+      await sleep(1);
+      pending--;
+    };
+    const id = await submit(["sh", "-c", "head -c 300000 /dev/zero"], { cwd: dir, lane: "light" });
+    expect(await wait(id, { output: { stdout: slow, stderr: slow } })).toBe(0);
+    expect(bytes).toBe(300_000);
+    expect(overlaps).toBe(0);
+  }, 10_000);
+
   it("names the job in the line it prints while it waits", async () => {
     const id = await submit(["sh", "-c", "exit 0"], { cwd: dir });
     await sleep(1500);

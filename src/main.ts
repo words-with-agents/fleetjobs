@@ -249,10 +249,18 @@ function stdinIsNonemptyFile(): boolean {
   }
 }
 
-const output = {
-  stdout: (chunk: Uint8Array) => process.stdout.write(chunk),
-  stderr: (chunk: Uint8Array) => process.stderr.write(chunk),
+// Resolves once a stream holding more than a megabyte can take more, so a slow reader of a pipe does not make
+// follow() hold the output in memory. Waiting after every write instead costs a fast reader about a third of its speed.
+// A plain listener, not events.once: a reader that closed the pipe still ends the client with EPIPE, as before.
+const MAX_BUFFERED = 1024 * 1024;
+const drained = (stream: NodeJS.WriteStream) => (chunk: Uint8Array) => {
+  stream.write(chunk);
+  return stream.writableLength > MAX_BUFFERED
+    ? new Promise<void>((resolve) => stream.once("drain", resolve))
+    : undefined;
 };
+
+const output = { stdout: drained(process.stdout), stderr: drained(process.stderr) };
 
 async function run(out: Out, cmd: string[], lane: Job["lane"]): Promise<number> {
   const { job, followed } = await submitJob(cmd, { lane, blocking: true });

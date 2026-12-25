@@ -107,10 +107,10 @@ export interface Mirror {
   install?: string[];
 }
 
-/** Where a running job's output goes. */
+/** Where a running job's output goes. A sink may return a promise: `wait` reads on once it resolves. Other return values are ignored. */
 export interface Sinks {
-  stdout: (chunk: Uint8Array) => void;
-  stderr: (chunk: Uint8Array) => void;
+  stdout: (chunk: Uint8Array) => unknown;
+  stderr: (chunk: Uint8Array) => unknown;
 }
 
 export interface Transport {

@@ -182,7 +182,8 @@ export async function follow(id: string, output?: Sinks): Promise<number> {
         const { bytesRead } = await file.read(buffer, 0, buffer.length, null);
         if (bytesRead === 0) break;
         // A copy, because a pipe write may still hold the chunk when the next read fills the buffer.
-        sink(Buffer.from(buffer.subarray(0, bytesRead)));
+        // Waiting for the sink keeps a slow reader from making the client hold the whole output.
+        await sink(Buffer.from(buffer.subarray(0, bytesRead)));
       }
   };
   const unwatch = await addWaiter(id);
