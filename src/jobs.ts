@@ -5,7 +5,6 @@ import { closeSync, existsSync, openSync, readFileSync, realpathSync, statSync }
 import { mkdir, open, type FileHandle } from "node:fs/promises";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import type { Readable } from "node:stream";
-import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { callerEnv, eligibility, readRemoteConfig } from "./remote.ts";
 import { JOB_SCHEMA, type Job, type Sinks } from "./schema.ts";
@@ -25,6 +24,7 @@ import {
   setKey,
   withLock,
 } from "./store.ts";
+import { watchDir } from "./watch.ts";
 
 export interface SubmitOptions {
   cwd?: string;
@@ -39,7 +39,10 @@ export interface WaitOptions {
   output?: Sinks;
 }
 
+/** The longest wait between two looks at a job; a change in its folder ends it sooner. */
 const FOLLOW_MS = 200;
+/** A job that prints without pause is read at most this often, which keeps the client's CPU low. */
+const FOLLOW_GAP_MS = 50;
 const RECENT_SECONDS = 600;
 
 // The supervisor sits next to this module: supervisor.ts beside the source, supervisor.mjs in dist.
@@ -186,6 +189,8 @@ export async function follow(id: string, output?: Sinks): Promise<number> {
       }
   };
   const unwatch = await addWaiter(id);
+  // Watching starts before the first read, so no change slips between a read and the wait.
+  const folder = watchDir(jobDir(id), FOLLOW_GAP_MS);
   try {
     if (output !== undefined) {
       for (const name of ["stdout", "stderr"] as const)
@@ -202,9 +207,11 @@ export async function follow(id: string, output?: Sinks): Promise<number> {
           `Job ${id} lost its supervisor (pid ${job.owner.pid}) before it ended, so it has no exit code.`,
         );
       }
-      await sleep(FOLLOW_MS);
+      // A dead supervisor sends no event, so the wait is still bounded.
+      await folder.next(FOLLOW_MS);
     }
   } finally {
+    folder.close();
     await Promise.all([unwatch(), ...streams.map(({ file }) => file.close())]);
   }
 }
