@@ -309,6 +309,37 @@ it("says how long a queued job waited, and how much of its limit a job that time
   }
 }, 20_000);
 
+it("says again why a queued job waits, with the jobs of its lane ahead of it", async () => {
+  const home = join(dir, "home");
+  await mkdir(join(home, ".config/fleetjobs"), { recursive: true });
+  await writeFile(
+    join(home, ".config/fleetjobs/config.json"),
+    JSON.stringify({ local: { heavy: 0, idle: 0 } }),
+  );
+  const previousHome = process.env.HOME;
+  Object.assign(process.env, { HOME: home, FLEETJOBS_NO_SCOPE: "1", FLEETJOBS_WAIT_REPEAT: "1" });
+  try {
+    const first = await submit(["sh", "-c", "exit 0"], { cwd: dir, lane: "heavy" });
+    const stderr = (id: string): Promise<string> =>
+      readFile(join(jobDir(id), "stderr"), "utf8").catch(() => "");
+    await until(async () => (await stderr(first)).includes("is waiting because"));
+    const second = await submit(["sh", "-c", "exit 1"], { cwd: dir, lane: "heavy" });
+    await until(async () => (await stderr(second)).includes("still waits after"));
+    expect(await stderr(second)).toMatch(
+      /is waiting because the local slots are full, behind 1 other heavy job\./,
+    );
+    expect(await stderr(second)).toMatch(
+      /still waits after \d+s because the local slots are full, behind 1 other heavy job\./,
+    );
+    expect(await stderr(first)).not.toContain("behind");
+  } finally {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    delete process.env.FLEETJOBS_NO_SCOPE;
+    delete process.env.FLEETJOBS_WAIT_REPEAT;
+  }
+}, 20_000);
+
 it("records in the job log how long the job waited for each reason", async () => {
   const home = join(dir, "home");
   const config = join(home, ".config/fleetjobs/config.json");
