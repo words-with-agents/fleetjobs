@@ -497,16 +497,19 @@ async function run(a: RunArgs): Promise<number> {
   mkdirSync(join(tmp, "node_modules"), { recursive: true });
   const workers = String(Math.max(1, Math.floor(availableParallelism() / 2)));
   const path = `${homedir()}/.local/bin:${homedir()}/.npm-global/bin:/usr/local/bin:${process.env.PATH}`;
-  // The mirror has no .git, and each tool words that failure its own way. This git stands first
-  // on PATH and leaves a mark when a git command fails, so such a job runs again at the caller's.
-  const gitFailed = join(tmp, "git-failed");
+  // The mirror has no .git, and each tool words that failure its own way; a docker daemon mounts
+  // the folders of the machine it runs on, which on a host inside a container is not this one, so
+  // a bind mount of the mirror is empty there. These two stand first on PATH and leave a mark when
+  // the command fails, so such a job runs again at the caller's.
+  const toolFailed = join(tmp, "tool-failed");
   const quote = (word: string): string => `'${word.replaceAll("'", `'\\''`)}'`;
   mkdirSync(join(tmp, "bin"));
-  writeFileSync(
-    join(tmp, "bin", "git"),
-    `#!/bin/sh\nPATH=${quote(path)} git "$@"\nstatus=$?\n[ "$status" -eq 0 ] || : > ${quote(gitFailed)}\nexit "$status"\n`,
-    { mode: 0o755 },
-  );
+  for (const tool of ["git", "docker"])
+    writeFileSync(
+      join(tmp, "bin", tool),
+      `#!/bin/sh\nPATH=${quote(path)} ${tool} "$@"\nstatus=$?\n[ "$status" -eq 0 ] || : > ${quote(toolFailed)}\nexit "$status"\n`,
+      { mode: 0o755 },
+    );
   const env = {
     ...process.env,
     ...a.env,
@@ -584,9 +587,9 @@ async function run(a: RunArgs): Promise<number> {
   process.stdin.off("end", stop).destroy();
 
   writeFileSync(join(mirror, ".fleetjobs-changed"), changedSince(mirror, before, started));
-  if (code !== 0 && (existsSync(gitFailed) || ENVIRONMENT_ERROR.test(tail.slice(-TAIL_LENGTH)))) {
+  if (code !== 0 && (existsSync(toolFailed) || ENVIRONMENT_ERROR.test(tail.slice(-TAIL_LENGTH)))) {
     process.stderr.write(
-      `fleetjobs: the job needs git metadata, local /tmp files, a browser or a program that ${name} lacks; running it locally instead\n`,
+      `fleetjobs: the job needs git metadata, docker, local /tmp files, a browser or a program that ${name} lacks; running it locally instead\n`,
     );
     return 206;
   }

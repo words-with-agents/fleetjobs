@@ -134,6 +134,24 @@ export function localState(proc: string): QueueState["local"] {
   };
 }
 
+/**
+ * What slowed the machine's tasks in the last five minutes, for the line a job stopped at its
+ * time limit prints: on a busy machine a build that is only slow reaches the limit too. The
+ * window can be longer than the job ran, so the line reports the pressure and does not say that
+ * the job met it. Undefined on a quiet machine.
+ */
+function busyText(proc: string): string | undefined {
+  const cpu = readPressure(proc, "cpu", "some", "avg300") ?? 0;
+  const memory = readPressure(proc, "memory", "full", "avg300") ?? 0;
+  const io = readPressure(proc, "io", "full", "avg300") ?? 0;
+  const parts = [
+    ...(cpu >= 50 ? [`tasks waited for a CPU ${cpu}% of the time`] : []),
+    ...(memory >= 10 ? [`everything stalled for memory ${memory}%`] : []),
+    ...(io >= 25 ? [`everything stalled for disk ${io}%`] : []),
+  ];
+  return parts.length === 0 ? undefined : `in the last 5 minutes ${parts.join(", ")}`;
+}
+
 const slotLane = (job: Job): Job["lane"] | undefined =>
   job.slot === undefined ? undefined : job.slot.startsWith("light") ? "light" : "heavy";
 
@@ -169,6 +187,18 @@ function recent(logged: Job[], match: (job: Job) => boolean): number | undefined
   }
   times.sort((a, b) => a - b);
   return times.length === 0 ? undefined : times[Math.floor((times.length - 1) / 2)];
+}
+
+/**
+ * The median time the lane's jobs that started in the last hour spent in the queue, for the line a
+ * waiting job prints. Undefined when none started.
+ */
+export function recentWait(logged: Job[], lane: Job["lane"], now: number): number | undefined {
+  const waits = logged
+    .filter((j) => j.lane === lane && j.startedAt !== undefined && now - j.startedAt <= 3600)
+    .map((j) => j.startedAt! - j.submittedAt)
+    .sort((a, b) => a - b);
+  return waits[Math.floor((waits.length - 1) / 2)];
 }
 
 /**
@@ -615,10 +645,16 @@ export function runLocal(
               ? "the retry passed."
               : `the retry exited ${exit}, and nothing reports a memory kill this time, so that is the job's result.`,
           );
-        if (result.timedOut)
+        if (result.timedOut) {
+          const busy = busyText(machine.proc);
           say(
-            `stopped after ${duration(job.max)} because FLEETJOBS_MAX is ${job.max}s. If it needs longer, rerun with a higher FLEETJOBS_MAX; if it hung, find out why.`,
+            `stopped after ${duration(job.max)} because FLEETJOBS_MAX is ${job.max}s. ${
+              busy === undefined
+                ? "If it needs longer, rerun with a higher FLEETJOBS_MAX; if it hung, find out why."
+                : `This machine showed pressure lately (${busy}), so the job may only have been slow: rerun it with FLEETJOBS_MAX=${job.max * 2}. If it stops again at a quieter time, find out why it hangs.`
+            }`,
           );
+        }
         break;
       }
       exit = OOM_EXIT;

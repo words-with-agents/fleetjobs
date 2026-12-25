@@ -647,6 +647,20 @@ exit 24
     expect(result.attempt).toMatchObject({ where: "h1", why: "environment" });
   });
 
+  it("asks for a local run when a docker command of the job failed", async () => {
+    // A host's docker daemon may mount another machine's folders, so the job's files are not there.
+    const bin = join(hosts(), "h1", ".local/bin");
+    await mkdir(bin, { recursive: true });
+    await writeFile(
+      join(bin, "docker"),
+      "#!/bin/sh\necho 'a.sh: openBinaryFile: does not exist (No such file or directory)'\nexit 1\n",
+      { mode: 0o755 },
+    );
+    const result = await runOn(["sh", "-c", 'docker run --rm -v "$PWD:/mnt" lint a.sh']);
+    expect(result.rerun).toBe("environment");
+    expect(result.attempt).toMatchObject({ where: "h1", why: "environment" });
+  });
+
   it("keeps the exit code of a job that failed after its git commands worked", async () => {
     const result = await runOn(["sh", "-c", "git --version >/dev/null && exit 3"]);
     expect(result.exit).toBe(3);
