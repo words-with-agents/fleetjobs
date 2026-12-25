@@ -18,7 +18,7 @@ Paste this block into your project's `AGENTS.md`:
 ```md [AGENTS.md]
 ## Builds and tests
 
-Run builds, tests, typechecks and lint through `fj <cmd>`, for example `fj pnpm test`. Use `fj --light <cmd>` for quick commands. Put fleetjobs flags before `<cmd>` and the command's flags after it. `fj` returns the command's exit code. If your shell may time out, run `fj submit <cmd>`, then `fj wait <id>`. Inspect the queue with `fj status --json` and stop a job with `fj cancel <id>`. Do not run the same command twice at once.
+Run builds, tests, typechecks and lint through `fj <cmd>`, for example `fj pnpm test`. Use `fj --light <cmd>` for quick commands. Put fleetjobs flags before `<cmd>` and the command's flags after it. `fj` returns the command's exit code. If your shell may time out, run `fj submit <cmd>`, then `fj wait <id>` soon after: a queued job nobody waits for leaves the queue with exit 75 after 60 minutes. Inspect the queue with `fj status --json` and stop a job with `fj cancel <id>`. Do not run the same command twice at once.
 
 `fj` is fleetjobs, not Forgejo's CLI. Commands such as `fj version`, `fj auth` and `fj help` do not invoke Forgejo.
 ```

@@ -49,6 +49,8 @@ fj submit --light sleep 2
 4af365f5cd
 ```
 
+Start `fj wait <id>` soon after. A queued job that nobody waits for leaves the queue with exit `75` after 60 minutes; a plain `fj <cmd>` whose shell gave up gets 10. A job that already runs is never dropped. [`FLEETJOBS_ABANDON`](/reference/environment) sets both.
+
 ## `fj wait`
 
 Streams output from start and exits with the job's code.

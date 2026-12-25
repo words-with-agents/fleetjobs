@@ -11,7 +11,7 @@ Many agents share one machine. `fj` puts your command in a queue and runs it whe
 
 1. Run the command as `fj <cmd>`, for example `fj pnpm test` or `fj pnpm build`. Output streams as the job runs. Put fleetjobs flags before the command. In `fj pnpm test --json`, `--json` goes to `pnpm`. Add `--light` for a quick command such as lint or a single test file: `fj --light pnpm lint`.
 2. If your shell may give up before the job ends, queue it and come back:
-   - `fj submit <cmd>` prints a job id and returns at once.
+   - `fj submit <cmd>` prints a job id and returns at once. Start `fj wait <id>` soon after, in a background shell if the queue is long: a queued job that nobody waits for leaves the queue with exit `75` after 60 minutes (10 for a plain `fj <cmd>` whose shell gave up). A job that already runs is never dropped.
    - `fj wait <id>` waits and returns the exit code. Run it again if it was interrupted: the job keeps running without it.
 3. Read the exit code and fleetjobs' messages on stderr. `0` means the call succeeded. A nonzero code can come from the command or from fleetjobs, even when it matches one of these fleetjobs outcomes:
    - `1`: a fleetjobs call failed, for example `fj wait` with an unknown job ID. Read the diagnostic.
