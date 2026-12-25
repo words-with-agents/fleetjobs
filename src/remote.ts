@@ -3,12 +3,12 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Host, Job, Mirror, QueueState, Sinks, Transport } from "./schema.ts";
 import { allHosts } from "whohosts/adapters";
-import { readConfig } from "./store.ts";
+import { readConfig, writeAtomic } from "./store.ts";
 import { localTransport, probeAnswer, sshTransport } from "./transport.ts";
 
 export interface RemoteConfig {
@@ -326,12 +326,6 @@ const SYNC_SECONDS = 10;
 
 const probeFile = (store: string, name: string): string => join(store, "hosts", `${name}.json`);
 const syncFile = (store: string, name: string): string => join(store, "hosts", `${name}.sync`);
-
-async function writeAtomic(file: string, text: string): Promise<void> {
-  const tmp = `${file}.${process.pid}`;
-  await writeFile(tmp, text);
-  await rename(tmp, file);
-}
 
 /** A probe file, or undefined when it is unreadable or has another shape. */
 function parseProbe(text: string): Probe | undefined {

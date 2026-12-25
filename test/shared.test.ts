@@ -22,10 +22,12 @@ import type { Job } from "../src/schema.ts";
 import {
   abandoned,
   addWaiter,
+  checkSlot,
   ensureStore,
   jobDir,
   loggedSince,
   pruneJobs,
+  readIfPresent,
   self,
   watched,
   withLock,
@@ -208,6 +210,14 @@ exec "$@"
 });
 
 describe("the queue lock", () => {
+  it("checks the queue when a shared wait has a nonnumeric timestamp", async () => {
+    await ensureStore();
+    const local = job({ remote: "never", state: "queued" });
+    const snapshot = { now: String(Date.now()), waits: { [local.id]: "busy" } };
+    await writeFile(join(dir, "store/queue.waits"), JSON.stringify(snapshot));
+    expect(await checkSlot(local, 10_000, async () => undefined)).toBeUndefined();
+  });
+
   it("lets one of many waiters take it from a dead holder", async () => {
     await ensureStore();
     // A pid above the kernel's maximum names no process.
@@ -322,6 +332,25 @@ describe("queued jobs", () => {
     expect(stderr).toContain(`job ${id} is waiting`);
     expect(stderr).toContain(`fj wait ${id}`);
   }, 10_000);
+
+  it("shares local wait reasons and drops them when a job leaves", async () => {
+    const ids = [];
+    for (let i = 0; i < 5; i++)
+      ids.push(await submit(["true", String(i)], { cwd: dir, remote: "never" }));
+    const last = ids.at(-1)!;
+    const file = join(dir, "store/queue.waits");
+    await expect.poll(() => readIfPresent(file), { timeout: 5000 }).toContain(last);
+
+    const local = job({ id: last, remote: "never", state: "queued" });
+    const check = async () => undefined;
+    expect(await checkSlot(local, 10_000, check)).toEqual(expect.any(String));
+    expect(await checkSlot(local, 0, check)).toBeUndefined();
+    expect(await checkSlot({ ...local, remote: "auto" }, 10_000, check)).toBeUndefined();
+    expect(await checkSlot({ ...local, id: "new" }, 10_000, check)).toBeUndefined();
+
+    await Promise.all(ids.map((id) => cancel(id)));
+    expect(await withLock(() => readIfPresent(file))).toBeUndefined();
+  }, 20_000);
 
   it("leaves the queue with exit 75 when nobody waits for it, and not while someone does", async () => {
     process.env.FLEETJOBS_ABANDON = "1";
