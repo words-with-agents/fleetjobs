@@ -210,7 +210,10 @@ it("says at submit how long the job may wait in the queue without a waiter", asy
   vi.stubEnv("FLEETJOBS_DIR", dir);
   // No slot opens, so the job is still queued when submit returns.
   vi.stubEnv("FLEETJOBS_CONFIG", join(dir, "config.json"));
-  await writeFile(join(dir, "config.json"), '{"local":{"heavy":0,"idle":0,"light":0,"lightExtra":0}}');
+  await writeFile(
+    join(dir, "config.json"),
+    '{"local":{"heavy":0,"idle":0,"light":0,"lightExtra":0}}',
+  );
   const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
   const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
   try {
