@@ -300,10 +300,7 @@ function showStatus(out: Out, jobs: Job[]): number {
   for (const lane of ["heavy", "light"] as const) {
     const queued = live.filter((job) => job.lane === lane && job.state === "queued");
     // A job back from a host has stood in this queue since then, not since it was submitted.
-    const oldest = Math.max(
-      0,
-      ...queued.map((job) => now - (job.requeuedAt ?? job.submittedAt)),
-    );
+    const oldest = Math.max(0, ...queued.map((job) => now - (job.requeuedAt ?? job.submittedAt)));
     if (oldest < SLOW_LANE_SECONDS) continue;
     const running = live.filter((job) => job.lane === lane && job.state === "running").length;
     slow.push(`${lane} has ${queued.length} queued, the oldest for ${duration(oldest)}`);
