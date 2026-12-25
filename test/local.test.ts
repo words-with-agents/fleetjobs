@@ -685,7 +685,7 @@ describe("a job killed for memory", () => {
     expect(lines.join("\n")).toContain("the retry passed.");
   });
 
-
+  it("says how a retry ended that failed without a memory kill", async () => {
     const m = await fakeMachine(dir, {}, { FLEETJOBS_OOM_WAIT: "5" });
     await state(m, "Result", "oom-kill\n");
     const lines: string[] = [];
