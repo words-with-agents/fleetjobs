@@ -11,7 +11,7 @@ Many agents share one machine. `fj` puts your command in a queue and runs it whe
 
 1. Run the command as `fj <cmd>`, for example `fj pnpm test` or `fj pnpm build`. Output streams as the job runs. Put fleetjobs flags before the command. In `fj pnpm test --json`, `--json` goes to `pnpm`. Add `--light` for a quick command such as lint or a single test file: `fj --light pnpm lint`.
 2. If your shell may give up before the job ends, queue it and come back:
-   - `fj submit <cmd>` prints a job id and returns at once.
+   - `fj submit <cmd>` prints a job id and returns at once. Start `fj wait <id>` soon after, in a background shell if the queue is long: a queued job that nobody waits for leaves the queue with exit `75` after 60 minutes (10 for a plain `fj <cmd>` whose shell gave up). A job that already runs is never dropped.
    - `fj wait <id>` waits and returns the exit code. Run it again if it was interrupted: the job keeps running without it.
 3. Read the exit code and fleetjobs' messages on stderr. `0` means the call succeeded. A nonzero code can come from the command or from fleetjobs, even when it matches one of these fleetjobs outcomes:
    - `1`: a fleetjobs call failed, for example `fj wait` with an unknown job ID. Read the diagnostic.
@@ -19,12 +19,14 @@ Many agents share one machine. `fj` puts your command in a queue and runs it whe
    - `64`: fleetjobs refuses the command, such as `pnpm store prune` without `FLEETJOBS_MAINTENANCE` set.
    - `74`: the command passed on a host, but its files did not come back intact. Check the copy-back diagnostic.
    - `75`: the job was dropped because nobody waited for it in time. Run it again.
-   - `124`: the job passed its time limit. Find out why it hangs before you raise `FLEETJOBS_MAX`.
+   - `124`: the job passed its time limit. If fleetjobs says `This machine showed pressure lately`, with the stalls of the last 5 minutes, the job may only have been slow: rerun it with the `FLEETJOBS_MAX` that line gives. Otherwise find out why it hangs before you raise `FLEETJOBS_MAX`.
    - `127`: the command was not found. Check its name and `PATH`.
    - `130`: the job was cancelled, or stopped with the session that started it (stderr says `was stopped from outside`). Run it again if you still need it.
    - `137`: the job may have been killed for memory or forcibly stopped after a local timeout. Check what fleetjobs reports; the code alone does not mean the job is in the night queue.
 
-4. Run `fj status` for the queue (live jobs first for agents), `fj status --json` for job records or `fj cancel <id>` to stop a job. When its first line ends with `; slow: heavy has <n> queued, the oldest for <time>` (text output prints a warning that the lane is slow), a new job of that lane may wait as long as the oldest queued one: give your shell that much time, or use `fj submit` and `fj wait`.
+4. Run `fj status` for the queue (live jobs first for agents), `fj status --json` for job records or `fj cancel <id>` to stop a job. A queued job prints why it waits and how many jobs of its lane rank before it now, and prints that again every 5 minutes with the reason and the count at that moment, so read the last such line, not the first. The count is the current priority, not a start order.
+
+   When the first line of `fj status` ends with `; slow: heavy has <n> queued, the oldest for <time>` (text output prints a warning that the lane is slow), a new job of that lane may wait as long as the oldest queued one: give your shell that much time, or use `fj submit` and `fj wait`.
 
 With `--json` or `--format jsonl`, read the error from stderr when you omit the command or `fj` refuses it or cannot find it. See the [CLI reference](https://fleetjobs.wordswithagents.com/reference/cli#exit-codes) for exit codes.
 

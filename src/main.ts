@@ -36,6 +36,10 @@ A job outlives the fleetjobs that started it: Ctrl-C cancels it, a killed fleetj
 running, and fj wait <id> picks it up again. Stdin is not passed to the job. A non-empty file
 redirected to stdin gets a warning; pipes are not checked.
 
+A queued job that nobody waits for leaves the queue with exit 75: after 10 minutes for fj <cmd>,
+after 60 for fj submit. Start fj wait <id> soon after fj submit and keep it running; a job that
+already runs is never dropped. FLEETJOBS_ABANDON sets the 10 minutes, in seconds.
+
 Options:
   --light          use the light lane
   --format <fmt>   choose text, agent, json or jsonl
