@@ -23,6 +23,8 @@ export interface Machine {
   cgroup: string;
   systemdRun: string;
   systemctl: string;
+  /** Prints systemd-oomd's state, with the default limit of oomd.conf. */
+  oomctl: string;
   /** Raises the job's chance of being the kernel's OOM victim; absent when the machine has none. */
   choom: string | undefined;
   configFile: string;
@@ -42,6 +44,7 @@ export function systemMachine(storeDir: string): Machine {
     cgroup: "/sys/fs/cgroup",
     systemdRun: "systemd-run",
     systemctl: "systemctl",
+    oomctl: "oomctl",
     choom: onPath("choom", process.env.PATH ?? ""),
     configFile: configFile(),
     storeDir,
@@ -482,10 +485,19 @@ function oomdWouldKill(machine: Machine, slice: string): boolean {
       env: runtimeEnv(machine),
     }).stdout.trim();
   if (show("ManagedOOMMemoryPressure") !== "kill") return false;
-  // systemd gives the limit as a share of 2^32; 0 leaves it to oomd.conf, which this does not read.
-  const limit = (Number(show("ManagedOOMMemoryPressureLimit")) / 2 ** 32) * 100;
   const group = show("ControlGroup");
-  if (group === "" || !(limit > 0)) return false;
+  const own = show("ManagedOOMMemoryPressureLimit");
+  // An empty answer is a lookup that failed, and then nothing is known about the limit.
+  if (group === "" || own === "") return false;
+  // systemd gives the unit's limit as a share of 2^32. 0 is its default and means the limit of
+  // oomd.conf, which only systemd-oomd reports once its drop-in files are applied.
+  const fromDaemon = (): number => {
+    const told = spawnSync(machine.oomctl, { encoding: "utf8", env: runtimeEnv(machine) });
+    return Number(/^Default Memory Pressure Limit: ([\d.]+)%/m.exec(told.stdout ?? "")?.[1]);
+  };
+  const limit = Number(own) > 0 ? (Number(own) / 2 ** 32) * 100 : fromDaemon();
+  // Without a known limit there is nothing to wait for: a guessed default could hold a retry back.
+  if (!(limit > 0)) return false;
   const pressure = cgroupFile(join(machine.cgroup, group), "memory.pressure") ?? "";
   return Number(/^full .*avg10=([\d.]+)/m.exec(pressure)?.[1]) >= limit;
 }
