@@ -522,12 +522,12 @@ describe("the time limit", () => {
     expect(lines.join("\n")).toContain("because FLEETJOBS_MAX is 0.2s");
   });
 
-  it("says that the machine was busy when a job reaches its limit under pressure", async () => {
+  it("names the recent pressure when a job reaches its limit on a busy machine", async () => {
     const m = await fakeMachine(dir, {}, { FLEETJOBS_NO_SCOPE: "1" });
     const quiet: string[] = [];
     await run(m, { argv: ["sleep", "30"], max: 0.2 }, quiet).done;
     expect(quiet.join("\n")).toContain("if it hung, find out why.");
-    expect(quiet.join("\n")).not.toContain("busy");
+    expect(quiet.join("\n")).not.toContain("pressure");
     await writeFile(
       join(m.proc, "pressure/cpu"),
       "some avg10=12.00 avg60=80.00 avg300=93.41 total=0\n",
@@ -539,7 +539,7 @@ describe("the time limit", () => {
     const lines: string[] = [];
     expect((await run(m, { argv: ["sleep", "30"], max: 0.2 }, lines).done).exit).toBe(124);
     expect(lines.join("\n")).toContain(
-      "This machine was busy while it ran (in the last 5 minutes tasks waited for a CPU 93% of the time, everything stalled for memory 12%), so the job may only have been slow: rerun it with FLEETJOBS_MAX=0.4.",
+      "This machine showed pressure lately (in the last 5 minutes tasks waited for a CPU 93% of the time, everything stalled for memory 12%), so the job may only have been slow: rerun it with FLEETJOBS_MAX=0.4.",
     );
   });
 

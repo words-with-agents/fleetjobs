@@ -132,8 +132,10 @@ export function localState(proc: string): QueueState["local"] {
 }
 
 /**
- * What slowed the jobs of the last five minutes, for the line a job stopped at its time limit
- * prints: on a busy machine a build that is only slow reaches the limit too. Undefined on a quiet one.
+ * What slowed the machine's tasks in the last five minutes, for the line a job stopped at its
+ * time limit prints: on a busy machine a build that is only slow reaches the limit too. The
+ * window can be longer than the job ran, so the line reports the pressure and does not say that
+ * the job met it. Undefined on a quiet machine.
  */
 function busyText(proc: string): string | undefined {
   const cpu = readPressure(proc, "cpu", "some", "avg300") ?? 0;
@@ -598,7 +600,7 @@ export function runLocal(
             `stopped after ${duration(job.max)} because FLEETJOBS_MAX is ${job.max}s. ${
               busy === undefined
                 ? "If it needs longer, rerun with a higher FLEETJOBS_MAX; if it hung, find out why."
-                : `This machine was busy while it ran (${busy}), so the job may only have been slow: rerun it with FLEETJOBS_MAX=${job.max * 2}. If it stops again at a quieter time, find out why it hangs.`
+                : `This machine showed pressure lately (${busy}), so the job may only have been slow: rerun it with FLEETJOBS_MAX=${job.max * 2}. If it stops again at a quieter time, find out why it hangs.`
             }`,
           );
         }

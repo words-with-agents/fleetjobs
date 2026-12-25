@@ -152,7 +152,7 @@ Wait per day in seconds, logged / simulated:
 | `64` | Refused `store prune` command without `FLEETJOBS_MAINTENANCE` | Skip pruning, or set `FLEETJOBS_MAINTENANCE` |
 | `74` | Command exited `0` on a host, but copy-back or SHA-256 check failed | Check stderr and rerun |
 | `75` | Queued job abandoned after `FLEETJOBS_ABANDON` without a waiter | Run it again |
-| `124` | Exceeded `FLEETJOBS_MAX` | Fix a hang, or raise `FLEETJOBS_MAX` when stderr says `This machine was busy while it ran` |
+| `124` | Exceeded `FLEETJOBS_MAX` | Fix a hang, or raise `FLEETJOBS_MAX` when stderr says `This machine showed pressure lately` |
 | `126` | Command exists locally but failed to spawn | Check permissions and interpreter |
 | `127` | Command not found | Check command name and `PATH` |
 | `130` | Job cancelled, or its supervisor got `TERM` because the session that started it ended (stderr says `was stopped from outside`) | Run it again if stopped from outside |
