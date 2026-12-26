@@ -1111,10 +1111,15 @@ describe("the supervisor with hosts", () => {
     expect(await wait(failing)).toBe(5);
   }, 20_000);
 
-  it.each(["run", "submit"])(
-    "accepts a host-only build in auto mode (%s)",
-    async (mode) => {
-      await fastHost({ heavy: 0, idle: 0 });
+  it.each([
+    ["run", "heavy"],
+    ["submit", "heavy"],
+    ["run", "light"],
+    ["submit", "light"],
+  ])(
+    "accepts a host-only build in auto mode (%s, %s)",
+    async (mode, lane) => {
+      await fastHost({ heavy: 0, idle: 0, light: 0, lightExtra: 0 });
       await writeFile(join(repo(), "pnpm-lock.yaml"), "");
       const bin = join(hosts(), "h1", ".local/bin");
       await mkdir(bin, { recursive: true });
@@ -1146,7 +1151,12 @@ describe("the supervisor with hosts", () => {
           child.on("error", reject);
           child.on("close", (code) => resolve({ code, stdout, stderr }));
         });
-      const result = await fj(...(mode === "run" ? [] : ["submit"]), "fj-test-host-only", "build");
+      const result = await fj(
+        ...(mode === "run" ? [] : ["submit"]),
+        ...(lane === "light" ? ["--light"] : []),
+        "fj-test-host-only",
+        "build",
+      );
       if (mode === "submit") {
         expect(result.code, result.stderr).toBe(0);
         expect(result.stdout).toMatch(/^[0-9a-f]{10}\n$/);
@@ -1154,6 +1164,7 @@ describe("the supervisor with hosts", () => {
       const output = mode === "run" ? result : await fj("wait", result.stdout.trim());
       expect(output.code, JSON.stringify(output)).toBe(7);
       expect(output.stdout).toBe("host-only\n");
+      await settle(env.FLEETJOBS_DIR);
     },
     20_000,
   );

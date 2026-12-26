@@ -208,10 +208,11 @@ describe("refused commands", () => {
 });
 
 describe("commands that do not exist", () => {
-  it("refuses a missing light submission even with remote mode enabled", async () => {
+  it("refuses a missing light submission without configured hosts", async () => {
     const dir = await mkdtemp(join(tmpdir(), "fleetjobs-"));
     vi.stubEnv("FLEETJOBS_DIR", dir);
     vi.stubEnv("FLEETJOBS_REMOTE", "1");
+    vi.stubEnv("FLEETJOBS_CONFIG", join(dir, "config.json"));
     const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
     const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
     try {
