@@ -83,7 +83,7 @@ const exit = await wait(id);
 
 ## Remote hosts
 
-A heavy build, test, typecheck or lint job may run on a host from `hosts` when the scheduler finds that it finishes there first. fleetjobs copies the checkout with rsync, runs the job under `bwrap` over ssh with your variables, and copies back the files it wrote, each checked by checksum. A job with `.env`, `.npmrc` `_auth`, secret-looking variables, or a path under `$HOME` outside the checkout or under `/tmp/` stays here.
+Builds, tests, typechecks and lint may run on a host if they finish sooner there. Queued light jobs can use idle hosts. fleetjobs copies the checkout with rsync, runs the job under `bwrap` over ssh with your variables, and copies back the files it wrote, each checked by checksum. A job with `.env`, `.npmrc` `_auth`, secret-looking variables, or a path under `$HOME` outside the checkout or under `/tmp/` stays here.
 
 A failure on a host stands, unless its output shows what the copy lacked or the same command has disagreed with this machine before. Then it also runs here. A trust table tracks this and spot-checks 2% of passes.
 

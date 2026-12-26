@@ -97,13 +97,19 @@ function run(state: QueueState, trace?: PlacementReason[], startsOnly = false): 
           .map((job) => ({ job, score: score(job, state, runningHeavy!) }))
           .sort((a, b) => a.score - b.score || a.job.submittedAt - b.job.submittedAt)
           .map(({ job }) => job);
+  // A queued heavy job that can use a host gets first choice of all hosts.
+  const overflow =
+    lightRaw.length > 0 && state.hosts.length > 0 && !heavyRaw.some((job) => job.remote !== "never")
+      ? hostPlaces(state, "light")
+      : [];
   // Light goes first: a short heavy job borrows light-1 only while no light job waits.
   const lightDecisions =
     lightRaw.length > 0
       ? earliestLight(
           state,
-          startsOnly ? lightRaw : order(lightRaw),
+          startsOnly && overflow.length === 0 ? lightRaw : order(lightRaw),
           free,
+          overflow,
           trace,
           startsOnly,
           runningHeavy,
@@ -234,15 +240,17 @@ function localPlaces(state: QueueState, slots: readonly string[]): Place[] {
   return places;
 }
 
-function hostPlaces(state: QueueState): Place[] {
+function hostPlaces(state: QueueState, lane: Job["lane"]): Place[] {
   const places: Place[] = [];
   const running = state.running;
   for (const h of state.hosts) {
-    if (h.busy !== undefined) continue;
-    const freeCount = Math.floor(h.slots - h.running);
+    if (h.busy !== undefined || (lane === "light" && h.running > 0)) continue;
+    const slots = lane === "light" ? Math.min(h.slots, 1) : h.slots;
+    const freeCount = Math.floor(slots - h.running);
     for (let i = 0; i < freeCount; i++) {
       places.push({ where: h.name, freeAt: state.now, overhead: h.syncSeconds, speed: h.speed });
     }
+    if (lane === "light") continue;
     // Slots held by jobs this state doesn't list have no known end, so only listed ones count.
     for (let i = 0; i < running.length; i++) {
       const job = running[i]!;
@@ -304,17 +312,17 @@ function earliestLight(
   state: QueueState,
   waiters: Job[],
   free: Set<string>,
+  overflow: Place[],
   trace?: PlacementReason[],
   startsOnly = false,
   runningHeavy?: ReadonlyMap<string, number[]>,
 ): Decision[] {
   const short = memoryShort(state, "light");
-  if (startsOnly && short !== undefined) return [];
-  const local = localPlaces(state, [
-    SLOTS.light,
-    ...(state.local.lightRoom ? [SLOTS.lightExtra] : []),
-  ]);
-  if (startsOnly) {
+  const local =
+    short !== undefined
+      ? []
+      : localPlaces(state, [SLOTS.light, ...(state.local.lightRoom ? [SLOTS.lightExtra] : [])]);
+  if (startsOnly && overflow.length === 0) {
     let freeNow = 0;
     for (const p of local) if (p.freeAt <= state.now) freeNow++;
     if (freeNow === 0) return [];
@@ -331,13 +339,21 @@ function earliestLight(
     }
     return out;
   }
-  return waiters.map((job) => {
+  const out: Decision[] = [];
+  for (const job of waiters) {
     const reason = trace && recordPlacement(trace, job, state, short);
-    if (short !== undefined) return { id: job.id, wait: short };
-    const decision = place(job, local, [local], state.now, reason);
+    const places =
+      job.remote === "never" || overflow.length === 0 || local.some((p) => p.freeAt <= state.now)
+        ? local
+        : [...local, ...overflow];
+    const decision =
+      short !== undefined && places.length === 0
+        ? { id: job.id, wait: short }
+        : place(job, places, [local, overflow], state.now, reason);
     if ("slot" in decision && decision.slot !== undefined) free.delete(decision.slot);
-    return decision;
-  });
+    if (!startsOnly || "start" in decision) out.push(decision);
+  }
+  return out;
 }
 
 function earliestHeavy(
@@ -351,7 +367,7 @@ function earliestHeavy(
 ): Decision[] {
   const short = memoryShort(state, "heavy");
   const local = localPlaces(state, [...SLOTS.heavy, ...(state.local.idle ? [SLOTS.idle] : [])]);
-  const remote = hostPlaces(state);
+  const remote = hostPlaces(state, "heavy");
   // light-1 lends itself to short heavy jobs only while it is free and no light job waits.
   const borrow = !lightWaiting && free.has(SLOTS.light) ? localPlaces(state, [SLOTS.light]) : [];
   const lists = [local, remote, borrow];

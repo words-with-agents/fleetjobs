@@ -73,6 +73,21 @@ it("counts a completed slotless run only in the parsed totals", () => {
   expect(report.days).toEqual([]);
 });
 
+it("starts a light job on a host while both light slots are occupied", () => {
+  const jobs = [
+    { ...record("a", "light-1", 0, 0, 120), remote: "never" },
+    { ...record("b", "light-2", 0, 0, 120), remote: "never" },
+    record("test", "light-1", 1, 119, 10),
+  ];
+  const logs = parseJobs(
+    jobs.map((job) => JSON.stringify({ ...job, lane: "light" })).join("\n"),
+    "jobs.jsonl",
+  );
+  expect(replay(logs).lanes.light.simulated.total).toBe(119);
+  const report = replay(logs, { hosts: [{ name: "build-box", slots: 1 }] });
+  expect(report.lanes.light.simulated).toMatchObject({ jobs: 3, total: 0 });
+});
+
 it("reports a remote-only job as unplaced without a host and places it with one", () => {
   const remote = { ...record("remote", "heavy-1", 0, 10, 60), where: "build-box" };
   delete remote.slot;

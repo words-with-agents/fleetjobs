@@ -854,8 +854,16 @@ describe("which jobs may leave", () => {
     return "local" in m ? m.local : undefined;
   };
 
-  it("keeps light jobs, FLEETJOBS_LOCAL and repositories the config names here", async () => {
-    expect(why(job({ lane: "light" }))).toBe("light jobs run here");
+  it("applies the same leave rules to light jobs", async () => {
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "");
+    const lint = job({ lane: "light", remote: "auto", argv: ["pnpm", "lint"] });
+    expect(why(lint)).toBeUndefined();
+    expect(why({ ...lint, remote: "never" })).toBe("FLEETJOBS_LOCAL=1 keeps it here");
+    await writeFile(join(repo(), ".env"), "");
+    expect(why(lint)).toContain("holds secrets");
+  });
+
+  it("keeps FLEETJOBS_LOCAL and repositories the config names here", async () => {
     expect(why(job({ remote: "never" }))).toBe("FLEETJOBS_LOCAL=1 keeps it here");
     git("remote", "add", "origin", "git@github.com:acme/portal.git");
     expect(why(job())).toBe("the config keeps acme/* here");
@@ -1078,6 +1086,19 @@ describe("the supervisor with hosts", () => {
       JSON.stringify({ local, hosts: [host("h1", { speed })], never: ["acme/*"] }),
     );
 
+  it("runs a queued light job on a host when local light slots are closed", async () => {
+    await fastHost({ light: 0, lightExtra: 0 }, 1);
+    const id = await submit(["sh", "-c", "echo ok > out.txt"], {
+      cwd: repo(),
+      remote: "any",
+      lane: "light",
+    });
+    expect(await wait(id)).toBe(0);
+    expect(await readFile(join(repo(), "out.txt"), "utf8")).toBe("ok\n");
+    expect(await readJob(id)).toMatchObject({ where: "h1", lane: "light" });
+    await settle(join(dir, "store"));
+  }, 20_000);
+
   it("places a job on the host when the config closes the local slots", async () => {
     // As fast as this machine, the host loses to a local slot until the config closes them.
     await fastHost({ heavy: 0, idle: 0 }, 1);
@@ -1090,10 +1111,15 @@ describe("the supervisor with hosts", () => {
     expect(await wait(failing)).toBe(5);
   }, 20_000);
 
-  it.each(["run", "submit"])(
-    "accepts a host-only build in auto mode (%s)",
-    async (mode) => {
-      await fastHost({ heavy: 0, idle: 0 });
+  it.each([
+    ["run", "heavy"],
+    ["submit", "heavy"],
+    ["run", "light"],
+    ["submit", "light"],
+  ])(
+    "accepts a host-only build in auto mode (%s, %s)",
+    async (mode, lane) => {
+      await fastHost({ heavy: 0, idle: 0, light: 0, lightExtra: 0 });
       await writeFile(join(repo(), "pnpm-lock.yaml"), "");
       const bin = join(hosts(), "h1", ".local/bin");
       await mkdir(bin, { recursive: true });
@@ -1125,7 +1151,12 @@ describe("the supervisor with hosts", () => {
           child.on("error", reject);
           child.on("close", (code) => resolve({ code, stdout, stderr }));
         });
-      const result = await fj(...(mode === "run" ? [] : ["submit"]), "fj-test-host-only", "build");
+      const result = await fj(
+        ...(mode === "run" ? [] : ["submit"]),
+        ...(lane === "light" ? ["--light"] : []),
+        "fj-test-host-only",
+        "build",
+      );
       if (mode === "submit") {
         expect(result.code, result.stderr).toBe(0);
         expect(result.stdout).toMatch(/^[0-9a-f]{10}\n$/);
@@ -1133,6 +1164,7 @@ describe("the supervisor with hosts", () => {
       const output = mode === "run" ? result : await fj("wait", result.stdout.trim());
       expect(output.code, JSON.stringify(output)).toBe(7);
       expect(output.stdout).toBe("host-only\n");
+      await settle(env.FLEETJOBS_DIR);
     },
     20_000,
   );

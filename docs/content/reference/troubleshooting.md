@@ -22,7 +22,7 @@ Printed when a job queues, and again every 5 minutes as `still waits after <time
 
 ## `it stays on this machine because <why>`
 
-A heavy job failed a leave rule such as `.env` files, secret variables, or a non-build command.
+A job failed a leave rule such as `.env` files, secret variables, or a non-build command.
 
 Match `<why>` in [Runs on a host](/reference/host-runs#rules-for-leaving), or set `FLEETJOBS_REMOTE=1` for non-build commands and lockfile-free checkouts.
 

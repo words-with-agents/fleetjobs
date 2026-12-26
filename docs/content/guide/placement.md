@@ -29,6 +29,8 @@ Local jobs run in systemd scopes in one slice (`FLEETJOBS_SLICE`), under the sli
 
 Light jobs place before heavy ones. Within a lane, lowest score goes first; older jobs win ties. Score is the checkout's decayed local heavy usage, plus seconds its heavy jobs hold here now, minus seconds waited. A checkout is the nearest parent folder with `.git`. Short jobs start 10 minutes ahead, and `confirm` reruns (suspect host failures rerun here; [Trust](/guide/trust)) go first.
 
+A light job tries a local slot first. If it has to wait, it can use one slot on an idle host when that saves time and no queued heavy job can use a host.
+
 In score order, each job takes the worker where it finishes first.
 
 - **Local slot**: when the slot frees plus estimate (median of the last five runs of the same command in the same folder, else in the same folder of another worktree of the repository, or 60 s without history).
@@ -38,7 +40,7 @@ When the fastest worker is busy, the job waits and reserves it so later jobs may
 
 ## Which jobs may leave
 
-A job failing a rule in [Runs on a host](/reference/host-runs) stays here, printing `it stays on this machine because <why>` while waiting (omitted for light jobs, `FLEETJOBS_LOCAL=1`, or no hosts).
+A job failing a rule in [Runs on a host](/reference/host-runs) stays here, printing `it stays on this machine because <why>` while waiting (omitted for `FLEETJOBS_LOCAL=1` or no hosts).
 
 For a host run, fleetjobs probes over SSH, syncs with `rsync`, runs under `bwrap`, and copies back checksum-verified files ([Runs on a host](/reference/host-runs#copy-install-and-execution)).
 

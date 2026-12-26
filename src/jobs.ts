@@ -46,17 +46,17 @@ const RECENT_SECONDS = 600;
 const here = fileURLToPath(import.meta.url);
 const supervisor = join(dirname(here), `supervisor${extname(here)}`);
 
-function placementOf(argv: string[], cwd: string, lane: Job["lane"], override?: Job["remote"]) {
+function placementOf(argv: string[], cwd: string, override?: Job["remote"]) {
   const env = process.env;
   const remote: Job["remote"] =
     override ??
     (env.FLEETJOBS_LOCAL === "1" ? "never" : env.FLEETJOBS_REMOTE === "1" ? "any" : "auto");
-  return { argv, cwd, lane, remote, ...callerEnv(env) };
+  return { argv, cwd, remote, ...callerEnv(env) };
 }
 
-export async function canOffload(argv: string[], cwd: string, lane: Job["lane"]): Promise<boolean> {
-  const placement = placementOf(argv, cwd, lane);
-  if (placement.lane !== "heavy" || placement.remote === "never") return false;
+export async function canOffload(argv: string[], cwd: string): Promise<boolean> {
+  const placement = placementOf(argv, cwd);
+  if (placement.remote === "never") return false;
   return !("local" in eligibility(placement, await readRemoteConfig(configFile())));
 }
 
@@ -77,7 +77,8 @@ export async function submitJob(
     schema: JOB_SCHEMA,
     id: newId(),
     key,
-    ...placementOf(argv, cwd, lane, options.remote),
+    lane,
+    ...placementOf(argv, cwd, options.remote),
     class: "normal",
     worktree,
     ...(repo === undefined ? {} : { repo }),

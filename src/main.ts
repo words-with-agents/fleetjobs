@@ -155,7 +155,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     const cwd = process.cwd();
     const missing =
       name === "run" || name === "submit" ? notFound(cmd, cwd, process.env) : undefined;
-    if (missing !== undefined && !(await canOffload(cmd, cwd, lane))) {
+    if (missing !== undefined && !(await canOffload(cmd, cwd))) {
       out.fail(new FailureError(failure("runtime", missing)));
       return 127;
     }
