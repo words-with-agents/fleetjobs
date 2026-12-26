@@ -2,7 +2,7 @@
 import { type Dirent, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { JOB_SCHEMA, type Job } from "./schema.ts";
-import { errorCode, ROLLED_LOG, storeDir } from "./store.ts";
+import { errorCode, isRecord, ROLLED_LOG, storeDir } from "./store.ts";
 
 /** One finished job. Times are epoch seconds. */
 export interface LoggedJob {
@@ -82,10 +82,6 @@ export function parseJobs(text: string, file: string, logs: Logs = emptyLogs()):
     start = end + 1;
   }
   return logs;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Unlike the store, replay also reads logs supplied with --log. */

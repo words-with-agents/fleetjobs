@@ -91,7 +91,7 @@ export async function submitJob(
   await ensureStore();
   // The lock stays held until the key is written, so an equal call that comes meanwhile follows.
   return withLock(async () => {
-    const existing = keyedJob(key);
+    const existing = await keyedJob(key);
     if (existing !== undefined) return { job: existing, followed: true };
     const job = await startSupervisor(spec);
     await setKey(key, job.id);
@@ -140,7 +140,7 @@ async function startSupervisor(spec: Omit<Job, "owner">): Promise<Job> {
 }
 
 /** The nearest folder up from `cwd` that holds `.git`, which fair share counts usage by. */
-function worktreeOf(cwd: string): string {
+export function worktreeOf(cwd: string): string {
   for (let dir = cwd; ; dir = dirname(dir)) {
     if (existsSync(join(dir, ".git"))) return dir;
     if (dir === dirname(dir)) return cwd;
@@ -215,7 +215,7 @@ export async function listJobs(): Promise<Job[]> {
   // Hold the lock across both reads so a job cannot move between them.
   const jobs = await withLock(async () => [
     ...(await loggedSince(Date.now() / 1000 - RECENT_SECONDS, "all")),
-    ...liveJobs(),
+    ...(await liveJobs()),
   ]);
   return jobs.sort((a, b) => a.submittedAt - b.submittedAt);
 }

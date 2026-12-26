@@ -1,7 +1,7 @@
 // The job store on disk. A job's supervisor is the only writer of its job.json; every other
 // change to shared state (keys, the log) happens while one process holds queue.lock.
 import { createHash, randomBytes } from "node:crypto";
-import { readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import {
   appendFile,
   link,
@@ -18,7 +18,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { JOB_SCHEMA, type Job } from "./schema.ts";
+import { JOB_SCHEMA, type Decision, type Job } from "./schema.ts";
 
 /** The process that owns a record or the lock. */
 export type Owner = Job["owner"];
@@ -27,6 +27,7 @@ export const ROLLED_LOG = /^jobs\.jsonl\.(\d+)-\d+$/;
 const LOG_ROLL_BYTES = 2 * 1024 * 1024;
 const LOG_KEEP_SECONDS = 30 * 24 * 3600;
 const JOB_KEEP_SECONDS = 24 * 3600;
+const KEY_BATCH = 8;
 
 /** `$FLEETJOBS_DIR`, read on every call so each test and each supervisor sees its own. */
 export function storeDir(): string {
@@ -111,29 +112,61 @@ export async function readIfPresent(file: string): Promise<string | undefined> {
   }
 }
 
-/**
- * Waiting supervisors read every live job on every tick. A synchronous read costs a sixth of an
- * asynchronous one, which makes about eight thread pool round trips per job.
- */
-function readIfPresentSync(file: string): string | undefined {
-  try {
-    return readFileSync(file, "utf8");
-  } catch (error) {
-    if (errorCode(error) === "ENOENT") return undefined;
-    throw error;
-  }
-}
-
 export async function readJob(id: string): Promise<Job | undefined> {
   const text = await readIfPresent(jobFile(id));
   return text === undefined ? undefined : parseJob(text);
 }
 
+export async function writeAtomic(file: string, text: string): Promise<void> {
+  const tmp = `${file}.${process.pid}`;
+  await writeFile(tmp, text);
+  await rename(tmp, file);
+}
+
 /** Replaces job.json in one rename, so a reader never sees half a record. Owner only. */
 export async function writeJob(job: Job): Promise<void> {
-  const tmp = `${jobFile(job.id)}.${process.pid}`;
-  await writeFile(tmp, `${JSON.stringify(job)}\n`);
-  await rename(tmp, jobFile(job.id));
+  await writeAtomic(jobFile(job.id), `${JSON.stringify(job)}\n`);
+}
+
+const waitsFile = (): string => join(storeDir(), "queue.waits");
+
+// Starts always need a fresh decision under the lock, including the owner's admission checks.
+export async function shareWaits(decisions: Decision[], now: number): Promise<void> {
+  if (decisions.length < 2) return;
+  const waits: Record<string, string> = {};
+  for (const d of decisions) if ("wait" in d) waits[d.id] = d.wait;
+  await writeAtomic(waitsFile(), JSON.stringify({ now, waits })).catch(() => {
+    // Without a snapshot each supervisor reads the queue itself.
+  });
+}
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+async function sharedWait(id: string, tick: number): Promise<string | undefined> {
+  try {
+    const text = await readFile(waitsFile(), "utf8");
+    const snapshot: unknown = JSON.parse(text);
+    if (!isRecord(snapshot)) return;
+    const { now, waits } = snapshot;
+    if (typeof now !== "number" || !isRecord(waits)) return;
+    const age = Date.now() - now;
+    if (age >= 0 && age < tick && typeof waits[id] === "string") return waits[id];
+  } catch {
+    // A missing or unreadable snapshot must never block a start.
+  }
+}
+
+export async function checkSlot(
+  job: Job,
+  tick: number,
+  check: () => Promise<string | undefined>,
+): Promise<string | undefined> {
+  if (tick === 0 || job.remote !== "never") return withLock(check);
+  // Another local supervisor may have decided our wait while we were taking the lock.
+  const read = () => sharedWait(job.id, tick);
+  return (await read()) ?? withLock(async () => (await read()) ?? check(), storeDir(), read);
 }
 
 /** A job still holds its slot while it is not done and its owner lives. */
@@ -149,7 +182,11 @@ function named(text: string): boolean {
  * Runs `fn` while holding queue.lock. The lock file is linked into place whole, so it always
  * names its holder, and a holder that died is cleared by the next caller.
  */
-export async function withLock<T>(fn: () => Promise<T>, dir = storeDir()): Promise<T> {
+export async function withLock<T>(
+  fn: () => Promise<T>,
+  dir = storeDir(),
+  whileWaiting?: () => Promise<T | undefined>,
+): Promise<T> {
   const lock = join(dir, "queue.lock");
   const me = self();
   const tmp = `${lock}.${me.pid}.${randomBytes(3).toString("hex")}`;
@@ -169,6 +206,10 @@ export async function withLock<T>(fn: () => Promise<T>, dir = storeDir()): Promi
         continue;
       }
       await sleep(5 + Math.random() * 10);
+      if (whileWaiting) {
+        const result = await whileWaiting();
+        if (result !== undefined) return result;
+      }
     }
   } finally {
     await unlink(tmp);
@@ -205,12 +246,32 @@ async function clearDead(lock: string, tmp: string, held: string): Promise<void>
   }
 }
 
-/** The job a live key points at. Under the lock the answer holds; without it, it may be stale. */
-export function keyedJob(key: string): Job | undefined {
-  const id = readIfPresentSync(keyFile(key));
+/**
+ * Deletes the files that processes killed while they waited for the lock left behind: `withLock`
+ * removes its own only when it returns. A file a minute old is no longer being written, so its
+ * text names its process, and a live one keeps its file.
+ */
+async function pruneLockFiles(now: number): Promise<void> {
+  const dir = storeDir();
+  for (const name of await readdir(dir)) {
+    if (!/^queue\.lock\.\d+\.[0-9a-f]{6}$/.test(name)) continue;
+    const file = join(dir, name);
+    try {
+      if (now - statSync(file).mtimeMs / 1000 < 60) continue;
+    } catch {
+      // Its process, or another supervisor, removed it.
+      continue;
+    }
+    const waiter = await readIfPresent(file);
+    if (waiter !== undefined && !named(waiter)) await rm(file, { force: true });
+  }
+}
+
+/** The job a live key points at. Call it under the lock. */
+export async function keyedJob(key: string): Promise<Job | undefined> {
+  const id = await readIfPresent(keyFile(key));
   if (id === undefined) return undefined;
-  const text = readIfPresentSync(jobFile(id));
-  const job = text === undefined ? undefined : parseJob(text);
+  const job = await readJob(id);
   return job !== undefined && live(job) ? job : undefined;
 }
 
@@ -230,29 +291,30 @@ export async function endJob(job: Job): Promise<void> {
   await withLock(async () => {
     await writeJob(job);
     await clearKey(job.key, job.id);
+    // Let the next waiter see the freed slot without waiting out the tick.
+    await rm(waitsFile(), { force: true }).catch(() => {
+      // The snapshot also expires after one tick.
+    });
     await appendLog(job);
   });
 }
 
 /**
- * The live jobs. Every live job has a key, so keys/ is the index. Waiters call it without the lock
- * to learn whether they could start, then read again under it.
+ * The live jobs. Every live job has a key, so keys/ is the index; a key whose job ended or
+ * whose owner died is removed here, which frees that job's slot. Call it under the lock.
  */
-export function peekJobs(): Job[] {
-  return readdirSync(join(storeDir(), "keys")).flatMap((key) => keyedJob(key) ?? []);
-}
-
-/**
- * The live jobs; a key whose job ended or whose owner died is removed, which frees that job's slot.
- * Call it under the lock.
- */
-export function liveJobs(): Job[] {
-  const keys = readdirSync(join(storeDir(), "keys"));
+export async function liveJobs(): Promise<Job[]> {
+  const keys = await readdir(join(storeDir(), "keys"));
   const jobs: Job[] = [];
-  for (const key of keys) {
-    const job = keyedJob(key);
-    if (job === undefined) unlinkSync(keyFile(key));
-    else jobs.push(job);
+  // Bound open files and finish the reads before removing stale keys under the lock.
+  for (let i = 0; i < keys.length; i += KEY_BATCH) {
+    const batch = keys.slice(i, i + KEY_BATCH);
+    const results = await Promise.allSettled(batch.map(keyedJob));
+    for (const [index, result] of results.entries()) {
+      if (result.status === "rejected") throw result.reason;
+      if (result.value === undefined) await unlink(keyFile(batch[index]!));
+      else jobs.push(result.value);
+    }
   }
   return jobs;
 }
@@ -453,6 +515,7 @@ export async function readConfig(file: string, warn?: (message: string) => void)
  * that finish together prune together, so a folder may be gone by the time it is read.
  */
 export async function pruneJobs(now: number): Promise<void> {
+  await pruneLockFiles(now);
   const root = join(storeDir(), "jobs");
   for (const id of await readdir(root)) {
     // The detached supervisor has no work left. Avoid a thread pool round trip per folder.

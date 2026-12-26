@@ -3,8 +3,9 @@
 // stderr are the job's files, opened by the client that started it; fd 3 tells that client the
 // record exists.
 import { closeSync, writeSync } from "node:fs";
-import { join } from "node:path";
 import { createOut } from "readerly";
+import { join } from "node:path";
+import { type DirWatch, watchDir } from "./watch.ts";
 import {
   admit,
   CANCELLED,
@@ -16,6 +17,7 @@ import {
   limitText,
   localState,
   readLocalConfig,
+  recentWait,
   runLocal,
   systemMachine,
   usageFrom,
@@ -34,18 +36,18 @@ import { schedule } from "./schedule.ts";
 import type { Host, Job, Mirror, QueueState } from "./schema.ts";
 import {
   abandoned,
+  checkSlot,
   endJob,
   errorCode,
   liveJobs,
   type LogCursor,
   parseJob,
-  peekJobs,
   pruneJobs,
   readCurrentLogDelta,
   self,
+  shareWaits,
   storeDir,
   watched,
-  withLock,
   writeJob,
 } from "./store.ts";
 import {
@@ -56,12 +58,15 @@ import {
   rerunClass,
   trustKey,
 } from "./trust.ts";
-import { type DirWatch, watchDir } from "./watch.ts";
 
-/** The longest a waiter sleeps; a job that ends or is submitted wakes it sooner. */
 const TICK_MS = 500;
-/** A submit burst writes keys/ many times; waiters look at most this often. */
-const MIN_TICK_MS = 100;
+/**
+ * The longest a queued job goes without looking at the queue, in ticks. A look takes the queue lock
+ * and reads every live job, so in a long queue the jobs far from a slot look less often.
+ */
+const MAX_WAIT_TICKS = 10;
+/** How often a queued job says again why it waits. */
+const WAIT_REPEAT_SECONDS = Number(process.env.FLEETJOBS_WAIT_REPEAT ?? 300);
 /** How long to reuse the log for fair-share usage. */
 const LOG_READ_SECONDS = 10;
 
@@ -156,7 +161,10 @@ async function usage(): Promise<QueueState["usage"]> {
   return usageFrom(jobs, now());
 }
 
-job = { ...job, ...classify(job, await readHistory()) };
+const history = await readHistory();
+job = { ...job, ...classify(job, history) };
+/** What the lane's jobs waited lately, read once: the first waiting line says it. */
+const usualWait = recentWait(history, job.lane, now());
 const remoteConfig = await readRemoteConfig(machine.configFile, warn);
 const remote = eligibility(job, remoteConfig);
 // The scheduler places a job on a host only while its record allows it.
@@ -292,8 +300,8 @@ async function takeSlot(): Promise<boolean> {
     await writeJob(job);
     return true;
   }
-  // A job that ends removes its key, so waiters look then instead of at their next tick.
-  const keys = watchDir(join(storeDir(), "keys"), MIN_TICK_MS);
+  // Each job removes its key when it finishes. A burst of submissions also changes keys.
+  const keys = watchDir(join(storeDir(), "keys"), 100);
   try {
     return await queueUp(keys);
   } finally {
@@ -302,7 +310,9 @@ async function takeSlot(): Promise<boolean> {
 }
 
 async function queueUp(keys: DirWatch): Promise<boolean> {
-  let announced = false;
+  let saidAt: number | undefined;
+  /** The jobs of this lane the scheduler ranks before this one now; not the order they start in. */
+  let ahead = 0;
   let warnedWaiter = false;
   let watchedAt = now();
   for (;;) {
@@ -333,8 +343,10 @@ async function queueUp(keys: DirWatch): Promise<boolean> {
       job.remote === "never"
         ? []
         : await hostStates(storeDir(), config, transportFor, Date.now() / 1000);
-    // Waiters look without the lock and take it only to start, with a fresh read.
-    const decide = async (jobs: Job[], commit: boolean): Promise<string | undefined> => {
+    // A waiting line needs the job's current place in its lane.
+    const announce = saidAt === undefined || now() - saidAt >= WAIT_REPEAT_SECONDS;
+    const reason = await checkSlot(job, announce ? 0 : TICK_MS, async () => {
+      const jobs = await liveJobs();
       const running = jobs.filter((j) => j.state === "running");
       const local = localState(machine.proc);
       // The scheduler counts time in milliseconds; records and usage are in seconds.
@@ -353,9 +365,16 @@ async function queueUp(keys: DirWatch): Promise<boolean> {
       };
       // The config is read on every tick, so a change of slot counts applies to the next one.
       const slots = await readLocalConfig(machine.configFile, warn);
-      let decision = schedule(state).find((d) => d.id === job.id);
+      const decisions = schedule(state);
+      const at = decisions.findIndex((d) => d.id === job.id);
+      let decision = decisions[at];
       if (decision === undefined) return "the scheduler skipped it";
-      if ("wait" in decision) return decision.wait;
+      const lanes = new Map(state.queued.map((j) => [j.id, j.lane]));
+      ahead = decisions.slice(0, at).filter((d) => lanes.get(d.id) === job.lane).length;
+      if ("wait" in decision) {
+        if (job.remote === "never") await shareWaits(decisions, state.now);
+        return decision.wait;
+      }
       let closed: string | undefined;
       if (decision.start === "local") {
         if (!admit(job.lane, decision.slot, running, local, slots))
@@ -382,8 +401,6 @@ async function queueUp(keys: DirWatch): Promise<boolean> {
           return `another job of this checkout runs on ${where}`;
         chosen = config.hosts.find((h) => h.name === where);
       }
-      // Without the lock it only learns that the job could start.
-      if (!commit) return undefined;
       job = {
         ...job,
         state: "running",
@@ -393,20 +410,25 @@ async function queueUp(keys: DirWatch): Promise<boolean> {
       };
       await writeJob(job);
       return undefined;
-    };
-    // The client writes the key after this process is up, so the first look may not list the job.
-    const seen = peekJobs();
-    const peeked = seen.some((j) => j.id === job.id) ? await decide(seen, false) : undefined;
-    const reason =
-      peeked === undefined ? await withLock(async () => decide(liveJobs(), true)) : peeked;
+    });
     if (reason === undefined) return true;
-    if (!announced)
+    const behind =
+      ahead === 0 ? "" : `, behind ${ahead} other ${job.lane} job${ahead === 1 ? "" : "s"}`;
+    if (saidAt === undefined)
       say(
-        `job ${job.id} is waiting because ${reason}${stays === undefined ? "" : `, and it stays on this machine because ${stays}`}. If your shell gives up, \`fj wait ${job.id}\` picks it up again; \`fj status\` lists the queue.`,
+        `job ${job.id} is waiting because ${reason}${behind}${stays === undefined ? "" : `, and it stays on this machine because ${stays}`}.${usualWait === undefined || usualWait < 60 ? "" : ` The ${job.lane} jobs that started in the last hour waited about ${duration(usualWait)}.`} If your shell gives up, \`fj wait ${job.id}\` picks it up again; \`fj status\` lists the queue.`,
       );
-    announced = true;
+    // The reason and the place in the queue change while a job waits, and a caller who reads only
+    // the first line takes a slot's holder of an hour ago for the one that blocks it now.
+    else if (announce)
+      say(
+        `job ${job.id} still waits after ${duration(now() - queuedAt)} because ${reason}${behind}.`,
+      );
+    if (announce) saidAt = now();
     waited = true;
-    await keys.next(TICK_MS);
+    // One tick per job ahead. In steps, so a cancelled job still leaves within one tick.
+    for (let tick = Math.min(ahead + 1, MAX_WAIT_TICKS); tick > 0 && !cancelled; tick--)
+      await keys.next(TICK_MS);
     // The log has to show what kept a slot closed. Detail in brackets changes on every tick, so
     // it stays out of the key.
     const why = reason.replace(/ \([^)]*\)/g, "");
@@ -430,5 +452,5 @@ async function finish(exit: number, attempts: Job["attempts"]): Promise<void> {
 /** The record of a job that goes back to the queue after an attempt elsewhere. */
 function requeued(from: Job): Job {
   const { startedAt: _started, commandStartedAt: _ran, where: _where, slot: _slot, ...rest } = from;
-  return { ...rest, state: "queued" };
+  return { ...rest, state: "queued", requeuedAt: now() };
 }

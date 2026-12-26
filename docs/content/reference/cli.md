@@ -49,6 +49,8 @@ fj submit --light sleep 2
 4af365f5cd
 ```
 
+Start `fj wait <id>` soon after. A queued job that nobody waits for leaves the queue with exit `75` after 60 minutes; a plain `fj <cmd>` whose shell gave up gets 10. A job that already runs is never dropped. [`FLEETJOBS_ABANDON`](/reference/environment) sets both.
+
 ## `fj wait`
 
 Streams output from start and exits with the job's code.
@@ -76,11 +78,13 @@ fj cancel <id>
 
 ## `fj status`
 
-Lists [jobs](/reference/job) oldest first or prints `No jobs.` Agent output puts queued and running jobs before recent completions (10 min) unless you pass `--full`. Each row shows ID, state (`exit <code>`), time in state (elapsed/limit while running), lane, folder and command. The limit includes host installs but excludes transfers and memory retry waits.
+Lists [jobs](/reference/job) oldest first or prints `No jobs.` Agent output puts the queued and running jobs of the checkout you call from first, then the other live jobs, then recent completions (10 min), unless you pass `--full`. A long queue does not fit an agent report: its last line counts the hidden rows, and `--full` or `--json` shows them all. Each row shows ID, state (`exit <code>`), time in state (elapsed/limit while running), lane, folder and command. The limit includes host installs but excludes transfers and memory retry waits.
 
 ```sh
 fj status [--json]
 ```
+
+When the oldest queued job of a lane has waited 15 minutes or more, the summary counts a warning in place of `no problems`. Text output prints it: `The heavy lane is slow: <n> queued, the oldest for <time>, and <n> running. …`, with the advice to give the shell that much time or use `fj submit` and `fj wait`. Agent output leaves a warning's text out, so its first line ends with `; slow: heavy has <n> queued, the oldest for <time>`. A job back from a host counts from its return to the queue.
 
 ```sh
 fj status
@@ -152,7 +156,7 @@ Wait per day in seconds, logged / simulated:
 | `64` | Refused `store prune` command without `FLEETJOBS_MAINTENANCE` | Skip pruning, or set `FLEETJOBS_MAINTENANCE` |
 | `74` | Command exited `0` on a host, but copy-back or SHA-256 check failed | Check stderr and rerun |
 | `75` | Queued job abandoned after `FLEETJOBS_ABANDON` without a waiter | Run it again |
-| `124` | Exceeded `FLEETJOBS_MAX` | Fix a hang or raise `FLEETJOBS_MAX` |
+| `124` | Exceeded `FLEETJOBS_MAX` | Fix a hang, or raise `FLEETJOBS_MAX` when stderr says `This machine showed pressure lately` |
 | `126` | Command exists locally but failed to spawn | Check permissions and interpreter |
 | `127` | Command not found | Check command name and `PATH` |
 | `130` | Job cancelled, or its supervisor got `TERM` because the session that started it ended (stderr says `was stopped from outside`) | Run it again if stopped from outside |

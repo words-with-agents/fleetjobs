@@ -25,6 +25,11 @@ export interface Job {
   blocking?: boolean;
   state: "queued" | "running" | "done";
   submittedAt: number;
+  /**
+   * When the job went back to the queue after a run on a host. Its place in the queue still
+   * counts from `submittedAt`; this is only how long it has stood in the queue this time.
+   */
+  requeuedAt?: number;
   startedAt?: number;
   /** Start of the active command attempt, while its time budget is in use. */
   commandStartedAt?: number;

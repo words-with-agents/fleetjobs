@@ -18,7 +18,7 @@ Paste this block into your project's `AGENTS.md`:
 ```md [AGENTS.md]
 ## Builds and tests
 
-Run builds, tests, typechecks and lint through `fj <cmd>`, for example `fj pnpm test`. Use `fj --light <cmd>` for quick commands. Put fleetjobs flags before `<cmd>` and the command's flags after it. `fj` returns the command's exit code. If your shell may time out, run `fj submit <cmd>`, then `fj wait <id>`. Inspect the queue with `fj status --json` and stop a job with `fj cancel <id>`. Do not run the same command twice at once.
+Run builds, tests, typechecks and lint through `fj <cmd>`, for example `fj pnpm test`. Use `fj --light <cmd>` for quick commands. Put fleetjobs flags before `<cmd>` and the command's flags after it. `fj` returns the command's exit code. If your shell may time out, run `fj submit <cmd>`, then `fj wait <id>` soon after: a queued job nobody waits for leaves the queue with exit 75 after 60 minutes. Inspect the queue with `fj status --json` and stop a job with `fj cancel <id>`. Do not run the same command twice at once.
 
 `fj` is fleetjobs, not Forgejo's CLI. Commands such as `fj version`, `fj auth` and `fj help` do not invoke Forgejo.
 ```
@@ -36,12 +36,14 @@ Run `fj status` after the agent's first build to confirm it queued.
 
 A job's stdout and stderr stay separate. Status lines from fleetjobs go to stderr with the `fleetjobs: ` prefix.
 
+While a job is queued, `fleetjobs: job <id> is waiting because <reason>` says why and how many jobs of its lane rank before it now, and `still waits after <time>` repeats that every 5 minutes. Read the latest line: the reason and the count change, and the count is no start order.
+
 ```text [stderr]
 fleetjobs: started after 42s in queue, limit 20m
 fleetjobs: done in 3m10s of 20m (16%)
 ```
 
-The first prints after a wait. The second prints when a job ran 10 seconds or more, or hit its limit; read that share before raising [`FLEETJOBS_MAX`](/reference/environment).
+The first prints after a wait. The second prints when a job ran 10 seconds or more, or hit its limit; read that share before raising [`FLEETJOBS_MAX`](/reference/environment). When the line of a job stopped at its limit adds `This machine showed pressure lately`, with the stalls of the last 5 minutes, the job may only have been slow: rerun it with the `FLEETJOBS_MAX` that line gives.
 
 With `--json` or `--format jsonl`, read the error from stderr when you omit the command or `fj` refuses it or cannot find it. See the [CLI reference](/reference/cli#exit-codes) for exit codes.
 
@@ -56,8 +58,9 @@ fleetjobs run: ok. 1 info job 8cc19b0140 exited 0.
 info The same command already runs or waits here as job 8cc19b0140; following its output instead of running it twice. Files changed after it started are not in its result.
 ```
 
-- **Shell timeouts.** Jobs outlive their client. Check `fj status` (live jobs first for agents) and resume with `fj wait <id>`.
+- **Shell timeouts.** Jobs outlive their client. Check `fj status` (for agents: this checkout's live jobs first; `--json` shows rows a long queue hides) and resume with `fj wait <id>`.
 - **Night jobs.** Use `fj night show <id>` to inspect one job. `fj night run` takes no ID and starts all queued and accepted jobs.
+- **Slow lanes.** When the first line of `fj status` ends with `; slow: heavy has <n> queued, the oldest for <time>`, a new job of that lane may wait as long: give your shell that much time, or use `fj submit` and `fj wait`.
 - **Environment scope.** Local jobs get the caller's full environment outside the [night queue](/guide/night). A job on a host gets the host's environment plus the variables you set, without session variables such as `HOME` or `SSH_*` ([Runs on a host](/reference/host-runs#environment-variables)).
 
 ## Leave these decisions to fleetjobs

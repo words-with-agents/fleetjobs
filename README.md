@@ -76,6 +76,7 @@ const exit = await wait(id);
 | `FLEETJOBS_ABANDON`     | Unwatched queue timeout, s (600; submit 6x)             |
 | `FLEETJOBS_SLICE`       | Systemd slice for job scopes                            |
 | `FLEETJOBS_OOM_WAIT`    | Memory wait before retry, s (180)                       |
+| `FLEETJOBS_WAIT_REPEAT` | Seconds between waiting lines (300)                     |
 | `FLEETJOBS_NO_SCOPE`    | Run without a systemd scope                             |
 | `FLEETJOBS_MAINTENANCE` | Allow `pnpm store prune` (else exit 64)                 |
 | `FLEETJOBS_NIGHT_RUN`   | Set by night run; disables re-queueing                  |

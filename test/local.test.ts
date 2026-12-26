@@ -119,11 +119,16 @@ exit 0
 `,
     { mode: 0o755 },
   );
+  const oomctl = join(root, "oomctl");
+  await writeFile(oomctl, '#!/bin/sh\ncat "$FAKE_STATE/oomctl" 2>/dev/null || exit 1\n', {
+    mode: 0o755,
+  });
   return {
     proc: join(root, "proc"),
     cgroup: join(root, "cgroup"),
     systemdRun,
     systemctl,
+    oomctl,
     choom,
     configFile: join(root, "config.json"),
     storeDir: join(root, "store"),
@@ -522,6 +527,27 @@ describe("the time limit", () => {
     expect(lines.join("\n")).toContain("because FLEETJOBS_MAX is 0.2s");
   });
 
+  it("names the recent pressure when a job reaches its limit on a busy machine", async () => {
+    const m = await fakeMachine(dir, {}, { FLEETJOBS_NO_SCOPE: "1" });
+    const quiet: string[] = [];
+    await run(m, { argv: ["sleep", "30"], max: 0.2 }, quiet).done;
+    expect(quiet.join("\n")).toContain("if it hung, find out why.");
+    expect(quiet.join("\n")).not.toContain("pressure");
+    await writeFile(
+      join(m.proc, "pressure/cpu"),
+      "some avg10=12.00 avg60=80.00 avg300=93.41 total=0\n",
+    );
+    await writeFile(
+      join(m.proc, "pressure/memory"),
+      "some avg10=0.00 avg60=0.00 avg300=30.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=12.89 total=0\n",
+    );
+    const lines: string[] = [];
+    expect((await run(m, { argv: ["sleep", "30"], max: 0.2 }, lines).done).exit).toBe(124);
+    expect(lines.join("\n")).toContain(
+      "This machine showed pressure lately (in the last 5 minutes tasks waited for a CPU 93% of the time, everything stalled for memory 12%), so the job may only have been slow: rerun it with FLEETJOBS_MAX=0.4.",
+    );
+  });
+
   it("kills with KILL a job that ignores TERM", async () => {
     const m = await fakeMachine(dir, {}, { FLEETJOBS_NO_SCOPE: "1" });
     const stubborn = 'trap "" TERM; while true; do sleep 0.05; done';
@@ -626,6 +652,69 @@ describe("a job killed for memory", () => {
     await state(m, "ControlGroup", "/agents\n");
     await fakeSlice(join(m.cgroup, "agents"), 40);
     expect((await run(m, { argv: ["sh", "-c", counted] }).done).exit).toBe(0);
+    expect(await readdir(join(m.storeDir, "night")).catch(() => [])).toEqual([]);
+  });
+
+  it("waits while the slice stalls at the limit systemd-oomd kills at, though memory is free", async () => {
+    const m = await fakeMachine(dir, {}, { FLEETJOBS_OOM_WAIT: "5" });
+    await state(m, "Result", "oom-kill\n");
+    await state(m, "ControlGroup", "/agents\n");
+    await state(m, "ManagedOOMMemoryPressure", "kill\n");
+    // 40% as systemd shows it.
+    await state(m, "ManagedOOMMemoryPressureLimit", "1717986918\n");
+    await fakeSlice(join(m.cgroup, "agents"), 57);
+    const lines: string[] = [];
+    const result = run(m, { argv: ["sh", "-c", counted] }, lines).done;
+    await sleep(300);
+    expect(lines.join("\n")).not.toContain("retrying now.");
+    await fakeSlice(join(m.cgroup, "agents"), 39);
+    expect((await result).exit).toBe(0);
+    expect(lines.join("\n")).toContain("the retry passed.");
+  });
+
+  it("waits at the limit of oomd.conf when the slice sets none of its own", async () => {
+    const m = await fakeMachine(dir, {}, { FLEETJOBS_OOM_WAIT: "5" });
+    await state(m, "Result", "oom-kill\n");
+    await state(m, "ControlGroup", "/agents\n");
+    await state(m, "ManagedOOMMemoryPressure", "kill\n");
+    // What systemd shows for a slice without ManagedOOMMemoryPressureLimit=.
+    await state(m, "ManagedOOMMemoryPressureLimit", "0\n");
+    await state(
+      m,
+      "oomctl",
+      "Dry Run: no\nSwap Used Limit: 90.00%\nDefault Memory Pressure Limit: 60.00%\nDefault Memory Pressure Duration: 20s\n",
+    );
+    await fakeSlice(join(m.cgroup, "agents"), 71);
+    const lines: string[] = [];
+    const result = run(m, { argv: ["sh", "-c", counted] }, lines).done;
+    await sleep(300);
+    expect(lines.join("\n")).not.toContain("retrying now.");
+    await fakeSlice(join(m.cgroup, "agents"), 59);
+    expect((await result).exit).toBe(0);
+    expect(lines.join("\n")).toContain("the retry passed.");
+  });
+
+  it("does not hold the retry when systemd-oomd does not report its default limit", async () => {
+    const m = await fakeMachine(dir, {}, { FLEETJOBS_OOM_WAIT: "5" });
+    await state(m, "Result", "oom-kill\n");
+    await state(m, "ControlGroup", "/agents\n");
+    await state(m, "ManagedOOMMemoryPressure", "kill\n");
+    await state(m, "ManagedOOMMemoryPressureLimit", "0\n");
+    await fakeSlice(join(m.cgroup, "agents"), 71);
+    const lines: string[] = [];
+    expect((await run(m, { argv: ["sh", "-c", counted] }, lines).done).exit).toBe(0);
+    expect(lines.join("\n")).toContain("the retry passed.");
+  });
+
+  it("says how a retry ended that failed without a memory kill", async () => {
+    const m = await fakeMachine(dir, {}, { FLEETJOBS_OOM_WAIT: "5" });
+    await state(m, "Result", "oom-kill\n");
+    const lines: string[] = [];
+    const killed = "n=$(cat count 2>/dev/null || echo 0); echo $((n + 1)) > count; exit 137";
+    const { exit, attempts } = await run(m, { argv: ["sh", "-c", killed] }, lines).done;
+    expect(exit).toBe(137);
+    expect(attempts.map((a) => a.why)).toEqual(["oom", undefined]);
+    expect(lines.join("\n")).toContain("the retry exited 137, and nothing reports a memory kill");
     expect(await readdir(join(m.storeDir, "night")).catch(() => [])).toEqual([]);
   });
 

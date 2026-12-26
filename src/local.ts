@@ -23,6 +23,8 @@ export interface Machine {
   cgroup: string;
   systemdRun: string;
   systemctl: string;
+  /** Prints systemd-oomd's state, with the default limit of oomd.conf. */
+  oomctl: string;
   /** Raises the job's chance of being the kernel's OOM victim; absent when the machine has none. */
   choom: string | undefined;
   configFile: string;
@@ -42,6 +44,7 @@ export function systemMachine(storeDir: string): Machine {
     cgroup: "/sys/fs/cgroup",
     systemdRun: "systemd-run",
     systemctl: "systemctl",
+    oomctl: "oomctl",
     choom: onPath("choom", process.env.PATH ?? ""),
     configFile: configFile(),
     storeDir,
@@ -131,6 +134,24 @@ export function localState(proc: string): QueueState["local"] {
   };
 }
 
+/**
+ * What slowed the machine's tasks in the last five minutes, for the line a job stopped at its
+ * time limit prints: on a busy machine a build that is only slow reaches the limit too. The
+ * window can be longer than the job ran, so the line reports the pressure and does not say that
+ * the job met it. Undefined on a quiet machine.
+ */
+function busyText(proc: string): string | undefined {
+  const cpu = readPressure(proc, "cpu", "some", "avg300") ?? 0;
+  const memory = readPressure(proc, "memory", "full", "avg300") ?? 0;
+  const io = readPressure(proc, "io", "full", "avg300") ?? 0;
+  const parts = [
+    ...(cpu >= 50 ? [`tasks waited for a CPU ${cpu}% of the time`] : []),
+    ...(memory >= 10 ? [`everything stalled for memory ${memory}%`] : []),
+    ...(io >= 25 ? [`everything stalled for disk ${io}%`] : []),
+  ];
+  return parts.length === 0 ? undefined : `in the last 5 minutes ${parts.join(", ")}`;
+}
+
 const slotLane = (job: Job): Job["lane"] | undefined =>
   job.slot === undefined ? undefined : job.slot.startsWith("light") ? "light" : "heavy";
 
@@ -166,6 +187,18 @@ function recent(logged: Job[], match: (job: Job) => boolean): number | undefined
   }
   times.sort((a, b) => a - b);
   return times.length === 0 ? undefined : times[Math.floor((times.length - 1) / 2)];
+}
+
+/**
+ * The median time the lane's jobs that started in the last hour spent in the queue, for the line a
+ * waiting job prints. Undefined when none started.
+ */
+export function recentWait(logged: Job[], lane: Job["lane"], now: number): number | undefined {
+  const waits = logged
+    .filter((j) => j.lane === lane && j.startedAt !== undefined && now - j.startedAt <= 3600)
+    .map((j) => j.startedAt! - j.submittedAt)
+    .sort((a, b) => a - b);
+  return waits[Math.floor((waits.length - 1) / 2)];
 }
 
 /**
@@ -470,6 +503,35 @@ function sliceHasRoom(machine: Machine, slice: string, kb: number, maxStall: num
   );
 }
 
+/**
+ * Whether systemd-oomd is set to kill in a slice whose memory stall has reached its limit. It acts
+ * on the stall alone, whether or not memory is short, so a job that starts above the limit is
+ * killed within seconds.
+ */
+function oomdWouldKill(machine: Machine, slice: string): boolean {
+  const show = (property: string): string =>
+    spawnSync(machine.systemctl, ["--user", "show", "-P", property, slice], {
+      encoding: "utf8",
+      env: runtimeEnv(machine),
+    }).stdout.trim();
+  if (show("ManagedOOMMemoryPressure") !== "kill") return false;
+  const group = show("ControlGroup");
+  const own = show("ManagedOOMMemoryPressureLimit");
+  // An empty answer is a lookup that failed, and then nothing is known about the limit.
+  if (group === "" || own === "") return false;
+  // systemd gives the unit's limit as a share of 2^32. 0 is its default and means the limit of
+  // oomd.conf, which only systemd-oomd reports once its drop-in files are applied.
+  const fromDaemon = (): number => {
+    const told = spawnSync(machine.oomctl, { encoding: "utf8", env: runtimeEnv(machine) });
+    return Number(/^Default Memory Pressure Limit: ([\d.]+)%/m.exec(told.stdout ?? "")?.[1]);
+  };
+  const limit = Number(own) > 0 ? (Number(own) / 2 ** 32) * 100 : fromDaemon();
+  // Without a known limit there is nothing to wait for: a guessed default could hold a retry back.
+  if (!(limit > 0)) return false;
+  const pressure = cgroupFile(join(machine.cgroup, group), "memory.pressure") ?? "";
+  return Number(/^full .*avg10=([\d.]+)/m.exec(pressure)?.[1]) >= limit;
+}
+
 /** Half the stall at which the wrapper host's guard kills, so jobs stop joining before it starts. */
 const ADMIT_STALL = 10;
 
@@ -576,10 +638,23 @@ export function runLocal(
         ...(oom === undefined ? (stopped ? { why: "cancelled" } : {}) : { why: "oom" }),
       });
       if (oom === undefined) {
-        if (result.timedOut)
+        // The lines above announced a retry, so the caller reads here how it ended.
+        if (attempt === 2 && !stopped)
           say(
-            `stopped after ${duration(job.max)} because FLEETJOBS_MAX is ${job.max}s. If it needs longer, rerun with a higher FLEETJOBS_MAX; if it hung, find out why.`,
+            exit === 0
+              ? "the retry passed."
+              : `the retry exited ${exit}, and nothing reports a memory kill this time, so that is the job's result.`,
           );
+        if (result.timedOut) {
+          const busy = busyText(machine.proc);
+          say(
+            `stopped after ${duration(job.max)} because FLEETJOBS_MAX is ${job.max}s. ${
+              busy === undefined
+                ? "If it needs longer, rerun with a higher FLEETJOBS_MAX; if it hung, find out why."
+                : `This machine showed pressure lately (${busy}), so the job may only have been slow: rerun it with FLEETJOBS_MAX=${job.max * 2}. If it stops again at a quieter time, find out why it hangs.`
+            }`,
+          );
+        }
         break;
       }
       exit = OOM_EXIT;
@@ -617,8 +692,8 @@ export function runLocal(
 
   /**
    * Waits up to FLEETJOBS_OOM_WAIT seconds (default 180) until the killed job's peak plus 2 GB is free
-   * (at least what the lane needs, at most 12 GB) and nothing stalls for lack of it, on the host or
-   * in the slice above fleetjobs'.
+   * (at least what the lane needs, at most 12 GB), nothing stalls for lack of it, on the host or
+   * in the slice above fleetjobs', and that slice's stall is under the limit systemd-oomd kills at.
    */
   async function waitForMemory(peakKb: number): Promise<boolean> {
     const wait = Number(machine.env.FLEETJOBS_OOM_WAIT ?? 180);
@@ -632,7 +707,8 @@ export function runLocal(
       if (
         available >= need &&
         (available >= SHORT_KB || pressure(machine.proc, "memory", "full") < 5) &&
-        sliceHasRoom(machine, parentSlice(machine.env), peakKb, 5)
+        sliceHasRoom(machine, parentSlice(machine.env), peakKb, 5) &&
+        !oomdWouldKill(machine, parentSlice(machine.env))
       )
         return true;
       await sleep(machine.pollMs);

@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-/** The kernel's ten-second average as a whole percent, or null if unavailable. */
+/** The kernel's average over ten seconds, or five minutes, as a whole percent, or null if unavailable. */
 export function readPressure(
   proc: string,
   resource: "cpu" | "io" | "memory",
   kind: "some" | "full",
+  window: "avg10" | "avg300" = "avg10",
 ): number | null {
   let text: string;
   try {
@@ -14,7 +15,7 @@ export function readPressure(
     return null;
   }
   const line = text.split("\n").find((l) => l.startsWith(`${kind} `));
-  const value = Math.floor(Number(/avg10=([\d.]+)/.exec(line ?? "")?.[1]));
+  const value = Math.floor(Number(new RegExp(`${window}=([\\d.]+)`).exec(line ?? "")?.[1]));
   return Number.isNaN(value) ? null : value;
 }
 

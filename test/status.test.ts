@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,17 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { testJob } from "./job.ts";
 import { listJobs } from "../src/jobs.ts";
 import type { Job } from "../src/schema.ts";
-import {
-  endJob,
-  ensureStore,
-  jobDir,
-  liveJobs,
-  loggedSince,
-  peekJobs,
-  self,
-  setKey,
-  writeJob,
-} from "../src/store.ts";
+import { endJob, ensureStore, jobDir, loggedSince, self, setKey, writeJob } from "../src/store.ts";
 
 let after: ((op: string, path: string) => Promise<void>) | undefined;
 
@@ -77,6 +67,32 @@ async function running(n = 1): Promise<Job> {
   return job;
 }
 
+it("shows the caller's own jobs before a busy queue can hide them", async () => {
+  const mine = await fs.mkdtemp(join(tmpdir(), "fleetjobs-mine-"));
+  await fs.mkdir(join(mine, ".git"));
+  const first = await running();
+  for (let n = 2; n <= 40; n++) {
+    const job = { ...first, id: `j${n}`, key: `k${n}`, submittedAt: first.submittedAt + n };
+    // The caller's job is the newest one, as it is right after a submit.
+    if (n === 40) Object.assign(job, { cwd: mine, worktree: mine, state: "queued" });
+    await fs.mkdir(jobDir(job.id));
+    await writeJob(job);
+    await setKey(job.key, job.id);
+  }
+  const status = (cwd: string, ...args: string[]) =>
+    execFileSync(
+      process.execPath,
+      [join(import.meta.dirname, "../src/cli.ts"), "status", "--format", "agent", ...args],
+      { encoding: "utf8", cwd },
+    );
+  const elsewhere = status(tmpdir(), "--max-chars", "1000");
+  expect(elsewhere).toMatch(/hidden: \d+ lines\. rerun: .*--full/);
+  expect(elsewhere).not.toContain("j40  queued");
+  expect(status(mine, "--max-chars", "1000")).toMatch(/^[^\n]*\nj40  queued/);
+  expect(status(mine, "--full")).toMatch(/j39 .*\nj40  queued/);
+  await fs.rm(mine, { recursive: true, force: true });
+});
+
 it("shows live jobs before finished jobs can fill the agent report", async () => {
   const job = await running();
   const finished = Array.from({ length: 20 }, (_, i) =>
@@ -107,6 +123,40 @@ it("shows live jobs before finished jobs can fill the agent report", async () =>
     schema: "fleetjobs/status@1",
     jobs: await listJobs(),
   });
+});
+
+it("reports a lane whose oldest queued job has waited 15 minutes, not no problems", async () => {
+  const status = (format: string): string => {
+    const cli = join(import.meta.dirname, "../src/cli.ts");
+    const ran = spawnSync(process.execPath, [cli, "status", "--format", format], {
+      encoding: "utf8",
+    });
+    return ran.stdout + ran.stderr;
+  };
+  const job = await running();
+  expect(status("agent")).toContain("no problems");
+  for (const [n, minutes] of [
+    [2, 82],
+    [3, 20],
+  ] as const) {
+    const waiting = { ...job, id: `j${n}`, key: `k${n}`, state: "queued" as const };
+    await fs.mkdir(jobDir(waiting.id));
+    await writeJob({ ...waiting, submittedAt: Date.now() / 1000 - minutes * 60 });
+    await setKey(waiting.key, waiting.id);
+  }
+  // Back from three hours on a host a minute ago: only that minute is time in this queue.
+  const back = { ...job, id: "j4", key: "k4", state: "queued" as const };
+  await fs.mkdir(jobDir(back.id));
+  const at = Date.now() / 1000;
+  await writeJob({ ...back, submittedAt: at - 3 * 3600, requeuedAt: at - 60 });
+  await setKey(back.key, back.id);
+  // The agent report leaves a warning's text out, so its first line has to carry the numbers.
+  const [verdict] = status("agent").split("\n");
+  expect(verdict).not.toContain("no problems");
+  expect(verdict).toMatch(/; slow: heavy has 3 queued, the oldest for 82m\d\ds\.$/);
+  expect(status("text")).toMatch(
+    /The heavy lane is slow: 3 queued, the oldest for 82m\d\ds, and 1 running\. A new heavy job may wait as long/,
+  );
 });
 
 describe("status with a stale queue lock", () => {
@@ -153,43 +203,27 @@ describe("status while a job ends", () => {
     expect((await fs.readdir(join(dir, "keys"))).sort()).toEqual([first.key, last.key]);
   });
 
-  it("looks without removing the key of a job whose owner died", async () => {
-    const dead = { ...(await running(2)), owner: { pid: 4194305, start: 1 } };
-    await writeJob(dead);
-    const live = await running();
-    expect(peekJobs()).toEqual([live]);
-    expect((await fs.readdir(join(dir, "keys"))).sort()).toEqual(["k1", "k2"]);
-    expect(liveJobs()).toEqual([live]);
-    expect(await fs.readdir(join(dir, "keys"))).toEqual(["k1"]);
-  });
-
   it("keeps a live job's key after a read error", async () => {
     const job = await running();
-    const real = await vi.importActual<typeof import("node:fs")>("node:fs");
-    vi.mocked(readFileSync).mockImplementation(((path: string, options: "utf8") => {
-      if (path === join(dir, "keys", job.key))
+    after = async (op, path) => {
+      if (op === "readFile" && path === join(dir, "keys", job.key))
         throw Object.assign(new Error("key read failed"), { code: "EIO" });
-      return real.readFileSync(path, options);
-    }) as typeof readFileSync);
+    };
     await expect(listJobs()).rejects.toThrow("key read failed");
-    vi.mocked(readFileSync).mockRestore();
+    after = undefined;
     expect(await listJobs()).toEqual([job]);
   });
 
   it("keeps a job when reading its owner's process fails", async () => {
-    // Another live process, so the read that fails is the job's and not the lock's.
-    const stat = readFileSync(`/proc/${process.ppid}/stat`, "utf8");
-    const start = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
-    const job = { ...(await running()), owner: { pid: process.ppid, start } };
-    await writeJob(job);
-    const real = await vi.importActual<typeof import("node:fs")>("node:fs");
-    vi.mocked(readFileSync).mockImplementation(((path: string, options: "utf8") => {
-      if (path === `/proc/${process.ppid}/stat`)
-        throw Object.assign(new Error("process read failed"), { code: "EMFILE" });
-      return real.readFileSync(path, options);
-    }) as typeof readFileSync);
+    const job = await running();
+    after = async (op, path) => {
+      if (op === "readFile" && path === join(jobDir(job.id), "job.json"))
+        vi.mocked(readFileSync).mockImplementationOnce(() => {
+          throw Object.assign(new Error("process read failed"), { code: "EMFILE" });
+        });
+    };
     await expect(listJobs()).rejects.toThrow("process read failed");
-    vi.mocked(readFileSync).mockRestore();
+    after = undefined;
     expect(await listJobs()).toEqual([job]);
   });
 

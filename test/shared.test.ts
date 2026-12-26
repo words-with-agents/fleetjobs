@@ -22,10 +22,12 @@ import type { Job } from "../src/schema.ts";
 import {
   abandoned,
   addWaiter,
+  checkSlot,
   ensureStore,
   jobDir,
   loggedSince,
   pruneJobs,
+  readIfPresent,
   readJob,
   self,
   watched,
@@ -189,6 +191,7 @@ exec "$@"
       cgroup: join(dir, "cgroup"),
       systemdRun,
       systemctl,
+      oomctl: "oomctl",
       choom: undefined,
       configFile: join(dir, "config.json"),
       storeDir: store,
@@ -208,6 +211,14 @@ exec "$@"
 });
 
 describe("the queue lock", () => {
+  it("checks the queue when a shared wait has a nonnumeric timestamp", async () => {
+    await ensureStore();
+    const local = job({ remote: "never", state: "queued" });
+    const snapshot = { now: String(Date.now()), waits: { [local.id]: "busy" } };
+    await writeFile(join(dir, "store/queue.waits"), JSON.stringify(snapshot));
+    expect(await checkSlot(local, 10_000, async () => undefined)).toBeUndefined();
+  });
+
   it("lets one of many waiters take it from a dead holder", async () => {
     await ensureStore();
     // A pid above the kernel's maximum names no process.
@@ -224,6 +235,26 @@ describe("the queue lock", () => {
       ),
     );
     expect(overlaps).toBe(0);
+  });
+
+  it("removes the files that killed waiters left, and keeps a live or new one", async () => {
+    await ensureStore();
+    const old = Date.now() / 1000 - 3600;
+    const { pid, start } = self();
+    const files = {
+      "queue.lock.4194305.aaaaaa": "4194305 1",
+      "queue.lock.4194306.bbbbbb": "4194306 1",
+      [`queue.lock.${pid}.cccccc`]: `${pid} ${start}`,
+    };
+    for (const [name, text] of Object.entries(files))
+      await writeFile(join(dir, "store", name), text);
+    for (const name of ["queue.lock.4194305.aaaaaa", `queue.lock.${pid}.cccccc`])
+      await utimes(join(dir, "store", name), old, old);
+    await pruneJobs(Date.now() / 1000);
+    const left = (await readdir(join(dir, "store"))).filter((name) =>
+      name.startsWith("queue.lock."),
+    );
+    expect(left.sort()).toEqual(["queue.lock.4194306.bbbbbb", `queue.lock.${pid}.cccccc`].sort());
   });
 
   it("takes the lock from a dead holder whose clearer died too", async () => {
@@ -302,6 +333,25 @@ describe("queued jobs", () => {
     expect(stderr).toContain(`job ${id} is waiting`);
     expect(stderr).toContain(`fj wait ${id}`);
   }, 10_000);
+
+  it("shares local wait reasons and drops them when a job leaves", async () => {
+    const ids = [];
+    for (let i = 0; i < 5; i++)
+      ids.push(await submit(["true", String(i)], { cwd: dir, remote: "never" }));
+    const last = ids.at(-1)!;
+    const file = join(dir, "store/queue.waits");
+    await expect.poll(() => readIfPresent(file), { timeout: 5000 }).toContain(last);
+
+    const local = job({ id: last, remote: "never", state: "queued" });
+    const check = async () => undefined;
+    expect(await checkSlot(local, 10_000, check)).toEqual(expect.any(String));
+    expect(await checkSlot(local, 0, check)).toBeUndefined();
+    expect(await checkSlot({ ...local, remote: "auto" }, 10_000, check)).toBeUndefined();
+    expect(await checkSlot({ ...local, id: "new" }, 10_000, check)).toBeUndefined();
+
+    await Promise.all(ids.map((id) => cancel(id)));
+    expect(await withLock(() => readIfPresent(file))).toBeUndefined();
+  }, 20_000);
 
   it("starts a queued job as soon as the one before it ends, not at its next tick", async () => {
     await config({ heavy: 1, idle: 0, light: 0, lightExtra: 0 });
