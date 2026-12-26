@@ -89,6 +89,41 @@ it("holds every job while memory is short", () => {
   ]);
 });
 
+it("uses a host for light jobs only when it beats waiting here", () => {
+  const queued = [job("lint", { lane: "light", estimate: 10 })];
+  const runningLight = (estimate: number) => [running("x", "light-1", { estimate })];
+  const queue = state({ queued, hosts: [host], running: runningLight(90) });
+  expect(schedule(queue)).toEqual([{ id: "lint", start: host.name, finishAt: NOW + 25_000 }]);
+  expect(scheduleStarts(queue)).toEqual(schedule(queue));
+  expect(schedule({ ...queue, running: runningLight(18) })[0]).toHaveProperty("wait");
+  expect(schedule({ ...queue, running: [], hosts: [{ ...host, speed: 10 }] })[0]).toMatchObject({
+    slot: "light-1",
+  });
+});
+
+it("keeps host slots for eligible heavy jobs and respects local-only light jobs", () => {
+  const lint = job("lint", { lane: "light", estimate: 10 });
+  const queued = [lint, job("build", { estimate: 10 })];
+  const queue = state({ queued, hosts: [host], running: [...busy, running("z", "light-1")] });
+  expect(scheduleStarts(queue)).toMatchObject([{ id: "build", start: host.name }]);
+  expect(scheduleStarts({ ...queue, queued: [{ ...lint, remote: "never" }] })).toEqual([]);
+  expect(scheduleStarts({ ...queue, queued: [lint], hosts: [{ ...host, busy: "down" }] })).toEqual(
+    [],
+  );
+});
+
+it("uses just one slot on an idle host in fair-share order", () => {
+  const queue = state({
+    queued: [job("new", { lane: "light" }), job("old", { lane: "light", submittedAt: NOW - 1000 })],
+    hosts: [{ ...host, slots: 2 }],
+    local: { memAvailableKb: 0, idle: false, lightRoom: false },
+  });
+  const starts = scheduleStarts(queue);
+  expect(starts).toMatchObject([{ id: "old", start: host.name }]);
+  expect(starts).toEqual(schedule(queue).filter((d) => "start" in d));
+  expect(scheduleStarts({ ...queue, hosts: [{ ...host, slots: 2, running: 1 }] })).toEqual([]);
+});
+
 it("sends a job where it finishes first, counting the copy and the host's speed", () => {
   const nearlyDone = [
     running("x", "heavy-1", { estimate: 20, startedAt: NOW - 5000 }),
@@ -253,7 +288,7 @@ it("skips a host that says it is busy and fills only its free slots", () => {
   expect(places([{ ...two, running: 2 }])).toEqual(["wait", "wait", "wait"]);
 });
 
-it("keeps light jobs in the light slots, and opens light-2 only with room", () => {
+it("uses light-2 before a fast host when the light lane has room", () => {
   const queue = (lightRoom: boolean) =>
     state({
       queued: [job("lint", { lane: "light" })],
@@ -261,7 +296,7 @@ it("keeps light jobs in the light slots, and opens light-2 only with room", () =
       local: { memAvailableKb: 16 * GB, idle: true, lightRoom },
       hosts: [fast],
     });
-  expect(schedule(queue(false))).toEqual([{ id: "lint", wait: `light-1 frees first${held("l")}` }]);
+  expect(schedule(queue(false))).toMatchObject([{ id: "lint", start: fast.name }]);
   expect(schedule(queue(true))).toMatchObject([{ id: "lint", start: "local", slot: "light-2" }]);
 });
 

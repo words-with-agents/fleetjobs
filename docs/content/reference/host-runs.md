@@ -13,7 +13,7 @@ A job runs on a host only when every rule passes; waiting lines omit the first r
 
 | Rule | Waiting reason (`<why>`) |
 | --- | --- |
-| Heavy lane, `FLEETJOBS_LOCAL=1` not set, at least one host in [Config file](/reference/config) | (not printed) |
+| `FLEETJOBS_LOCAL=1` not set, at least one host in [Config file](/reference/config) | (not printed) |
 | Command matches remote words and no local words (lifted by `FLEETJOBS_REMOTE=1`) | `only builds, tests, typechecks and lint run elsewhere` |
 | Inside a git checkout | `it is not in a git checkout` |
 | `origin` matches no `never` pattern | `the config keeps <pattern> here` |

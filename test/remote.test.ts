@@ -854,8 +854,16 @@ describe("which jobs may leave", () => {
     return "local" in m ? m.local : undefined;
   };
 
-  it("keeps light jobs, FLEETJOBS_LOCAL and repositories the config names here", async () => {
-    expect(why(job({ lane: "light" }))).toBe("light jobs run here");
+  it("applies the same leave rules to light jobs", async () => {
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "");
+    const lint = job({ lane: "light", remote: "auto", argv: ["pnpm", "lint"] });
+    expect(why(lint)).toBeUndefined();
+    expect(why({ ...lint, remote: "never" })).toBe("FLEETJOBS_LOCAL=1 keeps it here");
+    await writeFile(join(repo(), ".env"), "");
+    expect(why(lint)).toContain("holds secrets");
+  });
+
+  it("keeps FLEETJOBS_LOCAL and repositories the config names here", async () => {
     expect(why(job({ remote: "never" }))).toBe("FLEETJOBS_LOCAL=1 keeps it here");
     git("remote", "add", "origin", "git@github.com:acme/portal.git");
     expect(why(job())).toBe("the config keeps acme/* here");
@@ -1077,6 +1085,19 @@ describe("the supervisor with hosts", () => {
       join(home(), ".config/fleetjobs/config.json"),
       JSON.stringify({ local, hosts: [host("h1", { speed })], never: ["acme/*"] }),
     );
+
+  it("runs a queued light job on a host when local light slots are closed", async () => {
+    await fastHost({ light: 0, lightExtra: 0 }, 1);
+    const id = await submit(["sh", "-c", "echo ok > out.txt"], {
+      cwd: repo(),
+      remote: "any",
+      lane: "light",
+    });
+    expect(await wait(id)).toBe(0);
+    expect(await readFile(join(repo(), "out.txt"), "utf8")).toBe("ok\n");
+    expect(await readJob(id)).toMatchObject({ where: "h1", lane: "light" });
+    await settle(join(dir, "store"));
+  }, 20_000);
 
   it("places a job on the host when the config closes the local slots", async () => {
     // As fast as this machine, the host loses to a local slot until the config closes them.

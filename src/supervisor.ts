@@ -164,25 +164,31 @@ const history = await readHistory();
 job = { ...job, ...classify(job, history) };
 /** What the lane's jobs waited lately, read once: the first waiting line says it. */
 const usualWait = recentWait(history, job.lane, now());
-const remoteConfig = await readRemoteConfig(machine.configFile, warn);
-const remote = eligibility(job, remoteConfig);
-// The scheduler places a job on a host only while its record allows it.
-const mirror: Mirror | undefined = "local" in remote ? undefined : remote;
-/** Why a heavy job that could have gone to a host stays here, for the waiting line. */
-const stays =
-  "local" in remote &&
-  job.lane === "heavy" &&
-  job.remote !== "never" &&
-  remoteConfig.hosts.length > 0
-    ? remote.local
-    : undefined;
+let mirror: Mirror | undefined;
+let trustId = "";
+let stays: string | undefined;
 // An unreadable table could be keeping this command local after a disagreement.
 async function mustStayLocal(key: string): Promise<boolean> {
   const table = await readTrust().catch(trustFailure);
   return table === undefined || localOnly(table[key], job.argv, now());
 }
-const trustId = mirror === undefined ? "" : trustKey(mirror.rootCommit, job.argv);
-if (mirror === undefined || (await mustStayLocal(trustId))) job = { ...job, remote: "never" };
+async function prepareHost(mode: Job["remote"]): Promise<void> {
+  const config = await readRemoteConfig(machine.configFile, warn);
+  const remote = eligibility({ ...job, remote: mode }, config);
+  if ("local" in remote) {
+    if (config.hosts.length > 0) stays = remote.local;
+    return;
+  }
+  trustId = trustKey(remote.rootCommit, job.argv);
+  if (await mustStayLocal(trustId)) return;
+  mirror = remote;
+  job = { ...job, remote: mode };
+}
+
+// A light job that can start here skips inspecting the checkout and probing hosts.
+const requested = job.remote;
+job = { ...job, remote: "never" };
+if (job.lane === "heavy" && requested !== "never") await prepareHost(requested);
 await writeJob(job);
 try {
   writeSync(3, "ready\n");
@@ -401,6 +407,10 @@ async function takeSlot(): Promise<boolean> {
       return undefined;
     });
     if (reason === undefined) return true;
+    if (job.lane === "light" && !waited && attempts.length === 0 && requested !== "never") {
+      await prepareHost(requested);
+      if (mirror !== undefined) await writeJob(job);
+    }
     const behind =
       ahead === 0 ? "" : `, behind ${ahead} other ${job.lane} job${ahead === 1 ? "" : "s"}`;
     if (saidAt === undefined)

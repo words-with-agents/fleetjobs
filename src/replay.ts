@@ -240,7 +240,7 @@ class Capacity {
     hasLight: boolean,
     hasHeavy: boolean,
     hasShortHeavy: boolean,
-    hasRemoteHeavy: boolean,
+    hasRemote: boolean,
   ): boolean {
     const nowMs = t * 1000;
     let heavyBusy = 0;
@@ -257,7 +257,7 @@ class Capacity {
         else if (job.slot === SLOTS.idle) heavyBusy |= 4;
       }
     }
-    if (hasRemoteHeavy && hosts.length > 0) {
+    if (hasRemote && hosts.length > 0) {
       for (const h of hosts) {
         let onHost = 0;
         for (const { job } of running.values()) if (job.where === h.name) onHost++;
@@ -481,15 +481,15 @@ function simulate(
   let qLight = 0;
   let qHeavy = 0;
   let qShortHeavy = 0;
-  let qRemoteHeavy = 0;
+  let qRemote = 0;
   let minDeadline = Infinity;
   const addQueued = (s: Sim) => {
     queued.set(s.job.id, s);
+    if (s.job.remote !== "never") qRemote++;
     if (s.job.lane === "light") qLight++;
     else {
       qHeavy++;
       if (s.job.class === "short") qShortHeavy++;
-      if (s.job.remote !== "never") qRemoteHeavy++;
     }
     if (s.deadline !== undefined) {
       deadlines.set(s.job.id, s.deadline);
@@ -498,11 +498,11 @@ function simulate(
   };
   const removeQueued = (id: string, s: Sim) => {
     queued.delete(id);
+    if (s.job.remote !== "never") qRemote--;
     if (s.job.lane === "light") qLight--;
     else {
       qHeavy--;
       if (s.job.class === "short") qShortHeavy--;
-      if (s.job.remote !== "never") qRemoteHeavy--;
     }
     if (s.deadline !== undefined) {
       deadlines.delete(id);
@@ -531,7 +531,7 @@ function simulate(
     running.set(s.job.id, s);
   };
   const checkBlocked = (at: number) =>
-    capacity.blocked(at, running, hosts, qLight > 0, qHeavy > 0, qShortHeavy > 0, qRemoteHeavy > 0);
+    capacity.blocked(at, running, hosts, qLight > 0, qHeavy > 0, qShortHeavy > 0, qRemote > 0);
 
   while (next < sims.length || queued.size > 0 || running.size > 0) {
     for (const [id, s] of running) {
