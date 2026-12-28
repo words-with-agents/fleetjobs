@@ -231,24 +231,22 @@ it("keeps a job that must stay local here when a host would finish it sooner", (
   expect(schedule(short)).toEqual([{ id: "a", wait: "less than 4 GB of memory is free" }]);
 });
 
-it("starts a remote failure being confirmed before every other job", () => {
-  const decisions = schedule(
-    state({
-      queued: [
-        job("old", { submittedAt: NOW - 3_600_000 }),
-        job("check", { class: "confirm" }),
-        job("quick", { class: "short", submittedAt: NOW - 3_600_000 }),
-      ],
-      running: [running("x", "heavy-1"), running("l", "light-1")],
-      usage: { check: 1e9 },
-    }),
-  );
-  expect(decisions[0]).toEqual({
+it("starts a remote failure being confirmed 30 minutes ahead, whatever its worktree used", () => {
+  const first = (waitedMs: number) =>
+    schedule(
+      state({
+        queued: [job("old", { submittedAt: NOW - waitedMs }), job("check", { class: "confirm" })],
+        running: [running("x", "heavy-1"), running("l", "light-1")],
+        usage: { check: 1e9 },
+      }),
+    )[0];
+  expect(first(1_799_000)).toEqual({
     id: "check",
     start: "local",
     slot: "heavy-2",
     finishAt: NOW + 60_000,
   });
+  expect(first(1_801_000)!.id).toBe("old");
 });
 
 it("puts a short job ten minutes ahead of a normal one", () => {

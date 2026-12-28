@@ -10,6 +10,8 @@ export const SLOTS = {
 
 /** Usage halves every 30 minutes, so a session that used little goes first. */
 export const HALF_LIFE = 1800;
+/** The seconds a remote failure being confirmed starts ahead of the other jobs. */
+const CONFIRM_AHEAD = 1800;
 const GB = 1024 * 1024;
 /** What a job without history is assumed to take, in seconds. */
 const UNKNOWN_ESTIMATE = 60;
@@ -170,7 +172,8 @@ function freeLocalSlots(state: QueueState): Set<string> {
 /**
  * Lower goes first: the worktree's decayed slot-seconds, plus the seconds its jobs hold a heavy
  * slot now, minus the seconds this job has waited. Short jobs start 10 minutes ahead. A remote
- * failure being confirmed goes before everything.
+ * failure being confirmed starts 30 minutes ahead whatever its worktree used: its caller already
+ * waited for the host, but one confirmation after another must not hold a job here for hours.
  */
 function score(job: Job, state: QueueState, runningHeavy: ReadonlyMap<string, number[]>): number {
   // Preserve addition order so fractional ties still go to the older job.
@@ -178,7 +181,7 @@ function score(job: Job, state: QueueState, runningHeavy: ReadonlyMap<string, nu
   const durations = runningHeavy.get(job.worktree);
   if (durations) for (const duration of durations) s += duration;
   if (job.class === "short") s -= 600;
-  if (job.class === "confirm") s = -1e12;
+  if (job.class === "confirm") s = -seconds(state.now - job.submittedAt) - CONFIRM_AHEAD;
   return s;
 }
 

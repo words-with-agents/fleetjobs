@@ -27,7 +27,7 @@ Local jobs run in systemd scopes in one slice (`FLEETJOBS_SLICE`), under the sli
 
 ## Order and finishes first
 
-Light jobs place before heavy ones. Within a lane, lowest score goes first; older jobs win ties. Score is the checkout's decayed local heavy usage, plus seconds its heavy jobs hold here now, minus seconds waited. A checkout is the nearest parent folder with `.git`. Short jobs start 10 minutes ahead, and `confirm` reruns (suspect host failures rerun here; [Trust](/guide/trust)) go first.
+Light jobs place before heavy ones. Within a lane, lowest score goes first; older jobs win ties. Score is the checkout's decayed local heavy usage, plus seconds its heavy jobs hold here now, minus seconds waited. A checkout is the nearest parent folder with `.git`. Short jobs start 10 minutes ahead. `confirm` reruns (suspect host failures rerun here; [Trust](/guide/trust)) start 30 minutes ahead, whatever their checkout used.
 
 A light job tries a local slot first. If it has to wait, it can use one slot on an idle host when that saves time and no queued heavy job can use a host.
 
