@@ -293,6 +293,22 @@ describe("a run on a host", () => {
     expect(result.attempt.why).toBe("copy-back failed");
   });
 
+  it("leaves out a node_modules that links to another checkout, and removes one an earlier copy left", async () => {
+    const mirror = join(hosts(), "h1", "overflow", `mirror${repo()}`);
+    await mkdir(mirror, { recursive: true });
+    await symlink(join(dir, "elsewhere"), join(mirror, "node_modules"));
+    await symlink(join(dir, "elsewhere"), join(repo(), "node_modules"));
+    const result = await runOn(["sh", "-c", "test ! -L node_modules"]);
+    expect(result.exit).toBe(0);
+  });
+
+  it("keeps the node_modules a host installed when the checkout links its own", async () => {
+    const installed = join(hosts(), "h1", "overflow", `mirror${repo()}`, "node_modules", "dep");
+    await mkdir(installed, { recursive: true });
+    await symlink(join(dir, "elsewhere"), join(repo(), "node_modules"));
+    expect((await runOn(["sh", "-c", "test -d node_modules/dep"])).exit).toBe(0);
+  });
+
   it("brings back a node_modules folder the job writes into its output, not the installed one", async () => {
     await writeFile(join(repo(), "package.json"), "{}\n");
     const result = await runOn([
