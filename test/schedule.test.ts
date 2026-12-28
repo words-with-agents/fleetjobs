@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { scheduleStarts } from "../src/policy.ts";
+import { scheduleStarts, scheduleWithBorrow } from "../src/policy.ts";
 import { schedule } from "../src/schedule.ts";
 import type { Job, QueueState } from "../src/schema.ts";
 
@@ -76,6 +76,23 @@ it("lends light-1 to a short heavy job while no light job waits", () => {
   expect(decisions[0]).toMatchObject({ id: "l", start: "local", slot: "light-1" });
   expect(decisions[1]).toMatchObject({ id: "s" });
   expect(decisions[1]).toHaveProperty("wait");
+});
+
+it("lends the light slot to a short job so a longer job can start too", () => {
+  const queue = state({
+    queued: [job("short", { class: "short" }), job("build")],
+    running: [running("active", "heavy-1")],
+  });
+  for (const hosts of [[], [host]]) {
+    const current = { ...queue, hosts };
+    expect(scheduleStarts(current)).toEqual(schedule(current));
+    expect(schedule(current)).toMatchObject([
+      { id: "short", slot: "light-1" },
+      { id: "build", slot: "heavy-2" },
+    ]);
+  }
+  expect(scheduleWithBorrow(queue, false)[0]).toMatchObject({ slot: "heavy-2" });
+  expect(schedule({ ...queue, running: [] })[0]).toMatchObject({ slot: "heavy-1" });
 });
 
 it("holds every job while memory is short", () => {
@@ -231,24 +248,22 @@ it("keeps a job that must stay local here when a host would finish it sooner", (
   expect(schedule(short)).toEqual([{ id: "a", wait: "less than 4 GB of memory is free" }]);
 });
 
-it("starts a remote failure being confirmed before every other job", () => {
-  const decisions = schedule(
-    state({
-      queued: [
-        job("old", { submittedAt: NOW - 3_600_000 }),
-        job("check", { class: "confirm" }),
-        job("quick", { class: "short", submittedAt: NOW - 3_600_000 }),
-      ],
-      running: [running("x", "heavy-1"), running("l", "light-1")],
-      usage: { check: 1e9 },
-    }),
-  );
-  expect(decisions[0]).toEqual({
+it("starts a remote failure being confirmed 30 minutes ahead, whatever its worktree used", () => {
+  const first = (waitedMs: number) =>
+    schedule(
+      state({
+        queued: [job("old", { submittedAt: NOW - waitedMs }), job("check", { class: "confirm" })],
+        running: [running("x", "heavy-1"), running("l", "light-1")],
+        usage: { check: 1e9 },
+      }),
+    )[0];
+  expect(first(1_799_000)).toEqual({
     id: "check",
     start: "local",
     slot: "heavy-2",
     finishAt: NOW + 60_000,
   });
+  expect(first(1_801_000)!.id).toBe("old");
 });
 
 it("puts a short job ten minutes ahead of a normal one", () => {
@@ -389,4 +404,30 @@ it("holds only heavy jobs while between 2 and 4 GB are free", () => {
     { id: "a", wait: "less than 4 GB of memory is free" },
   ]);
   expect(scheduleStarts(queue)).toEqual(schedule(queue).filter((d) => "start" in d));
+});
+
+it("leaves a host slot for another checkout while its mirror is in use", () => {
+  const queue = state({
+    queued: [job("same", { worktree: "active" }), job("other")],
+    running: [...busy, running("active", "", { where: host.name })],
+    hosts: [{ ...host, slots: 2, running: 1, speed: 2 }],
+  });
+  expect(schedule(queue)[0]).toHaveProperty("wait");
+  expect(scheduleStarts(queue)).toMatchObject([{ id: "other", start: host.name }]);
+});
+
+it("uses a second host for the same checkout in one round", () => {
+  const queue = state({
+    queued: [job("a"), job("b", { worktree: "a" })],
+    running: busy,
+    hosts: [
+      { ...host, slots: 2, speed: 2 },
+      { ...host, name: "second", speed: 1 },
+    ],
+  });
+  expect(scheduleStarts(queue)).toEqual(schedule(queue));
+  expect(schedule(queue)).toMatchObject([
+    { id: "a", start: host.name },
+    { id: "b", start: "second" },
+  ]);
 });
