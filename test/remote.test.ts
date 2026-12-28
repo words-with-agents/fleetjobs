@@ -694,6 +694,29 @@ exit 24
     expect(result.stderr).toContain("did not find out/fixtures on h1");
   });
 
+  it("asks for a local run when a shell did not find a git-ignored script", async () => {
+    await mkdir(join(repo(), "out"));
+    await writeFile(join(repo(), "out", "check"), "exit 0\n");
+    for (const shell of ["bash", "sh"]) {
+      const result = await runOn([shell, "out/check"]);
+      expect(result.rerun).toBe("environment");
+      expect(result.stderr).toContain("did not find out/check on h1");
+    }
+  });
+
+  it("asks for a local run when the job missed a browser this checkout keeps in a git-ignored folder", async () => {
+    const browser = join(repo(), "out", "browsers", "chrome");
+    await mkdir(dirname(browser), { recursive: true });
+    await writeFile(browser, "");
+    // As with PLAYWRIGHT_BROWSERS_PATH, the path reaches the job in a variable.
+    const result = await runOn(
+      ["sh", "-c", 'echo "browserType.launch: Executable doesn\'t exist at $BROWSER" >&2; exit 1'],
+      { env: { BROWSER: browser } },
+    );
+    expect(result.rerun).toBe("environment");
+    expect(result.stderr).toContain(`did not find ${browser} on h1`);
+  });
+
   it("keeps the failure of a job that missed a file this checkout lacks too", async () => {
     const result = await runOn(scan("out/nowhere"));
     expect(result).toMatchObject({ exit: 1 });

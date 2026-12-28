@@ -475,7 +475,9 @@ function rerunFor(started: boolean, exit: number): RemoteResult["rerun"] {
   return exit === ENVIRONMENT_EXIT ? "environment" : undefined;
 }
 
-const MISSING_PATH = /ENOENT: no such file or directory, \w+ '([^'\n]+)'/g;
+/** How Node, a shell or a command line tool, and Playwright name a path they did not find. */
+const MISSING_PATH =
+  /ENOENT: no such file or directory, \w+ '([^'\n]+)'|(?:: |cannot open )([^\s:]+): No such file|Executable doesn't exist at (\S+)/g;
 const TAIL_LENGTH = 100_000;
 
 /**
@@ -483,8 +485,9 @@ const TAIL_LENGTH = 100_000;
  * every file of the checkout except the withheld ones, so the job missed a withheld file.
  */
 function withheld(mirror: Mirror, tail: string): string | undefined {
-  for (const [, path] of tail.matchAll(MISSING_PATH)) {
-    const here = resolve(mirror.cwd, path!);
+  for (const [, node, shell, browser] of tail.matchAll(MISSING_PATH)) {
+    const path = (node ?? shell ?? browser)!;
+    const here = resolve(mirror.cwd, path);
     if (!relative(mirror.root, here).startsWith("..") && existsSync(here)) return path;
   }
   return undefined;
