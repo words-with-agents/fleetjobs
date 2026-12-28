@@ -1,3 +1,5 @@
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import {
   mkdir,
   mkdtemp,
@@ -964,4 +966,39 @@ describe("the detached supervisor", () => {
       delete process.env.FAKE_STATE;
     }
   }, 20_000);
+
+  it("waits for a lock inside its slot when the lock blocks, and gives the slot back when the lock fails fast", async () => {
+    await config({ heavy: 1, idle: 0, light: 0, lightExtra: 0 });
+    const lock = join(dir, "vm.lock");
+    const held = (): boolean => spawnSync("flock", ["-n", lock, "true"]).status !== 0;
+    const stateOf = async (id: string) => (await status()).find((j) => j.id === id)?.state;
+    // Another agent's work on the shared resource, outside the queue.
+    const holder = spawn(
+      "flock",
+      [lock, "sh", "-c", "while [ ! -e release ]; do sleep 0.1; done"],
+      { cwd: dir, stdio: "ignore" },
+    );
+    for (let i = 0; i < 50 && !held(); i++) await sleep(100);
+    expect(held()).toBe(true);
+
+    const blocking = await submit(["flock", lock, "true"], { cwd: dir });
+    for (let i = 0; i < 50 && (await stateOf(blocking)) !== "running"; i++) await sleep(100);
+    const behind = await submit(["sh", "-c", "exit 6"], { cwd: dir });
+    await sleep(1500);
+    expect(await stateOf(blocking)).toBe("running");
+    expect(await stateOf(behind)).toBe("queued");
+    await cancel(blocking);
+    expect(await wait(behind)).toBe(6);
+
+    const failFast = ["flock", "-n", "-E", "69", lock, "sh", "-c", "exit 0"];
+    const busy = await submit(failFast, { cwd: dir });
+    expect(await wait(busy)).toBe(69);
+    expect(await wait(await submit(["sh", "-c", "exit 7"], { cwd: dir }))).toBe(7);
+
+    await writeFile(join(dir, "release"), "");
+    await once(holder, "exit");
+    const free = await submit(failFast, { cwd: dir });
+    expect(free).not.toBe(busy);
+    expect(await wait(free)).toBe(0);
+  }, 30_000);
 });
