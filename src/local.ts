@@ -664,7 +664,7 @@ export function runLocal(
       // A dev server or watcher killed for memory is not retried: it ran outside the queue before.
       if (isServer(job.argv)) break;
       if (machine.env.FLEETJOBS_NIGHT_RUN !== undefined) {
-        say("this was the night run, so it is not queued again.");
+        say("FLEETJOBS_NIGHT_RUN is set, so it is not retried or queued for the night.");
         break;
       }
       if (attempt === 1 && (await waitForMemory(oom.peakKb))) {
@@ -685,6 +685,7 @@ export function runLocal(
       say(`  fj night reject ${id}    (he says no)`);
       say(`  fj night accept ${id}    (he says yes; it runs either way)`);
       say(`  fj night show ${id}      (tomorrow: its state and output)`);
+      say("a job that must not run later: start it with FLEETJOBS_NIGHT_RUN=1.");
       break;
     }
     return { exit, attempts, timedOut };

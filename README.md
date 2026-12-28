@@ -79,7 +79,7 @@ const exit = await wait(id);
 | `FLEETJOBS_WAIT_REPEAT` | Seconds between waiting lines (300)                     |
 | `FLEETJOBS_NO_SCOPE`    | Run without a systemd scope                             |
 | `FLEETJOBS_MAINTENANCE` | Allow `pnpm store prune` (else exit 64)                 |
-| `FLEETJOBS_NIGHT_RUN`   | Set by night run; disables re-queueing                  |
+| `FLEETJOBS_NIGHT_RUN`   | No retry or night queue after a memory kill             |
 
 ## Remote hosts
 
