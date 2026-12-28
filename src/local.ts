@@ -349,21 +349,55 @@ interface Scope {
   unit: string;
 }
 
+const scopeBase = (machine: Machine): string[] => [
+  machine.systemdRun,
+  "--user",
+  "--scope",
+  "--quiet",
+  `--slice=${sliceOf(machine.env)}`,
+];
+
+/**
+ * What `systemd-run` printed for `echo $$` in a scope, or undefined when it failed: no user manager
+ * answers, and the job runs plain. systemd 259 expands scope arguments by default; probing with $$
+ * keeps the scopes of older versions that lack --expand-environment.
+ */
+function probeScope(machine: Machine): Promise<string | undefined> {
+  const base = scopeBase(machine);
+  return new Promise((resolve) => {
+    const child = spawn(base[0]!, [...base.slice(1), "--collect", "echo", "$$"], {
+      env: runtimeEnv(machine),
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    let printed = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => (printed += chunk));
+    child.on("error", () => resolve(undefined));
+    child.on("close", (code) => resolve(code === 0 ? printed : undefined));
+  });
+}
+
+const warmProbes = new WeakMap<Machine, Promise<string | undefined>>();
+
+/**
+ * Starts the scope probe while a job still waits for its slot, so the job's start does not wait
+ * for it. The next job of this machine to start takes the answer; a retry probes again.
+ */
+export function warmScope(machine: Machine): void {
+  if (machine.env.FLEETJOBS_NO_SCOPE || warmProbes.has(machine)) return;
+  warmProbes.set(machine, probeScope(machine));
+}
+
 /** The scope's command prefix, or undefined when the job runs plain (FLEETJOBS_NO_SCOPE, no user manager). */
-function scopeFor(machine: Machine, unit: string): Scope | undefined {
+async function scopeFor(machine: Machine, unit: string): Promise<Scope | undefined> {
   const { env } = machine;
   if (env.FLEETJOBS_NO_SCOPE) return undefined;
-  const base = [machine.systemdRun, "--user", "--scope", "--quiet", `--slice=${sliceOf(env)}`];
-  // systemd 259 expands scope arguments by default. Probe with $$ so older versions
-  // that lack --expand-environment keep their scopes too.
-  const probe = spawnSync(base[0]!, [...base.slice(1), "--collect", "echo", "$$"], {
-    env: runtimeEnv(machine),
-    stdio: ["ignore", "pipe", "ignore"],
-    encoding: "utf8",
-  });
-  if (probe.status !== 0) return undefined; // no user manager: systemd-run fails before the job starts
+  const base = scopeBase(machine);
+  const warm = warmProbes.get(machine);
+  warmProbes.delete(machine);
+  const printed = await (warm ?? probeScope(machine));
+  if (printed === undefined) return undefined;
   const post: string[] = [];
-  if (probe.stdout.trim() === "$") post.push("--expand-environment=no");
+  if (printed.trim() === "$") post.push("--expand-environment=no");
   // Stopping the session still stops its job, as when they shared a cgroup. After= only for a
   // scope: a oneshot service stays "activating" until its script ends, so a job ordered after it
   // would never start.
@@ -615,7 +649,7 @@ export function runLocal(
   const done = (async () => {
     const attempts: Job["attempts"] = [];
     const stamp = Math.floor(Date.now() / 1000);
-    let scope = scopeFor(machine, `fleetjobs-${process.pid}-${stamp}.scope`);
+    let scope = await scopeFor(machine, `fleetjobs-${process.pid}-${stamp}.scope`);
     let exit = CANCELLED;
     let timedOut = false;
     for (const attempt of [1, 2]) {
@@ -668,7 +702,7 @@ export function runLocal(
         break;
       }
       if (attempt === 1 && (await waitForMemory(oom.peakKb))) {
-        scope = scopeFor(machine, `fleetjobs-${process.pid}-${stamp}-retry.scope`);
+        scope = await scopeFor(machine, `fleetjobs-${process.pid}-${stamp}-retry.scope`);
         say("retrying now.");
         continue;
       }

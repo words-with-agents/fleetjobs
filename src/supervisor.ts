@@ -21,6 +21,7 @@ import {
   systemMachine,
   usageFrom,
   usageJobs,
+  warmScope,
 } from "./local.ts";
 import {
   eligibility,
@@ -196,6 +197,9 @@ try {
 } catch {
   // The client was killed while it waited for this line; the job runs on without it.
 }
+
+// A job that stays on this machine probes systemd while it waits, not when its slot opens.
+if (job.remote === "never") warmScope(machine);
 
 let exit = CANCELLED;
 /** Seconds the last command ran, the span `FLEETJOBS_MAX` limits. */

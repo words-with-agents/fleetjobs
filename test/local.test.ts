@@ -25,6 +25,7 @@ import {
   runLocal,
   usageFrom,
   usageJobs,
+  warmScope,
   type Machine,
 } from "../src/local.ts";
 import { addNight, decideNight, listNight, runNight, showNight } from "../src/night.ts";
@@ -488,6 +489,16 @@ describe("one systemd scope per job", () => {
       expect(command.includes("--expand-environment=no")).toBe(dollars === "$");
     },
   );
+
+  it("probes once while the job waits, and the start does not probe again", async () => {
+    const m = await fakeMachine(dir, {});
+    warmScope(m);
+    await vi.waitFor(async () => expect(await logOf(m)).toContain("--collect echo $$"));
+    expect((await run(m, {}).done).exit).toBe(0);
+    const log = (await logOf(m)).split("\n");
+    expect(log.filter((line) => line.includes("echo $$"))).toHaveLength(1);
+    expect(log.filter((line) => line.includes("--unit="))).toHaveLength(1);
+  });
 
   it("binds the scope to the caller's, and raises the job's oom score with choom", async () => {
     const cgroup = "/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code-x.scope";
