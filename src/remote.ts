@@ -477,7 +477,7 @@ function rerunFor(started: boolean, exit: number): RemoteResult["rerun"] {
 
 /** How Node, a shell or a command line tool, and Playwright name a path they did not find. */
 const MISSING_PATH =
-  /ENOENT: no such file or directory, \w+ '([^'\n]+)'|(?:: |cannot open )([^\s:]+): No such file|Executable doesn't exist at (\S+)/g;
+  /ENOENT: no such file or directory, \w+ '([^'\n]+)'|: (?:cannot open )?([^\r\n:]+): No such file|Executable doesn't exist at ([^\r\n]+)/g;
 const TAIL_LENGTH = 100_000;
 
 /**

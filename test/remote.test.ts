@@ -696,23 +696,31 @@ exit 24
 
   it("asks for a local run when a shell did not find a git-ignored script", async () => {
     await mkdir(join(repo(), "out"));
-    await writeFile(join(repo(), "out", "check"), "exit 0\n");
+    await writeFile(join(repo(), "out", "my check"), "exit 0\n");
     for (const shell of ["bash", "sh"]) {
-      const result = await runOn([shell, "out/check"]);
+      const result = await runOn([shell, "out/my check"]);
       expect(result.rerun).toBe("environment");
-      expect(result.stderr).toContain("did not find out/check on h1");
+      expect(result.stderr).toContain("did not find out/my check on h1");
     }
   });
 
   it("asks for a local run when the job missed a browser this checkout keeps in a git-ignored folder", async () => {
-    const browser = join(repo(), "out", "browsers", "chrome");
+    const browser = join(repo(), "out", "my browsers", "chrome");
     await mkdir(dirname(browser), { recursive: true });
     await writeFile(browser, "");
     // As with PLAYWRIGHT_BROWSERS_PATH, the path reaches the job in a variable.
-    const result = await runOn(
-      ["sh", "-c", 'echo "browserType.launch: Executable doesn\'t exist at $BROWSER" >&2; exit 1'],
-      { env: { BROWSER: browser } },
-    );
+    const launch = (path: string) =>
+      runOn(
+        [
+          "sh",
+          "-c",
+          'echo "browserType.launch: Executable doesn\'t exist at $BROWSER" >&2; exit 1',
+        ],
+        { env: { BROWSER: path } },
+      );
+    const missing = await launch(join(repo(), "out missing", "chrome"));
+    expect(missing.rerun).toBeUndefined();
+    const result = await launch(browser);
     expect(result.rerun).toBe("environment");
     expect(result.stderr).toContain(`did not find ${browser} on h1`);
   });
