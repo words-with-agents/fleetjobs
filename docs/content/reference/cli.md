@@ -154,7 +154,7 @@ Wait per day in seconds, logged / simulated:
 | `1` | `fj` command failed | If the supervisor died, confirm the command stopped, then run it again |
 | `2` | Bad usage, unknown flag, or any `fj night` error | Follow the `fix:` line |
 | `64` | Refused `store prune` command without `FLEETJOBS_MAINTENANCE` | Skip pruning, or set `FLEETJOBS_MAINTENANCE` |
-| `74` | Command exited `0` on a host, but copy-back or SHA-256 check failed | Check stderr and rerun |
+| `74` | Command exited `0` on a host, but copy-back or SHA-256 check failed twice | Check stderr and rerun |
 | `75` | Queued job abandoned after `FLEETJOBS_ABANDON` without a waiter | Run it again |
 | `124` | Exceeded `FLEETJOBS_MAX` | Fix a hang, or raise `FLEETJOBS_MAX` when stderr says `This machine showed pressure lately` |
 | `126` | Command exists locally but failed to spawn | Check permissions and interpreter |

@@ -244,15 +244,17 @@ function scriptTransport(reach: Reach): Transport {
       );
       // rsync treats a leading # or ; as a comment even with --from0.
       rsync.stdin!.end(list.map(({ path }) => `./${path}\0`).join(""));
-      const { code } = await collect(rsync);
+      const { code, stderr } = await collect(rsync);
       const files = list.length;
-      if (code !== 0) return { ok: false, files };
+      if (code !== 0)
+        return { ok: false, files, why: `rsync exited ${code}: ${stderr.trim().slice(0, 400)}` };
       // Build output can exceed both the open-file limit and the supervisor's memory.
       const buffer = Buffer.alloc(256 * 1024);
       for (const { sum, path } of list) {
         // A missing or unreadable file counts as a failed copy.
         const actual = await checksum(join(m.root, path), buffer).catch(() => undefined);
-        if (actual !== sum) return { ok: false, files };
+        if (actual !== sum)
+          return { ok: false, files, why: `${path} here is not the file the job wrote` };
       }
       return { ok: true, files };
     },

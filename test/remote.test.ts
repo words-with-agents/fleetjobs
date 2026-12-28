@@ -291,6 +291,26 @@ describe("a run on a host", () => {
     );
     expect(result.exit).toBe(74);
     expect(result.attempt.why).toBe("copy-back failed");
+    expect(result.stderr).toContain("did not come back intact (output here is not the file");
+  });
+
+  it("copies back again when the first copy lost the host", async () => {
+    const transport = localTransport(hosts());
+    let calls = 0;
+    const result = await runOn(
+      ["sh", "-c", "mkdir -p out && echo built > out/a.txt"],
+      {},
+      {
+        ...transport,
+        async fetch(h, m) {
+          if (calls++ === 0) throw new Error("h1: host changed exited 255: Timeout");
+          return transport.fetch(h, m);
+        },
+      },
+    );
+    expect(result.exit).toBe(0);
+    expect(result.stderr).toContain("(h1: host changed exited 255: Timeout); trying once more");
+    expect(await readFile(join(repo(), "out", "a.txt"), "utf8")).toBe("built\n");
   });
 
   it("brings back a node_modules folder the job writes into its output, not the installed one", async () => {
