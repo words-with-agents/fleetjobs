@@ -969,36 +969,49 @@ describe("the detached supervisor", () => {
     }
   }, 20_000);
 
-  it("waits for a lock inside its slot when the lock blocks, and gives the slot back when the lock fails fast", async () => {
-    await config({ heavy: 1, idle: 0, light: 0, lightExtra: 0 });
-    const lock = join(dir, "vm.lock");
-    const held = (): boolean => spawnSync("flock", ["-n", lock, "true"]).status !== 0;
-    const stateOf = async (id: string) => (await status()).find((j) => j.id === id)?.state;
-    // Another agent's work on the shared resource, outside the queue.
+  const held = (lock: string): boolean => spawnSync("flock", ["-n", lock, "true"]).status !== 0;
+
+  /** Another agent's work on the shared resource, outside the queue, until `release()`. */
+  async function holdLock(lock: string): Promise<{ release: () => Promise<void> }> {
     const holder = spawn(
       "flock",
       [lock, "sh", "-c", "while [ ! -e release ]; do sleep 0.1; done"],
       { cwd: dir, stdio: "ignore" },
     );
-    for (let i = 0; i < 50 && !held(); i++) await sleep(100);
-    expect(held()).toBe(true);
+    const exited = once(holder, "exit");
+    for (let i = 0; i < 50 && !held(lock); i++) await sleep(100);
+    return {
+      release: async () => {
+        await writeFile(join(dir, "release"), "");
+        await exited;
+      },
+    };
+  }
 
-    const blocking = await submit(["flock", lock, "true"], { cwd: dir });
-    for (let i = 0; i < 50 && (await stateOf(blocking)) !== "running"; i++) await sleep(100);
-    const behind = await submit(["sh", "-c", "exit 6"], { cwd: dir });
-    await sleep(1500);
-    expect(await stateOf(blocking)).toBe("running");
-    expect(await stateOf(behind)).toBe("queued");
-    await cancel(blocking);
-    expect(await wait(behind)).toBe(6);
-
+  it("waits for a lock inside its slot when the lock blocks, and gives the slot back when the lock fails fast", async () => {
+    await config({ heavy: 1, idle: 0, light: 0, lightExtra: 0 });
+    const lock = join(dir, "vm.lock");
+    const stateOf = async (id: string) => (await status()).find((j) => j.id === id)?.state;
+    const holder = await holdLock(lock);
     const failFast = ["flock", "-n", "-E", "69", lock, "sh", "-c", "exit 0"];
-    const busy = await submit(failFast, { cwd: dir });
-    expect(await wait(busy)).toBe(69);
-    expect(await wait(await submit(["sh", "-c", "exit 7"], { cwd: dir }))).toBe(7);
+    let busy: string;
+    try {
+      expect(held(lock)).toBe(true);
+      const blocking = await submit(["flock", lock, "true"], { cwd: dir });
+      for (let i = 0; i < 50 && (await stateOf(blocking)) !== "running"; i++) await sleep(100);
+      const behind = await submit(["sh", "-c", "exit 6"], { cwd: dir });
+      await sleep(1500);
+      expect(await stateOf(blocking)).toBe("running");
+      expect(await stateOf(behind)).toBe("queued");
+      await cancel(blocking);
+      expect(await wait(behind)).toBe(6);
 
-    await writeFile(join(dir, "release"), "");
-    await once(holder, "exit");
+      busy = await submit(failFast, { cwd: dir });
+      expect(await wait(busy)).toBe(69);
+      expect(await wait(await submit(["sh", "-c", "exit 7"], { cwd: dir }))).toBe(7);
+    } finally {
+      await holder.release();
+    }
     const free = await submit(failFast, { cwd: dir });
     expect(free).not.toBe(busy);
     expect(await wait(free)).toBe(0);
@@ -1024,33 +1037,34 @@ describe("the detached supervisor", () => {
       await writeFile(join(dir, "measure.sh"), "#!/bin/sh\n[ -e fail ] && exit 42\ntouch ran\n");
       await chmod(join(dir, "fj"), 0o755);
       await chmod(join(dir, "measure.sh"), 0o755);
-      const run = () =>
-        spawn("sh", ["-c", example], {
+      const run = () => {
+        const shell = spawn("sh", ["-c", example], {
           cwd: dir,
           env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
           stdio: "ignore",
         });
+        const code = once(shell, "exit").then(([exit]) => exit as number | null);
+        return { shell, code };
+      };
 
       await writeFile(join(dir, "fail"), "");
-      expect((await once(run(), "exit"))[0]).toBe(42);
+      expect(await run().code).toBe(42);
       await rm(join(dir, "fail"));
 
-      const holder = spawn(
-        "flock",
-        [lock, "sh", "-c", "while [ ! -e release ]; do sleep 0.1; done"],
-        { cwd: dir, stdio: "ignore" },
-      );
-      const held = (): boolean => spawnSync("flock", ["-n", lock, "true"]).status !== 0;
-      for (let i = 0; i < 50 && !held(); i++) await sleep(100);
+      const holder = await holdLock(lock);
       const waiting = run();
-      const busy = async () => (await status()).filter((j) => j.exit === 69).length;
-      for (let i = 0; i < 100 && (await busy()) < 2; i++) await sleep(100);
-      expect(await busy()).toBeGreaterThanOrEqual(2);
-      const released = once(holder, "exit");
-      await writeFile(join(dir, "release"), "");
-      expect((await once(waiting, "exit"))[0]).toBe(0);
-      await released;
-      expect(await readdir(dir)).toContain("ran");
+      try {
+        const busy = async () => (await status()).filter((j) => j.exit === 69).length;
+        for (let i = 0; i < 100 && (await busy()) < 2; i++) await sleep(100);
+        expect(await busy()).toBeGreaterThanOrEqual(2);
+        await holder.release();
+        expect(await waiting.code).toBe(0);
+        expect(await readdir(dir)).toContain("ran");
+      } finally {
+        await holder.release();
+        waiting.shell.kill();
+        await waiting.code;
+      }
     },
     60_000,
   );

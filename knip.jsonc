@@ -15,6 +15,8 @@
         "test/live/**/*.live.ts",
       ],
       "project": ["src/**/*.ts!", "test/**/*.ts"],
+      // util-linux, on every Linux: the tests of the shared lock example run it.
+      "ignoreBinaries": ["flock"],
     },
 
     "docs": {
