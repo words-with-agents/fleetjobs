@@ -4,7 +4,8 @@
 // record exists.
 import { closeSync, writeSync } from "node:fs";
 import { createOut } from "readerly";
-import { setTimeout as sleep } from "node:timers/promises";
+import { join } from "node:path";
+import { type DirWatch, watchDir } from "./watch.ts";
 import {
   admit,
   CANCELLED,
@@ -305,6 +306,16 @@ async function takeSlot(): Promise<boolean> {
     await writeJob(job);
     return true;
   }
+  // Each job removes its key when it finishes. A burst of submissions also changes keys.
+  const keys = watchDir(join(storeDir(), "keys"), 100);
+  try {
+    return await queueUp(keys);
+  } finally {
+    keys.close();
+  }
+}
+
+async function queueUp(keys: DirWatch): Promise<boolean> {
   let saidAt: number | undefined;
   /** The jobs of this lane the scheduler ranks before this one now; not the order they start in. */
   let ahead = 0;
@@ -430,7 +441,7 @@ async function takeSlot(): Promise<boolean> {
     waited = true;
     // One tick per job ahead. In steps, so a cancelled job still leaves within one tick.
     for (let tick = Math.min(ahead + 1, MAX_WAIT_TICKS); tick > 0 && !cancelled; tick--)
-      await sleep(TICK_MS);
+      await keys.next(TICK_MS);
     // The log has to show what kept a slot closed. Detail in brackets changes on every tick, so
     // it stays out of the key.
     const why = reason.replace(/ \([^)]*\)/g, "");
