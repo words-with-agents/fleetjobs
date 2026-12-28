@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { scheduleStarts } from "../src/policy.ts";
+import { scheduleStarts, scheduleWithBorrow } from "../src/policy.ts";
 import { schedule } from "../src/schedule.ts";
 import type { Job, QueueState } from "../src/schema.ts";
 
@@ -76,6 +76,23 @@ it("lends light-1 to a short heavy job while no light job waits", () => {
   expect(decisions[0]).toMatchObject({ id: "l", start: "local", slot: "light-1" });
   expect(decisions[1]).toMatchObject({ id: "s" });
   expect(decisions[1]).toHaveProperty("wait");
+});
+
+it("lends the light slot to a short job so a longer job can start too", () => {
+  const queue = state({
+    queued: [job("short", { class: "short" }), job("build")],
+    running: [running("active", "heavy-1")],
+  });
+  for (const hosts of [[], [host]]) {
+    const current = { ...queue, hosts };
+    expect(scheduleStarts(current)).toEqual(schedule(current));
+    expect(schedule(current)).toMatchObject([
+      { id: "short", slot: "light-1" },
+      { id: "build", slot: "heavy-2" },
+    ]);
+  }
+  expect(scheduleWithBorrow(queue, false)[0]).toMatchObject({ slot: "heavy-2" });
+  expect(schedule({ ...queue, running: [] })[0]).toMatchObject({ slot: "heavy-1" });
 });
 
 it("holds every job while memory is short", () => {
