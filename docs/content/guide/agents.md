@@ -54,10 +54,11 @@ With `--json` or `--format jsonl`, read the error from stderr when you omit the 
 - **A lock other work shares**, such as one emulator. A lock taken before `fj` stays held while the job queues. Take it inside the job without waiting, and queue again while it is busy:
 
 ```sh
-until fj flock -n -E 69 /run/lock/emulator.lock ./measure.sh; [ $? -ne 69 ]; do sleep 30; done
+until fj flock -n -E 69 /run/lock/emulator.lock ./measure.sh; code=$?; [ $code -ne 69 ]; do sleep 30; done
+(exit $code)
 ```
 
-Each try queues again, and nothing keeps the lock for it, so busier work can win it every time.
+The second line returns the command's own exit code. `69` stands for a busy lock here: pick a code your command never returns. Each try queues again, and nothing keeps the lock for it, so busier work can win it every time.
 
 - **Same command twice.** A second identical `fj submit` in the same folder prints only the ID. A second `fj <cmd>` follows that job (later edits and variable changes are not in its result) and prints, when the job ends:
 
