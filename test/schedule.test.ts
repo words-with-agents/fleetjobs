@@ -390,3 +390,29 @@ it("holds only heavy jobs while between 2 and 4 GB are free", () => {
   ]);
   expect(scheduleStarts(queue)).toEqual(schedule(queue).filter((d) => "start" in d));
 });
+
+it("leaves a host slot for another checkout while its mirror is in use", () => {
+  const queue = state({
+    queued: [job("same", { worktree: "active" }), job("other")],
+    running: [...busy, running("active", "", { where: host.name })],
+    hosts: [{ ...host, slots: 2, running: 1, speed: 2 }],
+  });
+  expect(schedule(queue)[0]).toHaveProperty("wait");
+  expect(scheduleStarts(queue)).toMatchObject([{ id: "other", start: host.name }]);
+});
+
+it("uses a second host for the same checkout in one round", () => {
+  const queue = state({
+    queued: [job("a"), job("b", { worktree: "a" })],
+    running: busy,
+    hosts: [
+      { ...host, slots: 2, speed: 2 },
+      { ...host, name: "second", speed: 1 },
+    ],
+  });
+  expect(scheduleStarts(queue)).toEqual(schedule(queue));
+  expect(schedule(queue)).toMatchObject([
+    { id: "a", start: host.name },
+    { id: "b", start: "second" },
+  ]);
+});

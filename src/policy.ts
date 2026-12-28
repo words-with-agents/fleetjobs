@@ -196,7 +196,7 @@ function memoryShort(state: QueueState, lane: Job["lane"]): string | undefined {
 }
 
 /** A place a job can run and when it frees, in epoch milliseconds, with the job that runs there now. */
-type Place = Omit<PlacementOption, "finishAt"> & { holder?: Job };
+type Place = Omit<PlacementOption, "finishAt"> & { holder?: Job; mirrors?: Set<string> };
 
 /**
  * Who holds a busy slot and for how long, for the line a waiting job prints. The id is enough to
@@ -245,10 +245,19 @@ function hostPlaces(state: QueueState, lane: Job["lane"]): Place[] {
   const running = state.running;
   for (const h of state.hosts) {
     if (h.busy !== undefined || (lane === "light" && h.running > 0)) continue;
+    const mirrors = new Set(
+      running.filter((job) => job.where === h.name).map((job) => job.worktree),
+    );
     const slots = lane === "light" ? Math.min(h.slots, 1) : h.slots;
     const freeCount = Math.floor(slots - h.running);
     for (let i = 0; i < freeCount; i++) {
-      places.push({ where: h.name, freeAt: state.now, overhead: h.syncSeconds, speed: h.speed });
+      places.push({
+        mirrors,
+        where: h.name,
+        freeAt: state.now,
+        overhead: h.syncSeconds,
+        speed: h.speed,
+      });
     }
     if (lane === "light") continue;
     // Slots held by jobs this state doesn't list have no known end, so only listed ones count.
@@ -256,6 +265,7 @@ function hostPlaces(state: QueueState, lane: Job["lane"]): Place[] {
       const job = running[i]!;
       if (job.where === h.name) {
         places.push({
+          mirrors,
           where: h.name,
           freeAt: expectedEnd(job, state.now),
           overhead: h.syncSeconds,
@@ -282,9 +292,10 @@ function place(
   const estimate = job.estimate ?? UNKNOWN_ESTIMATE;
   let best: { place: Place; finishAt: number } | undefined;
   for (const p of places) {
+    if (p.mirrors?.has(job.worktree)) continue;
     const finishAt = p.freeAt + (p.overhead + estimate / p.speed) * 1000;
     if (reason !== undefined) {
-      const { holder: _holder, ...option } = p;
+      const { holder: _holder, mirrors: _mirrors, ...option } = p;
       reason.options.push({ ...option, finishAt });
     }
     if (best === undefined || finishAt < best.finishAt) best = { place: p, finishAt };
@@ -301,6 +312,7 @@ function place(
       wait: `${p.slot ?? p.where} frees first${p.holder === undefined ? "" : heldBy(p.holder, now)}`,
     };
   }
+  p.mirrors?.add(job.worktree);
   for (const list of lists) {
     const idx = list.indexOf(p);
     if (idx !== -1) list.splice(idx, 1);
