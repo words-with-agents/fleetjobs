@@ -5,7 +5,7 @@ navigation.order: 5
 icon: i-lucide-moon
 ---
 
-A local job killed for memory retries once. If the retry is killed too, or memory does not free up in time, it enters the night queue, exits `137`, and prints its ID, command, and folder. To keep a job out of the queue, start it with `FLEETJOBS_NIGHT_RUN=1`: a memory kill then exits `137` with no retry.
+A local job killed for memory retries once if memory frees up in time. If it does not, or the retry is killed too, it enters the night queue, exits `137`, and prints its ID, command, and folder. To keep a job out of the queue, start it with `FLEETJOBS_NIGHT_RUN=1`: a memory kill then exits `137` with no retry.
 
 ## Before you start
 
