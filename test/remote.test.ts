@@ -805,6 +805,34 @@ exit 24
     },
   );
 
+  it.each([
+    ['{"pendingBuilds":[]}', false],
+    ['{"pendingBuilds":["pkg"]}', true],
+    ["pendingBuilds: []", true],
+  ] as const)("checks for pending scripts after linking with %s", async (metadata, rebuild) => {
+    const home = await wrappedInstall(
+      recordInstall +
+        `if [ "$SANDBOX" = checkout ]; then echo '${metadata}' > node_modules/.modules.yaml; fi\n`,
+    );
+    const calls = await readFile(join(home, "installs"), "utf8");
+    expect(calls.match(/install --ignore-scripts/g)).toHaveLength(2);
+    expect(calls.includes("rebuild --pending")).toBe(rebuild);
+  });
+
+  it("rebuilds pending workspace scripts with separate lockfiles", async () => {
+    const home = await wrappedInstall(
+      recordInstall +
+        `if [ "$SANDBOX" = checkout ]; then
+  echo 'sharedWorkspaceLockfile: false' > pnpm-workspace.yaml
+  mkdir -p sub/node_modules
+  echo '{"pendingBuilds":[]}' > node_modules/.modules.yaml
+  echo '{"pendingBuilds":["."]}' > sub/node_modules/.modules.yaml
+fi
+`,
+    );
+    expect(await readFile(join(home, "installs"), "utf8")).toContain("rebuild --pending");
+  });
+
   it("links packages from the shared store, then runs install scripts at the checkout's path", async () => {
     const home = await wrappedInstall(recordInstall);
     const store = join(home, "overflow", "store");
