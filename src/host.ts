@@ -421,6 +421,16 @@ function command(
     : [nice[0]!, nice.slice(1), join(mirror, rel)];
 }
 
+// With separate workspace lockfiles each project records its own pending scripts.
+function hasProjectModules(dir: string): boolean {
+  return readdirSync(dir, { withFileTypes: true }).some((entry) => {
+    if (!entry.isDirectory() || [".git", ".pnpm-store", "node_modules"].includes(entry.name))
+      return false;
+    const project = join(dir, entry.name);
+    return existsSync(join(project, "node_modules", ".modules.yaml")) || hasProjectModules(project);
+  });
+}
+
 /**
  * What installs a mirror's dependencies, in order. Linux refuses a hard link between two mounts,
  * so under bwrap pnpm cannot link from a store outside the mirror and would download a whole store
@@ -457,7 +467,8 @@ function* installs(a: RunArgs, mirror: string): Generator<ReturnType<typeof comm
         typeof data === "object" &&
         "pendingBuilds" in data &&
         Array.isArray(data.pendingBuilds) &&
-        data.pendingBuilds.length === 0
+        data.pendingBuilds.length === 0 &&
+        !(existsSync(join(mirror, "pnpm-workspace.yaml")) && hasProjectModules(mirror))
       )
         return;
     } catch {
