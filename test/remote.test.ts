@@ -291,6 +291,40 @@ describe("a run on a host", () => {
     );
     expect(result.exit).toBe(74);
     expect(result.attempt.why).toBe("copy-back failed");
+    expect(result.stderr).toContain("did not come back intact (output here is not the file");
+  });
+
+  it("retries by content when different output has the same size and timestamp", async () => {
+    const path = join(repo(), "output");
+    await writeFile(path, "stale");
+    await utimes(path, 1700000000, 1700000000);
+    const result = await runOn([
+      "sh",
+      "-c",
+      "printf built > output && touch -d @1700000000 output",
+    ]);
+    expect(result.stderr).toContain("trying once more");
+    expect(result.exit).toBe(0);
+    expect(await readFile(path, "utf8")).toBe("built");
+  });
+
+  it("copies back again when the first copy lost the host", async () => {
+    const transport = localTransport(hosts());
+    let calls = 0;
+    const result = await runOn(
+      ["sh", "-c", "mkdir -p out && echo built > out/a.txt"],
+      {},
+      {
+        ...transport,
+        async fetch(h, m) {
+          if (calls++ === 0) throw new Error("h1: host changed exited 255: Timeout");
+          return transport.fetch(h, m);
+        },
+      },
+    );
+    expect(result.exit).toBe(0);
+    expect(result.stderr).toContain("(h1: host changed exited 255: Timeout); trying once more");
+    expect(await readFile(join(repo(), "out", "a.txt"), "utf8")).toBe("built\n");
   });
 
   it("leaves out a node_modules that links to another checkout, and removes one an earlier copy left", async () => {
