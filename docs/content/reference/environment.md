@@ -22,7 +22,7 @@ fleetjobs reads the first table from the `fj` call and the second from each host
 | `FLEETJOBS_OOM_WAIT` | `180` | Seconds to wait for memory before retrying an OOM kill |
 | `FLEETJOBS_WAIT_REPEAT` | `300` | Seconds between the lines a queued job prints about why it waits |
 | `FLEETJOBS_MAINTENANCE` | unset | Any value (even empty) allows `store prune` instead of exit `64` |
-| `FLEETJOBS_NIGHT_RUN` | unset | Set to `1` by `fj night run`; any value (even `0`) stops re-queueing |
+| `FLEETJOBS_NIGHT_RUN` | unset | Any value (even `0`) ends a job killed for memory with no retry and no night queue; `fj night run` sets `1` |
 | `FLEETJOBS_FORMAT` | unset | `text`, `agent`, `json`, or `jsonl` when no flag is passed |
 
 ## Read on a host

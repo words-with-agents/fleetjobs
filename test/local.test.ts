@@ -601,6 +601,18 @@ describe("a job killed for memory", () => {
     expect(await readdir(join(m.storeDir, "night")).catch(() => [])).toEqual([]);
   });
 
+  it("ends a job started with FLEETJOBS_NIGHT_RUN at its first memory kill, outside the night queue", async () => {
+    const m = await fakeMachine(dir, {}, { FLEETJOBS_OOM_WAIT: "5", FLEETJOBS_NIGHT_RUN: "1" });
+    await state(m, "Result", "oom-kill\n");
+    const lines: string[] = [];
+    const { exit, attempts } = await run(m, { argv: ["sh", "-c", "exit 1"], lane: "light" }, lines)
+      .done;
+    expect(exit).toBe(137);
+    expect(attempts).toHaveLength(1);
+    expect(lines.join("\n")).not.toContain("Queued for tonight");
+    expect(await readdir(join(m.storeDir, "night")).catch(() => [])).toEqual([]);
+  });
+
   it("exits 137 when the retry is killed too, and waits in the night queue", async () => {
     const m = await fakeMachine(
       dir,
@@ -614,6 +626,7 @@ describe("a job killed for memory", () => {
     expect(exit).toBe(137);
     const [id] = await readdir(join(m.storeDir, "night"));
     expect(lines.join("\n")).toContain(`Queued for tonight as ${id}`);
+    expect(lines.join("\n")).toContain("start it with FLEETJOBS_NIGHT_RUN=1");
     expect(lines.join("\n")).toContain("was killed for memory twice");
     const entry = JSON.parse(await readFile(join(m.storeDir, "night", id!, "entry.json"), "utf8"));
     expect(entry).toMatchObject({ state: "queued", lane: "light", argv: ["sh", "-c", "exit 1"] });
@@ -736,7 +749,9 @@ describe("a job killed for memory", () => {
     const { exit } = await run(m, { argv: ["sh", "-c", mark] }, lines).done;
     expect(exit).toBe(137);
     expect(lines.join("\n")).toContain("t3-oom-guard killed this job (peak 2048 MB)");
-    expect(lines.join("\n")).toContain("this was the night run, so it is not queued again.");
+    expect(lines.join("\n")).toContain(
+      "FLEETJOBS_NIGHT_RUN is set, so it is not retried or queued for the night.",
+    );
     expect(await readdir(join(m.storeDir, "oom"))).toEqual([]);
     expect(await readdir(join(m.storeDir, "night")).catch(() => [])).toEqual([]);
   });

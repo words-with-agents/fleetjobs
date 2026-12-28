@@ -40,6 +40,10 @@ A queued job that nobody waits for leaves the queue with exit 75: after 10 minut
 after 60 for fj submit. Start fj wait <id> soon after fj submit and keep it running; a job that
 already runs is never dropped. FLEETJOBS_ABANDON sets the 10 minutes, in seconds.
 
+A job killed for memory is retried once, then queued for the night (fj night). Start a job that
+must not run later with FLEETJOBS_NIGHT_RUN=1: a memory kill then ends it with exit 137, with no
+retry and no night run.
+
 Options:
   --light          use the light lane
   --format <fmt>   choose text, agent, json or jsonl
