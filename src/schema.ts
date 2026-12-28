@@ -131,7 +131,7 @@ export interface Transport {
     env?: Record<string, string>,
   ): Promise<{ started: boolean; exit: number }>;
   /** `why` says what failed when `ok` is false. */
-  fetch(h: Host, m: Mirror): Promise<{ ok: boolean; files: number; why?: string }>;
+  fetch(h: Host, m: Mirror, retry?: boolean): Promise<{ ok: boolean; files: number; why?: string }>;
 }
 
 /** `trust.json` maps `${rootCommit} ${command}` (see `trustKey`) to one of these. */

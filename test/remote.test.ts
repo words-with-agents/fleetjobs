@@ -294,6 +294,20 @@ describe("a run on a host", () => {
     expect(result.stderr).toContain("did not come back intact (output here is not the file");
   });
 
+  it("retries by content when different output has the same size and timestamp", async () => {
+    const path = join(repo(), "output");
+    await writeFile(path, "stale");
+    await utimes(path, 1700000000, 1700000000);
+    const result = await runOn([
+      "sh",
+      "-c",
+      "printf built > output && touch -d @1700000000 output",
+    ]);
+    expect(result.stderr).toContain("trying once more");
+    expect(result.exit).toBe(0);
+    expect(await readFile(path, "utf8")).toBe("built");
+  });
+
   it("copies back again when the first copy lost the host", async () => {
     const transport = localTransport(hosts());
     let calls = 0;

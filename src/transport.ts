@@ -230,7 +230,7 @@ function scriptTransport(reach: Reach): Transport {
       return { started: !NOT_STARTED.has(code), exit: code };
     },
 
-    async fetch(h, m) {
+    async fetch(h, m, retry) {
       const list = (await call(h, ["changed", m.root]))
         .split("\0")
         .filter((line) => line !== "")
@@ -239,7 +239,14 @@ function scriptTransport(reach: Reach): Transport {
       const source = await reach.mirror(h, m.root);
       const rsync = spawn(
         "rsync",
-        [...RSYNC_COPY, "--files-from=-", ...source.options, source.path, `${m.root}/`],
+        [
+          ...RSYNC_COPY,
+          ...(retry ? ["--checksum"] : []),
+          "--files-from=-",
+          ...source.options,
+          source.path,
+          `${m.root}/`,
+        ],
         { stdio: ["pipe", "pipe", "pipe"] },
       );
       // rsync treats a leading # or ; as a comment even with --from0.

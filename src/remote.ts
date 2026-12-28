@@ -576,17 +576,17 @@ export function runRemote(run: {
       );
       return { exit: TIMEOUT_EXIT, attempt: attempt(TIMEOUT_EXIT, "timeout"), ran };
     }
-    const copyBack = (): ReturnType<Transport["fetch"]> =>
+    const copyBack = (retry: boolean): ReturnType<Transport["fetch"]> =>
       transport
-        .fetch(h, mirror)
+        .fetch(h, mirror, retry)
         .catch((error: Error) => ({ ok: false, files: 0, why: error.message }));
-    let fetched = await copyBack();
+    let fetched = await copyBack(false);
     // A connection that dropped, or a file another job here rewrote meanwhile, can pass the second time.
     if (!fetched.ok && !stopped) {
       say(
         `copying back what the job wrote on ${h.name} failed (${fetched.why}); trying once more.`,
       );
-      fetched = await copyBack();
+      fetched = await copyBack(true);
     }
     if (!fetched.ok) {
       say(
