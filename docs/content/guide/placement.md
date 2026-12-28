@@ -21,7 +21,7 @@ flowchart TD
 
 ## Lanes and slots
 
-Jobs enter `heavy` by default, or `light` with `--light`. Slots `heavy-1`, `heavy-2`, and `light-1` are always open; `heavy-3` and `light-2` open from 10-second `/proc/pressure` averages (`avg10`) and free memory ([Limits](#limits)). Without `/proc/pressure`, pressure counts as 100%, keeping both closed. A heavy job whose last runs took 30 seconds or less (class `short`) may borrow `light-1` when free and no light job waits.
+Jobs enter `heavy` by default, or `light` with `--light`. Slots `heavy-1`, `heavy-2`, and `light-1` are always open; `heavy-3` and `light-2` open from 10-second `/proc/pressure` averages (`avg10`) and free memory ([Limits](#limits)). Without `/proc/pressure`, pressure counts as 100%, keeping both closed. A heavy job whose last runs took 30 seconds or less (class `short`) may borrow `light-1` when free and no light job waits. When heavy slots are scarce, a short job prefers the free light slot so a longer job can start too.
 
 Local jobs run in systemd scopes in one slice (`FLEETJOBS_SLICE`), under the slice shared with agent sessions. While another job runs here, a new job waits (`memory is short here while another job runs`) or uses a host when that slice has less room than the lane needs or stalls with short memory. A stall while memory is free does not hold a job back, and the first job starts despite stalls.
 
