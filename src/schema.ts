@@ -130,7 +130,8 @@ export interface Transport {
     /** The job's own variables, set over the host's environment. */
     env?: Record<string, string>,
   ): Promise<{ started: boolean; exit: number }>;
-  fetch(h: Host, m: Mirror): Promise<{ ok: boolean; files: number }>;
+  /** `why` says what failed when `ok` is false. */
+  fetch(h: Host, m: Mirror, retry?: boolean): Promise<{ ok: boolean; files: number; why?: string }>;
 }
 
 /** `trust.json` maps `${rootCommit} ${command}` (see `trustKey`) to one of these. */

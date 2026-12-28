@@ -10,6 +10,8 @@ export const SLOTS = {
 
 /** Usage halves every 30 minutes, so a session that used little goes first. */
 export const HALF_LIFE = 1800;
+/** The seconds a remote failure being confirmed starts ahead of the other jobs. */
+const CONFIRM_AHEAD = 1800;
 const GB = 1024 * 1024;
 /** What a job without history is assumed to take, in seconds. */
 const UNKNOWN_ESTIMATE = 60;
@@ -69,7 +71,16 @@ function selectTopByScore(
   return bestJobs;
 }
 
-function run(state: QueueState, trace?: PlacementReason[], startsOnly = false): Decision[] {
+export function scheduleWithBorrow(state: QueueState, canBorrow: boolean): Decision[] {
+  return run(state, undefined, false, canBorrow);
+}
+
+function run(
+  state: QueueState,
+  trace?: PlacementReason[],
+  startsOnly = false,
+  canBorrow = true,
+): Decision[] {
   const lightRaw: Job[] = [];
   const heavyRaw: Job[] = [];
   for (const job of state.queued) {
@@ -120,7 +131,7 @@ function run(state: QueueState, trace?: PlacementReason[], startsOnly = false): 
     state,
     startsOnly && state.hosts.length === 0 ? heavyRaw : order(heavyRaw),
     free,
-    lightRaw.length > 0,
+    !canBorrow || lightRaw.length > 0,
     trace,
     startsOnly,
     runningHeavy,
@@ -170,7 +181,8 @@ function freeLocalSlots(state: QueueState): Set<string> {
 /**
  * Lower goes first: the worktree's decayed slot-seconds, plus the seconds its jobs hold a heavy
  * slot now, minus the seconds this job has waited. Short jobs start 10 minutes ahead. A remote
- * failure being confirmed goes before everything.
+ * failure being confirmed starts 30 minutes ahead whatever its worktree used: its caller already
+ * waited for the host, but one confirmation after another must not hold a job here for hours.
  */
 function score(job: Job, state: QueueState, runningHeavy: ReadonlyMap<string, number[]>): number {
   // Preserve addition order so fractional ties still go to the older job.
@@ -178,7 +190,7 @@ function score(job: Job, state: QueueState, runningHeavy: ReadonlyMap<string, nu
   const durations = runningHeavy.get(job.worktree);
   if (durations) for (const duration of durations) s += duration;
   if (job.class === "short") s -= 600;
-  if (job.class === "confirm") s = -1e12;
+  if (job.class === "confirm") s = -seconds(state.now - job.submittedAt) - CONFIRM_AHEAD;
   return s;
 }
 
@@ -196,7 +208,7 @@ function memoryShort(state: QueueState, lane: Job["lane"]): string | undefined {
 }
 
 /** A place a job can run and when it frees, in epoch milliseconds, with the job that runs there now. */
-type Place = Omit<PlacementOption, "finishAt"> & { holder?: Job };
+type Place = Omit<PlacementOption, "finishAt"> & { holder?: Job; mirrors?: Set<string> };
 
 /**
  * Who holds a busy slot and for how long, for the line a waiting job prints. The id is enough to
@@ -245,10 +257,19 @@ function hostPlaces(state: QueueState, lane: Job["lane"]): Place[] {
   const running = state.running;
   for (const h of state.hosts) {
     if (h.busy !== undefined || (lane === "light" && h.running > 0)) continue;
+    const mirrors = new Set(
+      running.filter((job) => job.where === h.name).map((job) => job.worktree),
+    );
     const slots = lane === "light" ? Math.min(h.slots, 1) : h.slots;
     const freeCount = Math.floor(slots - h.running);
     for (let i = 0; i < freeCount; i++) {
-      places.push({ where: h.name, freeAt: state.now, overhead: h.syncSeconds, speed: h.speed });
+      places.push({
+        mirrors,
+        where: h.name,
+        freeAt: state.now,
+        overhead: h.syncSeconds,
+        speed: h.speed,
+      });
     }
     if (lane === "light") continue;
     // Slots held by jobs this state doesn't list have no known end, so only listed ones count.
@@ -256,6 +277,7 @@ function hostPlaces(state: QueueState, lane: Job["lane"]): Place[] {
       const job = running[i]!;
       if (job.where === h.name) {
         places.push({
+          mirrors,
           where: h.name,
           freeAt: expectedEnd(job, state.now),
           overhead: h.syncSeconds,
@@ -282,9 +304,10 @@ function place(
   const estimate = job.estimate ?? UNKNOWN_ESTIMATE;
   let best: { place: Place; finishAt: number } | undefined;
   for (const p of places) {
+    if (p.mirrors?.has(job.worktree)) continue;
     const finishAt = p.freeAt + (p.overhead + estimate / p.speed) * 1000;
     if (reason !== undefined) {
-      const { holder: _holder, ...option } = p;
+      const { holder: _holder, mirrors: _mirrors, ...option } = p;
       reason.options.push({ ...option, finishAt });
     }
     if (best === undefined || finishAt < best.finishAt) best = { place: p, finishAt };
@@ -301,6 +324,7 @@ function place(
       wait: `${p.slot ?? p.where} frees first${p.holder === undefined ? "" : heldBy(p.holder, now)}`,
     };
   }
+  p.mirrors?.add(job.worktree);
   for (const list of lists) {
     const idx = list.indexOf(p);
     if (idx !== -1) list.splice(idx, 1);
@@ -360,7 +384,7 @@ function earliestHeavy(
   state: QueueState,
   waiters: Job[],
   free: Set<string>,
-  lightWaiting: boolean,
+  borrowClosed: boolean,
   trace?: PlacementReason[],
   startsOnly = false,
   runningHeavy?: ReadonlyMap<string, number[]>,
@@ -369,11 +393,20 @@ function earliestHeavy(
   const local = localPlaces(state, [...SLOTS.heavy, ...(state.local.idle ? [SLOTS.idle] : [])]);
   const remote = hostPlaces(state, "heavy");
   // light-1 lends itself to short heavy jobs only while it is free and no light job waits.
-  const borrow = !lightWaiting && free.has(SLOTS.light) ? localPlaces(state, [SLOTS.light]) : [];
+  const borrow = !borrowClosed && free.has(SLOTS.light) ? localPlaces(state, [SLOTS.light]) : [];
   const lists = [local, remote, borrow];
+  const freeHeavy = local.filter((p) => p.freeAt <= state.now).length;
+  const lendFirst =
+    borrow.length > 0 && waiters.length > freeHeavy && waiters.some((job) => job.class !== "short");
+  function choices(job: Job): Place[] {
+    const here = short === undefined ? local : [];
+    const away = job.remote === "never" ? [] : remote;
+    if (short === undefined && job.class === "short" && borrow.length > 0)
+      return lendFirst ? [...borrow, ...here, ...away] : [...here, ...away, ...borrow];
+    return away.length === 0 ? here : [...here, ...away];
+  }
   if (startsOnly) {
-    let localFree = 0;
-    if (short === undefined) for (const p of local) if (p.freeAt <= state.now) localFree++;
+    let localFree = short === undefined ? freeHeavy : 0;
     let remoteFree = 0;
     for (const p of remote) if (p.freeAt <= state.now) remoteFree++;
     let borrowFree = short === undefined ? borrow.length : 0;
@@ -387,9 +420,9 @@ function earliestHeavy(
         const top =
           waiters.length <= 1
             ? waiters
-            : selectTopByScore(waiters, localFree, state, runningHeavy!);
+            : selectTopByScore(waiters, localFree + Number(lendFirst), state, runningHeavy!);
         for (const job of top) {
-          const places = job.class === "short" && borrow.length > 0 ? [...local, ...borrow] : local;
+          const places = choices(job);
           const decision = place(job, places, lists, state.now);
           if ("start" in decision) {
             out.push(decision);
@@ -409,7 +442,7 @@ function earliestHeavy(
                 (j) => j.class === "short" && !started?.has(j.id),
               );
         for (const job of pick) {
-          const decision = place(job, [...local, ...borrow], lists, state.now);
+          const decision = place(job, choices(job), lists, state.now);
           if ("start" in decision) out.push(decision);
         }
       }
@@ -417,14 +450,7 @@ function earliestHeavy(
     }
     const out: Decision[] = [];
     for (const job of waiters) {
-      const places =
-        short === undefined && remote.length === 0 && (job.class !== "short" || borrow.length === 0)
-          ? local
-          : [
-              ...(short === undefined ? local : []),
-              ...(job.remote === "never" ? [] : remote),
-              ...(short === undefined && job.class === "short" ? borrow : []),
-            ];
+      const places = choices(job);
       if (places.length === 0 && short !== undefined) continue;
       const decision = place(job, places, lists, state.now);
       if ("start" in decision) {
@@ -438,14 +464,7 @@ function earliestHeavy(
     return out;
   }
   return waiters.map((job) => {
-    const places =
-      short === undefined && remote.length === 0 && (job.class !== "short" || borrow.length === 0)
-        ? local
-        : [
-            ...(short === undefined ? local : []),
-            ...(job.remote === "never" ? [] : remote),
-            ...(short === undefined && job.class === "short" ? borrow : []),
-          ];
+    const places = choices(job);
     const reason = trace && recordPlacement(trace, job, state, short);
     return places.length === 0 && short !== undefined
       ? { id: job.id, wait: short }

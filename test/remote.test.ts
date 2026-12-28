@@ -291,6 +291,56 @@ describe("a run on a host", () => {
     );
     expect(result.exit).toBe(74);
     expect(result.attempt.why).toBe("copy-back failed");
+    expect(result.stderr).toContain("did not come back intact (output here is not the file");
+  });
+
+  it("retries by content when different output has the same size and timestamp", async () => {
+    const path = join(repo(), "output");
+    await writeFile(path, "stale");
+    await utimes(path, 1700000000, 1700000000);
+    const result = await runOn([
+      "sh",
+      "-c",
+      "printf built > output && touch -d @1700000000 output",
+    ]);
+    expect(result.stderr).toContain("trying once more");
+    expect(result.exit).toBe(0);
+    expect(await readFile(path, "utf8")).toBe("built");
+  });
+
+  it("copies back again when the first copy lost the host", async () => {
+    const transport = localTransport(hosts());
+    let calls = 0;
+    const result = await runOn(
+      ["sh", "-c", "mkdir -p out && echo built > out/a.txt"],
+      {},
+      {
+        ...transport,
+        async fetch(h, m) {
+          if (calls++ === 0) throw new Error("h1: host changed exited 255: Timeout");
+          return transport.fetch(h, m);
+        },
+      },
+    );
+    expect(result.exit).toBe(0);
+    expect(result.stderr).toContain("(h1: host changed exited 255: Timeout); trying once more");
+    expect(await readFile(join(repo(), "out", "a.txt"), "utf8")).toBe("built\n");
+  });
+
+  it("leaves out a node_modules that links to another checkout, and removes one an earlier copy left", async () => {
+    const mirror = join(hosts(), "h1", "overflow", `mirror${repo()}`);
+    await mkdir(mirror, { recursive: true });
+    await symlink(join(dir, "elsewhere"), join(mirror, "node_modules"));
+    await symlink(join(dir, "elsewhere"), join(repo(), "node_modules"));
+    const result = await runOn(["sh", "-c", "test ! -L node_modules"]);
+    expect(result.exit).toBe(0);
+  });
+
+  it("keeps the node_modules a host installed when the checkout links its own", async () => {
+    const installed = join(hosts(), "h1", "overflow", `mirror${repo()}`, "node_modules", "dep");
+    await mkdir(installed, { recursive: true });
+    await symlink(join(dir, "elsewhere"), join(repo(), "node_modules"));
+    expect((await runOn(["sh", "-c", "test -d node_modules/dep"])).exit).toBe(0);
   });
 
   it("brings back a node_modules folder the job writes into its output, not the installed one", async () => {
@@ -835,6 +885,34 @@ exit 24
       expect(await readFile(join(home, "hooks"), "utf8")).toBe("checkout\n");
     },
   );
+
+  it.each([
+    ['{"pendingBuilds":[]}', false],
+    ['{"pendingBuilds":["pkg"]}', true],
+    ["pendingBuilds: []", true],
+  ] as const)("checks for pending scripts after linking with %s", async (metadata, rebuild) => {
+    const home = await wrappedInstall(
+      recordInstall +
+        `if [ "$SANDBOX" = checkout ]; then echo '${metadata}' > node_modules/.modules.yaml; fi\n`,
+    );
+    const calls = await readFile(join(home, "installs"), "utf8");
+    expect(calls.match(/install --ignore-scripts/g)).toHaveLength(2);
+    expect(calls.includes("rebuild --pending")).toBe(rebuild);
+  });
+
+  it("rebuilds pending workspace scripts with separate lockfiles", async () => {
+    const home = await wrappedInstall(
+      recordInstall +
+        `if [ "$SANDBOX" = checkout ]; then
+  echo 'sharedWorkspaceLockfile: false' > pnpm-workspace.yaml
+  mkdir -p sub/node_modules
+  echo '{"pendingBuilds":[]}' > node_modules/.modules.yaml
+  echo '{"pendingBuilds":["."]}' > sub/node_modules/.modules.yaml
+fi
+`,
+    );
+    expect(await readFile(join(home, "installs"), "utf8")).toContain("rebuild --pending");
+  });
 
   it("links packages from the shared store, then runs install scripts at the checkout's path", async () => {
     const home = await wrappedInstall(recordInstall);

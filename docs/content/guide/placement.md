@@ -21,20 +21,20 @@ flowchart TD
 
 ## Lanes and slots
 
-Jobs enter `heavy` by default, or `light` with `--light`. Slots `heavy-1`, `heavy-2`, and `light-1` are always open; `heavy-3` and `light-2` open from 10-second `/proc/pressure` averages (`avg10`) and free memory ([Limits](#limits)). Without `/proc/pressure`, pressure counts as 100%, keeping both closed. A heavy job whose last runs took 30 seconds or less (class `short`) may borrow `light-1` when free and no light job waits.
+Jobs enter `heavy` by default, or `light` with `--light`. Slots `heavy-1`, `heavy-2`, and `light-1` are always open; `heavy-3` and `light-2` open from 10-second `/proc/pressure` averages (`avg10`) and free memory ([Limits](#limits)). Without `/proc/pressure`, pressure counts as 100%, keeping both closed. A heavy job whose last runs took 30 seconds or less (class `short`) may borrow `light-1` when free and no light job waits. When heavy slots are scarce, a short job prefers the free light slot so a longer job can start too.
 
 Local jobs run in systemd scopes in one slice (`FLEETJOBS_SLICE`), under the slice shared with agent sessions. While another job runs here, a new job waits (`memory is short here while another job runs`) or uses a host when that slice has less room than the lane needs or stalls with short memory. A stall while memory is free does not hold a job back, and the first job starts despite stalls.
 
 ## Order and finishes first
 
-Light jobs place before heavy ones. Within a lane, lowest score goes first; older jobs win ties. Score is the checkout's decayed local heavy usage, plus seconds its heavy jobs hold here now, minus seconds waited. A checkout is the nearest parent folder with `.git`. Short jobs start 10 minutes ahead, and `confirm` reruns (suspect host failures rerun here; [Trust](/guide/trust)) go first.
+Light jobs place before heavy ones. Within a lane, lowest score goes first; older jobs win ties. Score is the checkout's decayed local heavy usage, plus seconds its heavy jobs hold here now, minus seconds waited. A checkout is the nearest parent folder with `.git`. Short jobs start 10 minutes ahead. `confirm` reruns (suspect host failures rerun here; [Trust](/guide/trust)) start 30 minutes ahead, whatever their checkout used.
 
 A light job tries a local slot first. If it has to wait, it can use one slot on an idle host when that saves time and no queued heavy job can use a host.
 
 In score order, each job takes the worker where it finishes first.
 
 - **Local slot**: when the slot frees plus estimate (median of the last five runs of the same command in the same folder, else in the same folder of another worktree of the repository, or 60 s without history).
-- **Host slot**: when a slot frees, plus copy time, plus estimate divided by `speed` ([Config file](/reference/config)), skipping down or busy hosts.
+- **Host slot**: when a slot frees, plus copy time, plus estimate divided by `speed` ([Config file](/reference/config)), skipping down or busy hosts. A host runs one job per checkout at a time.
 
 When the fastest worker is busy, the job waits and reserves it so later jobs may start elsewhere.
 

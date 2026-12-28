@@ -421,14 +421,24 @@ function command(
     : [nice[0]!, nice.slice(1), join(mirror, rel)];
 }
 
+// With separate workspace lockfiles each project records its own pending scripts.
+function hasProjectModules(dir: string): boolean {
+  return readdirSync(dir, { withFileTypes: true }).some((entry) => {
+    if (!entry.isDirectory() || [".git", ".pnpm-store", "node_modules"].includes(entry.name))
+      return false;
+    const project = join(dir, entry.name);
+    return existsSync(join(project, "node_modules", ".modules.yaml")) || hasProjectModules(project);
+  });
+}
+
 /**
  * What installs a mirror's dependencies, in order. Linux refuses a hard link between two mounts,
  * so under bwrap pnpm cannot link from a store outside the mirror and would download a whole store
  * into each one. It links from the shared store at the mirror's own path first. Under bwrap it then
  * rewrites the paths it recorded and runs the install scripts, which record paths too.
  */
-function installs(a: RunArgs, mirror: string): [string, string[], string][] {
-  if (!a.wrap || a.install[0] !== "pnpm") return [command(a, mirror, ".", a.install)];
+function* installs(a: RunArgs, mirror: string): Generator<ReturnType<typeof command>, void, void> {
+  if (!a.wrap || a.install[0] !== "pnpm") return yield command(a, mirror, ".", a.install);
   // A pending rebuild skips devPreinstall. Let pnpm run the entire lifecycle at the
   // checkout path for these projects, including any configured script restrictions.
   const manifest = read(join(mirror, "package.json"));
@@ -438,19 +448,34 @@ function installs(a: RunArgs, mirror: string): [string, string[], string][] {
       if (root && typeof root === "object" && "scripts" in root) {
         const { scripts } = root;
         if (scripts && typeof scripts === "object" && "pnpm:devPreinstall" in scripts)
-          return [command(a, mirror, ".", a.install)];
+          return yield command(a, mirror, ".", a.install);
       }
     } catch {
       // Let pnpm diagnose malformed manifests.
-      return [command(a, mirror, ".", a.install)];
+      return yield command(a, mirror, ".", a.install);
     }
   }
   const link = [...a.install, "--ignore-scripts", "--store-dir", store];
-  return [
-    command({ ...a, wrap: false }, mirror, ".", link),
-    command(a, mirror, ".", link),
-    command(a, mirror, ".", ["pnpm", "--store-dir", store, "-r", "rebuild", "--pending"]),
-  ];
+  yield command({ ...a, wrap: false }, mirror, ".", link);
+  yield command(a, mirror, ".", link);
+  const modules = read(join(mirror, "node_modules", ".modules.yaml"));
+  if (modules?.startsWith("{")) {
+    try {
+      const data: unknown = JSON.parse(modules);
+      if (
+        data &&
+        typeof data === "object" &&
+        "pendingBuilds" in data &&
+        Array.isArray(data.pendingBuilds) &&
+        data.pendingBuilds.length === 0 &&
+        !(existsSync(join(mirror, "pnpm-workspace.yaml")) && hasProjectModules(mirror))
+      )
+        return;
+    } catch {
+      // Let pnpm interpret metadata we cannot read.
+    }
+  }
+  yield command(a, mirror, ".", ["pnpm", "--store-dir", store, "-r", "rebuild", "--pending"]);
 }
 
 async function run(a: RunArgs): Promise<number> {

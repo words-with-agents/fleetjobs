@@ -31,7 +31,7 @@ import {
   transportFor,
   withOurs,
 } from "./remote.ts";
-import { schedule } from "./schedule.ts";
+import { scheduleWithBorrow, SLOTS } from "./policy.ts";
 import type { Host, Job, Mirror, QueueState } from "./schema.ts";
 import {
   abandoned,
@@ -360,7 +360,10 @@ async function takeSlot(): Promise<boolean> {
       };
       // The config is read on every tick, so a change of slot counts applies to the next one.
       const slots = await readLocalConfig(machine.configFile, warn);
-      const decisions = schedule(state);
+      const decisions = scheduleWithBorrow(
+        state,
+        admit("heavy", SLOTS.light, running, local, slots),
+      );
       const at = decisions.findIndex((d) => d.id === job.id);
       let decision = decisions[at];
       if (decision === undefined) return "the scheduler skipped it";
@@ -381,7 +384,7 @@ async function takeSlot(): Promise<boolean> {
         // This machine closed the slot the scheduler chose. With no local memory in its view the
         // scheduler weighs only the hosts.
         const short = { ...state, local: { ...local, memAvailableKb: 0 } };
-        decision = schedule(short).find((d) => d.id === job.id);
+        decision = scheduleWithBorrow(short, false).find((d) => d.id === job.id);
         if (decision === undefined || "wait" in decision || decision.start === "local")
           return [
             closed,
