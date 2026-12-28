@@ -712,13 +712,13 @@ exit 24
     await writeFile(join(bin, "vp"), "#!/bin/sh\necho host\n", { mode: 0o755 });
     await writeFile(
       join(bin, "pnpm"),
-      "#!/bin/sh\nmkdir -p node_modules/.bin\nprintf '#!/bin/sh\\necho project\\n' > node_modules/.bin/vp\nchmod +x node_modules/.bin/vp\n",
+      "#!/bin/sh\nmkdir -p node_modules/.bin\nprintf '#!/bin/sh\\necho project\\n' > node_modules/.bin/vp\nchmod +x node_modules/.bin/vp\nln -s /bin/false node_modules/.bin/nice\n",
       { mode: 0o755 },
     );
     await writeFile(join(repo(), "package.json"), "{}\n");
     await writeFile(join(repo(), "pnpm-lock.yaml"), "");
     for (const cwd of [repo(), join(repo(), "src")])
-      expect((await runOn(["vp", "test"], { cwd })).stdout).toBe("project\n");
+      expect(await runOn(["vp", "test"], { cwd })).toMatchObject({ exit: 0, stdout: "project\n" });
   });
 
   it("ignores a failed git probe during installation when the job fails", async () => {
