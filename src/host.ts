@@ -580,10 +580,18 @@ async function run(a: RunArgs): Promise<number> {
   touch(marker);
   const started = statSync(marker, { bigint: true }).ctimeNs;
   const before = outputs(mirror, started);
-  const [cmd, cmdArgs, spawnCwd] = command(a, mirror, a.rel, a.argv);
+  // A host's own copy of a tool is another version than the project's, and can load its own
+  // packages against the project's config. The caller's finds the project's, so the job's does too.
+  const checkout = a.wrap ? a.root : mirror;
+  const projectBins = [join(checkout, a.rel), checkout].map((dir) =>
+    join(dir, "node_modules/.bin"),
+  );
+  // Keep bwrap and nice on the host PATH even if a dependency ships either launcher.
+  const jobPath = [join(tmp, "bin"), ...projectBins, path].join(":");
+  const [cmd, cmdArgs, spawnCwd] = command(a, mirror, a.rel, ["env", `PATH=${jobPath}`, ...a.argv]);
   const child = spawn(cmd, cmdArgs, {
     cwd: spawnCwd,
-    env: { ...env, PATH: `${join(tmp, "bin")}:${path}` },
+    env,
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });
