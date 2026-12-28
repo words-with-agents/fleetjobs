@@ -556,9 +556,15 @@ async function run(a: RunArgs): Promise<number> {
   const started = statSync(marker, { bigint: true }).ctimeNs;
   const before = outputs(mirror, started);
   const [cmd, cmdArgs, spawnCwd] = command(a, mirror, a.rel, a.argv);
+  // A host's own copy of a tool is another version than the project's, and can load its own
+  // packages against the project's config. The caller's finds the project's, so the job's does too.
+  const checkout = a.wrap ? a.root : mirror;
+  const projectBins = [join(checkout, a.rel), checkout].map((dir) =>
+    join(dir, "node_modules/.bin"),
+  );
   const child = spawn(cmd, cmdArgs, {
     cwd: spawnCwd,
-    env: { ...env, PATH: `${join(tmp, "bin")}:${path}` },
+    env: { ...env, PATH: [join(tmp, "bin"), ...projectBins, path].join(":") },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });

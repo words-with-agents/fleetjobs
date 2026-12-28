@@ -706,6 +706,21 @@ exit 24
     expect(result).toMatchObject({ exit: 200, rerun: "not started" });
   });
 
+  it("runs the project's version of a tool the host has too", async () => {
+    const bin = join(hosts(), "h1", ".local", "bin");
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, "vp"), "#!/bin/sh\necho host\n", { mode: 0o755 });
+    await writeFile(
+      join(bin, "pnpm"),
+      "#!/bin/sh\nmkdir -p node_modules/.bin\nprintf '#!/bin/sh\\necho project\\n' > node_modules/.bin/vp\nchmod +x node_modules/.bin/vp\n",
+      { mode: 0o755 },
+    );
+    await writeFile(join(repo(), "package.json"), "{}\n");
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "");
+    for (const cwd of [repo(), join(repo(), "src")])
+      expect((await runOn(["vp", "test"], { cwd })).stdout).toBe("project\n");
+  });
+
   it("ignores a failed git probe during installation when the job fails", async () => {
     const bin = join(hosts(), "h1", ".local", "bin");
     await mkdir(bin, { recursive: true });
