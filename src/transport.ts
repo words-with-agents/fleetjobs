@@ -35,6 +35,9 @@ const RSYNC_COPY = ["-a", "--modify-window=-1", "--from0"];
  */
 const rsyncFilters = (fixtures: string[]) => [
   "--exclude=node_modules/",
+  // A worktree may link its node_modules to another checkout's. Hidden on the sender only, so
+  // --delete removes a link an earlier copy left where the host installs.
+  "--filter=H node_modules",
   "--exclude=.git",
   "--exclude=/.fleetjobs-*",
   "--exclude=/.pnpm-store/",
