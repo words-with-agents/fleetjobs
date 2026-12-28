@@ -1,4 +1,7 @@
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readdir,
@@ -10,6 +13,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { testJob } from "./job.ts";
@@ -964,4 +968,104 @@ describe("the detached supervisor", () => {
       delete process.env.FAKE_STATE;
     }
   }, 20_000);
+
+  const held = (lock: string): boolean => spawnSync("flock", ["-n", lock, "true"]).status !== 0;
+
+  /** Another agent's work on the shared resource, outside the queue, until `release()`. */
+  async function holdLock(lock: string): Promise<{ release: () => Promise<void> }> {
+    const holder = spawn(
+      "flock",
+      [lock, "sh", "-c", "while [ ! -e release ]; do sleep 0.1; done"],
+      { cwd: dir, stdio: "ignore" },
+    );
+    const exited = once(holder, "exit");
+    for (let i = 0; i < 50 && !held(lock); i++) await sleep(100);
+    return {
+      release: async () => {
+        await writeFile(join(dir, "release"), "");
+        await exited;
+      },
+    };
+  }
+
+  it("waits for a lock inside its slot when the lock blocks, and gives the slot back when the lock fails fast", async () => {
+    await config({ heavy: 1, idle: 0, light: 0, lightExtra: 0 });
+    const lock = join(dir, "vm.lock");
+    const stateOf = async (id: string) => (await status()).find((j) => j.id === id)?.state;
+    const holder = await holdLock(lock);
+    const failFast = ["flock", "-n", "-E", "69", lock, "sh", "-c", "exit 0"];
+    let busy: string;
+    try {
+      expect(held(lock)).toBe(true);
+      const blocking = await submit(["flock", lock, "true"], { cwd: dir });
+      for (let i = 0; i < 50 && (await stateOf(blocking)) !== "running"; i++) await sleep(100);
+      const behind = await submit(["sh", "-c", "exit 6"], { cwd: dir });
+      await sleep(1500);
+      expect(await stateOf(blocking)).toBe("running");
+      expect(await stateOf(behind)).toBe("queued");
+      await cancel(blocking);
+      expect(await wait(behind)).toBe(6);
+
+      busy = await submit(failFast, { cwd: dir });
+      expect(await wait(busy)).toBe(69);
+      expect(await wait(await submit(["sh", "-c", "exit 7"], { cwd: dir }))).toBe(7);
+    } finally {
+      await holder.release();
+    }
+    const free = await submit(failFast, { cwd: dir });
+    expect(free).not.toBe(busy);
+    expect(await wait(free)).toBe(0);
+  }, 30_000);
+
+  it.each(["docs/content/guide/agents.md", "skills/fleetjobs/SKILL.md"])(
+    "the shared lock example in %s returns the command's failure, and tries again only while the lock is busy",
+    async (file) => {
+      const root = fileURLToPath(new URL("..", import.meta.url));
+      const block = /```sh\n(\s*until fj flock[^`]*)```/.exec(
+        await readFile(join(root, file), "utf8"),
+      );
+      const lock = join(dir, "vm.lock");
+      const example = block![1]!
+        .replace("/run/lock/emulator.lock", lock)
+        .replace("sleep 30", "sleep 0.2");
+      expect(example).toContain(lock);
+      expect(example).toContain("sleep 0.2");
+      await writeFile(
+        join(dir, "fj"),
+        `#!/bin/sh\nexec "${process.execPath}" "${root}src/cli.ts" "$@"\n`,
+      );
+      await writeFile(join(dir, "measure.sh"), "#!/bin/sh\n[ -e fail ] && exit 42\ntouch ran\n");
+      await chmod(join(dir, "fj"), 0o755);
+      await chmod(join(dir, "measure.sh"), 0o755);
+      const run = () => {
+        const shell = spawn("sh", ["-c", example], {
+          cwd: dir,
+          env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+          stdio: "ignore",
+        });
+        const code = once(shell, "exit").then(([exit]) => exit as number | null);
+        return { shell, code };
+      };
+
+      await writeFile(join(dir, "fail"), "");
+      expect(await run().code).toBe(42);
+      await rm(join(dir, "fail"));
+
+      const holder = await holdLock(lock);
+      const waiting = run();
+      try {
+        const busy = async () => (await status()).filter((j) => j.exit === 69).length;
+        for (let i = 0; i < 100 && (await busy()) < 2; i++) await sleep(100);
+        expect(await busy()).toBeGreaterThanOrEqual(2);
+        await holder.release();
+        expect(await waiting.code).toBe(0);
+        expect(await readdir(dir)).toContain("ran");
+      } finally {
+        await holder.release();
+        waiting.shell.kill();
+        await waiting.code;
+      }
+    },
+    60_000,
+  );
 });
