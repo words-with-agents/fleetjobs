@@ -804,6 +804,15 @@ if (mode === "probe") {
     env,
   });
 } else if (mode === "changed") {
-  const file = join(base, `mirror${args[0]}`, ".fleetjobs-changed");
-  process.stdout.write(existsSync(file) ? readFileSync(file, "utf8") : "");
+  const mirror = join(base, `mirror${args[0]}`);
+  const file = join(mirror, ".fleetjobs-changed");
+  // A process the job left running, such as a test server, removes its own files after the list was written.
+  const left = (existsSync(file) ? readFileSync(file, "utf8") : "")
+    .split("\0")
+    .filter(
+      (line) =>
+        line !== "" &&
+        lstatSync(join(mirror, line.slice(66)), { throwIfNoEntry: false }) !== undefined,
+    );
+  process.stdout.write(left.map((line) => `${line}\0`).join(""));
 } else exit(2, `unknown mode ${mode}`);

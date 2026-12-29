@@ -294,6 +294,28 @@ describe("a run on a host", () => {
     expect(result.stderr).toContain("did not come back intact (output here is not the file");
   });
 
+  it("copies back the rest when a file the job wrote is gone from the host", async () => {
+    const transport = localTransport(hosts());
+    const result = await runOn(
+      ["sh", "-c", "mkdir -p out && echo built > out/a.txt && echo 1 > out/server.lock"],
+      {},
+      {
+        ...transport,
+        async fetch(h, m, retry) {
+          // A test server the job left running removes its lock a moment after the job ends.
+          await rm(join(hosts(), h.name, "overflow", `mirror${m.root}`, "out", "server.lock"), {
+            force: true,
+          });
+          return transport.fetch(h, m, retry);
+        },
+      },
+    );
+    expect(result.exit).toBe(0);
+    expect(result.stderr).not.toContain("trying once more");
+    expect(result.stderr).toContain("copied back 1 file(s)");
+    expect(await readFile(join(repo(), "out", "a.txt"), "utf8")).toBe("built\n");
+  });
+
   it("retries by content when different output has the same size and timestamp", async () => {
     const path = join(repo(), "output");
     await writeFile(path, "stale");
