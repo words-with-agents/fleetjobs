@@ -1065,15 +1065,20 @@ describe("which jobs may leave", () => {
   it("reads what a package script runs when its name says nothing", async () => {
     await writeFile(join(repo(), "pnpm-lock.yaml"), "");
     const scripts = {
-      ready: "vp fmt && pnpm build && pnpm check && pnpm test",
+      ready: "vp fmt && pnpm build && pnpm check && vitest",
       ship: "pnpm build && pnpm publish",
       tidy: "vp fmt",
       nested: "pnpm build && npm run upload",
       upload: "pnpm publish",
       server: "BASE_URL=http://localhost:3000 pnpm test",
-      files: "pnpm test /tmp/data",
+      files: "vitest /tmp/data",
       cycle: "bun run cycle",
       verify: "yarn ready",
+      suite: "npm test",
+      test: "BASE_URL=http://localhost:3000 vitest",
+      guarded: "vitest",
+      preguarded: "docker compose up",
+      selected: "vitest && npm --prefix packages/api run ready",
     };
     await writeFile(join(repo(), "package.json"), JSON.stringify({ scripts }));
     const reason = (argv: string[]) => why(job({ remote: "auto", argv }));
@@ -1082,6 +1087,14 @@ describe("which jobs may leave", () => {
     expect(reason(["pnpm", "ship"])).toBe("only builds, tests, typechecks and lint run elsewhere");
     expect(reason(["pnpm", "tidy"])).toBeDefined();
     expect(reason(["echo", "ready"])).toBeDefined();
+    expect(reason(["npm", "run", "suite"])).toContain("service on this machine");
+    expect(reason(["npm", "run", "guarded"])).toBeDefined();
+    expect(reason(["npm", "--prefix", "packages/api", "run", "ready"])).toBeDefined();
+    expect(reason(["pnpm", "selected"])).toBeDefined();
+    expect(why(job({ remote: "any", argv: ["pnpm", "files"] }))).toContain("outside the checkout");
+    expect(why(job({ remote: "any", argv: ["pnpm", "server"] }))).toContain(
+      "service on this machine",
+    );
     expect(reason(["pnpm", "nested"])).toBeDefined();
     expect(reason(["npm", "run", "server"])).toContain("service on this machine");
     expect(reason(["bun", "run", "files"])).toContain("outside the checkout");

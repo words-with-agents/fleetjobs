@@ -142,33 +142,53 @@ function shellCommands(script: string): string[][] {
   return commands;
 }
 
-function scriptName(args: readonly string[]): string | undefined {
+function scriptNames(args: readonly string[], nested = false): string[] | undefined {
   let i = 0;
   while (args[i] === "env" || /^\w+=/.test(args[i] ?? "")) i++;
   const manager = basename(args[i++] ?? "");
-  if (!/^(pnpm|npm|yarn|bun)$/.test(manager)) return;
+  if (!/^(pnpm|npm|yarn|bun)$/.test(manager)) return [];
+  // A selector can point at a different manifest or several workspaces.
+  for (const arg of args.slice(i)) {
+    if (arg === "--") break;
+    if (
+      /^(?:--(?:prefix|dir|cwd|filter|filter-prod|workspace|workspaces|workspace-root|recursive)(?:=|$)|-[CFwrW])/.test(
+        arg,
+      )
+    )
+      return;
+  }
+  if (/^(workspace|workspaces|recursive)$/.test(args[i] ?? "")) return;
   while (args[i]?.startsWith("-")) {
     if (WRAPPER_OPTIONS.get(manager)?.includes(args[i]!)) i++;
     i++;
   }
-  if (args[i] === "run" || args[i] === "run-script") i++;
-  else if (manager === "npm") return;
-  return args[i];
+  let name = args[i];
+  if (name === "run" || name === "run-script") {
+    while (args[++i]?.startsWith("-")) {
+      if (WRAPPER_OPTIONS.get(manager)?.includes(args[i]!)) i++;
+    }
+    name = args[i];
+  } else if (manager === "npm") {
+    if (name === "t" || name === "tst") name = "test";
+    else if (name !== "test" && name !== "start" && name !== "stop" && name !== "restart")
+      return [];
+  }
+  if (!name || (!nested && (LOCAL_WORDS.test(name) || REMOTE_WORDS.test(name)))) return [];
+  return manager === "npm" ? [name, "pre" + name, "post" + name] : [name];
 }
 
 // Follow script calls once each so cycles cannot stall the scheduler.
-function packageScripts(argv: readonly string[], cwd: string): string[][] {
+function packageScripts(argv: readonly string[], cwd: string): string[][] | undefined {
   const commands =
     /^(?:ba|da|z|k)?sh$/.test(basename(argv[0] ?? "")) && /^-\w*c$/.test(argv[1] ?? "")
       ? shellCommands(argv[2] ?? "")
       : [[...argv]];
-  const names = new Set(
-    commands
-      .map(scriptName)
-      .filter(
-        (name): name is string => !!name && !LOCAL_WORDS.test(name) && !REMOTE_WORDS.test(name),
-      ),
-  );
+  const names = new Set<string>();
+  for (const command of commands) {
+    const calls = scriptNames(command);
+    if (!calls) return;
+    for (const name of calls) names.add(name);
+  }
   if (!names.size) return [];
   let scripts: unknown;
   try {
@@ -185,8 +205,9 @@ function packageScripts(argv: readonly string[], cwd: string): string[][] {
     if (typeof script !== "string") continue;
     for (const command of shellCommands(script)) {
       resolved.push(command);
-      const nested = scriptName(command);
-      if (nested) names.add(nested);
+      const nested = scriptNames(command, true);
+      if (!nested) return;
+      for (const call of nested) names.add(call);
     }
   }
   return resolved;
@@ -309,7 +330,9 @@ export function eligibility(
 ): Mirror | { local: string } {
   if (job.remote === "never") return { local: "FLEETJOBS_LOCAL=1 keeps it here" };
   if (config.hosts.length === 0) return { local: "the config lists no hosts" };
-  const scripts = job.remote === "auto" ? packageScripts(job.argv, job.cwd) : [];
+  const resolved = packageScripts(job.argv, job.cwd);
+  if (!resolved && job.remote === "auto") return { local: "the command selects another package" };
+  const scripts = resolved ?? [];
   if (job.remote === "auto" && !offloadable(job.argv, scripts))
     return { local: "only builds, tests, typechecks and lint run elsewhere" };
   const rawRoot = git(job.cwd, ["rev-parse", "--show-toplevel"]);
