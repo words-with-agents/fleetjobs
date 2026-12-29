@@ -88,6 +88,21 @@ it("starts a light job on a host while both light slots are occupied", () => {
   expect(report.lanes.light.simulated).toMatchObject({ jobs: 3, total: 0 });
 });
 
+it("counts a repeated host once when four builds arrive together", () => {
+  const lines = Array.from({ length: 4 }, (_, i) =>
+    JSON.stringify({ ...record(String(i), "heavy-1", 0, i * 60, 60), where: "box" }),
+  );
+  const logs = parseJobs(lines.join("\n"), "burst.jsonl");
+  const box = { name: "box", slots: 1 };
+  const single = replay(logs, { hosts: [box] });
+  expect(single.lanes.heavy.simulated).toMatchObject({ jobs: 4, total: 360, p90: 180 });
+  expect(replay(logs, { hosts: [box, { ...box }] })).toEqual(single);
+  expect(replay(logs, { hosts: [{ ...box, slots: 3 }, box] })).toEqual(single);
+
+  const pair = replay(logs, { hosts: [box, { name: "other", slots: 1 }] });
+  expect(pair.lanes.heavy.simulated).toMatchObject({ jobs: 4, total: 120, p90: 60 });
+});
+
 it("reports a remote-only job as unplaced without a host and places it with one", () => {
   const remote = { ...record("remote", "heavy-1", 0, 10, 60), where: "build-box" };
   delete remote.slot;
@@ -199,7 +214,7 @@ it("accounts for prior usage even when a worktree is named __proto__", () => {
   expect(simulate("__proto__")).toEqual(simulate("/w/shared"));
 });
 
-it("counts running jobs against each entry for a repeated host", () => {
+it("counts running jobs against the last slot count for a repeated host", () => {
   const lines = [0, 10, 10].map((at, i) => {
     const job = { ...record(String(i), "heavy-1", at, 0, 60), where: "build" };
     delete job.slot;

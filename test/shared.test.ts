@@ -53,6 +53,16 @@ function job(patch: Partial<Job> = {}): Job {
 }
 
 describe("config reloads", () => {
+  it("probes only the first address configured for a host name", async () => {
+    const file = join(dir, "config.json");
+    const hosts = [
+      { name: "box", address: "first" },
+      { name: "box", address: "second" },
+    ];
+    await writeFile(file, JSON.stringify({ hosts }));
+    expect((await readRemoteConfig(file)).hosts).toMatchObject([hosts[0]]);
+  });
+
   it("keeps closed slots and hosts when a read fails, but uses defaults for a missing file", async () => {
     const file = join(dir, "config.json");
     const warnings: string[] = [];

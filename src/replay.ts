@@ -17,7 +17,7 @@ export interface ReplayOptions {
   /** First and last day to replay, `YYYY-MM-DD` in local time, by the day a job ended. */
   from?: string;
   to?: string;
-  /** Hosts the scheduler may use besides this machine. */
+  /** Hosts the scheduler may use besides this machine. The last slot count for each name wins. */
   hosts?: { name: string; slots: number }[];
 }
 
@@ -352,7 +352,11 @@ export function replay(logs: Logs, options: ReplayOptions = {}): ReplayReport {
       windowDays.push(d);
     }
   }
-  const hosts = (options.hosts ?? []).map((h) => ({ ...h, speed: speedOf(h.name, logs.jobs) }));
+  const byName = new Map(options.hosts?.map((h) => [h.name, h]));
+  const hosts = [...byName.values()].map((h) => ({
+    ...h,
+    speed: speedOf(h.name, logs.jobs),
+  }));
   const hostSpeeds = new Map(hosts.map((h) => [h.name, h.speed]));
 
   const sims: (Sim & { day: string })[] = [];
