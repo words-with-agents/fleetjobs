@@ -110,6 +110,24 @@ it.each([
   expect(stderr).toContain("fj-test-no-such-command: command not found");
 });
 
+it("queues a light job whose limit is longer than 20 minutes, or none, in the heavy lane", async () => {
+  const lane = async (max: string, argv: string[]) => {
+    process.env.FLEETJOBS_MAX = max;
+    try {
+      const { code, stdout, stderr } = await fj(["submit", "--light", ...argv]).done;
+      expect(code).toBe(0);
+      return { lane: (await readJob(stdout.trim()))!.lane, stderr };
+    } finally {
+      delete process.env.FLEETJOBS_MAX;
+    }
+  };
+  expect(await lane("1200", ["true", "a"])).toEqual({ lane: "light", stderr: "" });
+  const long = await lane("5400", ["true", "b"]);
+  expect(long.lane).toBe("heavy");
+  expect(long.stderr).toContain("FLEETJOBS_MAX=5400 lets this job run for more than 20 minutes");
+  expect((await lane("0", ["true", "c"])).lane).toBe("heavy");
+});
+
 it("runs a command and returns its exit code, stdout and stderr apart", async () => {
   const { code, stdout, stderr } = await fj(["sh", "-c", "echo out; echo err >&2; exit 3"]).done;
   expect({ code, stdout, stderr }).toEqual({ code: 3, stdout: "out\n", stderr: "err\n" });

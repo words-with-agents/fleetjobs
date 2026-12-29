@@ -7,6 +7,7 @@ import { dirname, extname, join, resolve, sep } from "node:path";
 import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { callerEnv, eligibility, readRemoteConfig } from "./remote.ts";
+import { HEAVY_DEFAULT_SECONDS, queueLane } from "./policy.ts";
 import { JOB_SCHEMA, type Job, type Sinks } from "./schema.ts";
 import {
   addWaiter,
@@ -71,11 +72,14 @@ export async function submitJob(
   const input = options.cwd ?? process.cwd();
   // Let the filesystem follow symlinks before stepping up to a parent.
   const cwd = input.split(sep).includes("..") ? realpathSync.native(input) : resolve(input);
-  const lane = options.lane ?? "heavy";
+  const requested = options.lane ?? "heavy";
+  const limit = process.env.FLEETJOBS_MAX;
+  const max =
+    limit === undefined ? (requested === "light" ? 300 : HEAVY_DEFAULT_SECONDS) : Number(limit);
+  const lane = queueLane(requested, max);
   const key = jobKey(cwd, argv);
   const worktree = worktreeOf(cwd);
   const repo = repoOf(worktree);
-  const env = process.env;
   const spec: Omit<Job, "owner"> = {
     schema: JOB_SCHEMA,
     id: newId(),
@@ -85,8 +89,7 @@ export async function submitJob(
     class: "normal",
     worktree,
     ...(repo === undefined ? {} : { repo }),
-    max:
-      env.FLEETJOBS_MAX === undefined ? (lane === "light" ? 300 : 1200) : Number(env.FLEETJOBS_MAX),
+    max,
     ...(options.blocking === true ? { blocking: true } : {}),
     state: "queued",
     submittedAt: Date.now() / 1000,

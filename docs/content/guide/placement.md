@@ -21,7 +21,7 @@ flowchart TD
 
 ## Lanes and slots
 
-Jobs enter `heavy` by default, or `light` with `--light`. Slots `heavy-1`, `heavy-2`, and `light-1` are always open; `heavy-3` and `light-2` open from 10-second `/proc/pressure` averages (`avg10`) and free memory ([Limits](#limits)). Without `/proc/pressure`, pressure counts as 100%, keeping both closed. A heavy job whose last runs took 30 seconds or less (class `short`) may borrow `light-1` when free and no light job waits. When heavy slots are scarce, a short job prefers the free light slot so a longer job can start too.
+Jobs enter `heavy` by default, or `light` with `--light`. Slots `heavy-1`, `heavy-2`, and `light-1` are always open; `heavy-3` and `light-2` open from 10-second `/proc/pressure` averages (`avg10`) and free memory ([Limits](#limits)). Without `/proc/pressure`, pressure counts as 100%, keeping both closed. A heavy job whose last runs took 30 seconds or less (class `short`) may borrow `light-1` when free, no light job waits, and the job has a limit of at most 1200 seconds. When heavy slots are scarce, a short job prefers the free light slot so a longer job can start too.
 
 Local jobs run in systemd scopes in one slice (`FLEETJOBS_SLICE`), under the slice shared with agent sessions. While another job runs here, a new job waits (`memory is short here while another job runs`) or uses a host when that slice has less room than the lane needs or stalls with short memory. A stall while memory is free does not hold a job back, and the first job starts despite stalls.
 
@@ -75,6 +75,7 @@ A memory kill exits `137`. The supervisor waits up to `FLEETJOBS_OOM_WAIT` secon
 | Second-job gate | Hold when the lane's start floor does not fit below `memory.high` or `memory.max` in the jobs' slice or any ancestor (idle file cache counts as room, and 512 MB stay free below the shared slice's `memory.max`), or >= 10% full memory stall while memory is short |
 | Memory is short | < 4 GB free, or < 1 GB below `memory.high` or `memory.max` in the jobs' slice or any ancestor, excluding idle file cache |
 | Default limit (`FLEETJOBS_MAX`) | `1200` s (`heavy`), `300` s (`light`) |
+| Longest `light` limit | `1200` s; a `--light` job with a higher limit, or none, waits in `heavy` |
 | Fair-share decay | 30 min half-life; runs that ended over 4 hours ago do not count |
 | Assumed estimate | 60 s (no history) |
 | Memory retry target | `peak + 2 GB`, clamped to 4–12 GB (`heavy`) or 2–12 GB (`light`) |
