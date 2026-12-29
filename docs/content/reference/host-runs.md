@@ -78,4 +78,4 @@ Probes report free slots and busy reasons (or `down: <ssh error>`). Without host
 
 ## Mirror cleanup
 
-Mirrors keep `node_modules` between jobs and are deleted after 3 days unused, or oldest-first under 30 GB free (`FLEETJOBS_HOST_KEEP_FREE_GB`). Eviction also deletes the files in `~/overflow/store` that no mirror links, unless a job is installing. Active mirrors and those used in the last hour stay; deletions and failures log to `~/overflow/evicted.log`.
+Mirrors keep `node_modules` between jobs and are deleted after 3 days unused, or oldest-first under 30 GB free (`FLEETJOBS_HOST_KEEP_FREE_GB`). Eviction also deletes the files in `~/overflow/store` that no mirror links, and stops doing so when a job starts installing, leaving the rest for a later eviction. Active mirrors and those used in the last hour stay; deletions and failures log to `~/overflow/evicted.log`.

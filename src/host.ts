@@ -213,7 +213,8 @@ function startEvicting(): void {
 
 /**
  * Deletes the store files no mirror links. False when a slot is installing: a file it just
- * downloaded has no link yet.
+ * downloaded has no link yet. An install waits for a prune to end, and a prune after a large
+ * eviction takes minutes, so it also stops when a slot starts installing meanwhile.
  */
 function pruneStore(): boolean {
   if (!existsSync(store)) return true;
@@ -221,8 +222,12 @@ function pruneStore(): boolean {
   mkdirSync(PRUNING);
   try {
     writeFileSync(join(PRUNING, "pid"), String(process.pid));
-    if (liveSlots().some((slot) => existsSync(join(slot, INSTALLING)))) return false;
+    const installing = (): boolean =>
+      liveSlots().some((slot) => existsSync(join(slot, INSTALLING)));
+    if (installing()) return false;
+    let seen = 0;
     for (const entry of readdirSync(store, { recursive: true, withFileTypes: true })) {
+      if (++seen % 1000 === 0 && installing()) return false;
       const file = join(entry.parentPath, entry.name);
       // Only package files: pnpm's index has one link too, and pnpm downloads what it finds missing.
       if (entry.isFile() && file.includes(`${sep}files${sep}`) && statSync(file).nlink === 1)
