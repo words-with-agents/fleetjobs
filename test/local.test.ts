@@ -598,7 +598,8 @@ describe("the time limit", () => {
 
   // The fake machine has no cgroup, so this needs the user manager of a real one.
   const manager =
-    spawnSync("systemd-run", ["--user", "--scope", "--quiet", "--collect", "true"]).status === 0;
+    spawnSync(systemMachine("").systemdRun, ["--user", "--scope", "--quiet", "--collect", "true"])
+      .status === 0;
   it.skipIf(!manager)(
     "leaves no process behind when a cancelled job started one outside its process group",
     async () => {
