@@ -747,6 +747,8 @@ exit 24
     "/usr/local/bin/git: line 3: grep: command not found",
     "sh: 1: fj_missing_tool: not found",
     "Error: connect ECONNREFUSED ::1:5432",
+    // pnpm 11 installs before a script when a manifest asks for more than the host installed.
+    "[ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY] Aborted removal of modules directory due to no TTY",
   ])("asks for a local run when the output shows a missing host resource: %s", async (line) => {
     const result = await runOn(["sh", "-c", 'echo "$1" >&2; exit 1', "sh", line]);
     expect(result.rerun).toBe("environment");
