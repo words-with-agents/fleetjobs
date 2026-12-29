@@ -11,7 +11,7 @@ import {
   type Out,
   type Renderer,
 } from "readerly";
-import { duration, limitText, notFound, refusal } from "./local.ts";
+import { duration, isServer, limitText, notFound, refusal } from "./local.ts";
 import { cancelJob, canOffload, follow, listJobs, submitJob, worktreeOf } from "./jobs.ts";
 import { defaultLogFiles, readLogs } from "./log.ts";
 import { REPLAY_SCHEMA, replay, replayText } from "./replay.ts";
@@ -267,7 +267,7 @@ const output = {
 
 async function submitCommand(cmd: string[], lane: Job["lane"], blocking: boolean) {
   const result = await submitJob(cmd, { lane, blocking });
-  if (!result.followed && lane === "light" && result.job.lane === "heavy")
+  if (!result.followed && lane === "light" && result.job.lane === "heavy" && !isServer(cmd))
     process.stderr.write(
       `fleetjobs: FLEETJOBS_MAX=${process.env.FLEETJOBS_MAX} lets this job run for more than 20 minutes, so it waits in the heavy lane: the light lane is for quick commands.\n`,
     );

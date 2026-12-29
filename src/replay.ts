@@ -366,8 +366,7 @@ export function replay(logs: Logs, options: ReplayOptions = {}): ReplayReport {
         class: logged.class,
         worktree: logged.worktree,
         ...(logged.estimate === undefined ? {} : { estimate: logged.estimate }),
-        // Logs omit limits. Assume the default so short heavy jobs can still borrow.
-        max: logged.lane === "light" ? 300 : HEAVY_DEFAULT_SECONDS,
+        max: logged.max ?? (logged.lane === "light" ? 300 : HEAVY_DEFAULT_SECONDS),
         remote: logged.remote,
         state: "queued",
         submittedAt: arrival * 1000,

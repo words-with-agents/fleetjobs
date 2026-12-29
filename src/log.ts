@@ -19,6 +19,7 @@ export interface LoggedJob {
   /** The class, estimate and remote setting the record ends with. */
   class: Job["class"];
   estimate?: number;
+  max?: number;
   remote: Job["remote"];
 }
 
@@ -74,6 +75,8 @@ export function parseJobs(text: string, file: string, logs: Logs = emptyLogs()):
           command: job.argv.join(" "),
           class: job.class,
           ...(job.estimate === undefined ? {} : { estimate: job.estimate }),
+          // JSON encodes non-finite limits as null, which also means unlimited.
+          ...(job.max === undefined ? {} : { max: Number.isFinite(job.max) ? job.max : 0 }),
           remote: job.remote,
         });
       }
