@@ -50,10 +50,10 @@ A command with an argument from the table below runs outside the queue and takes
 
 | Match rule | Values |
 | --- | --- |
-| Whole argument (basename after `/`) | `dev`, `serve`, `preview`, `watch`, `--watch`, `dev:*`, `serve:*`, `preview:*` |
+| Text after the last `/`, or the whole argument if there is no `/` | `dev`, `serve`, `preview`, `watch`, `--watch`, `dev:*`, `serve:*`, `preview:*` |
 | Whole argument, not a path or the file a shell runs | `start` |
 | Skipped flag values | Arguments after `-t`, `--testNamePattern`, `-g`, `--grep`, `-m`, `--message` |
-| Does not match | `pnpm devtools`, `sh -c "pnpm dev"`, `bash start`, `bash scripts/start` |
+| Does not match | `pnpm devtools`, `sh -c "pnpm dev"`, `bash start`, `bash -e start`, `bash scripts/start` |
 
 ```text [stderr]
 fleetjobs: dev servers and watchers run outside the queue (limit 1200s, FLEETJOBS_MAX=0 for none).

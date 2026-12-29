@@ -470,6 +470,17 @@ describe("the scheduler's inputs", () => {
     for (const file of ["start", "./start", "/tmp/review/start"])
       expect(isServer(["bash", file])).toBe(false);
     expect(isServer(["timeout", "60", "scripts/start"])).toBe(false);
+    expect(isServer(["bash", "-c", "start"])).toBe(true);
+    expect(isServer(["bash", "-ec", "start"])).toBe(true);
+  });
+
+  it.each([
+    "bash -e start",
+    "bash -- start",
+    "env /bin/bash -eo pipefail start",
+    "vitest run tests/dev/",
+  ])("queues %s", (command) => {
+    expect(isServer(command.split(" "))).toBe(false);
   });
 });
 
