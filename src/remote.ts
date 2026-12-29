@@ -214,7 +214,11 @@ function packageScripts(argv: readonly string[], cwd: string) {
   return result;
 }
 
+/** A browser runner started by its path, such as `node node_modules/@playwright/test/cli.js`. */
+const BROWSER_RUNNER = /node_modules\/@?(?:playwright|cypress)\//;
+
 function offloadable(argv: readonly string[], scripts: string[][]): boolean {
+  if ([...argv, ...scripts.flat()].some((arg) => BROWSER_RUNNER.test(arg))) return false;
   const list = [...words(argv), ...scripts.flatMap(words)];
   return !list.some((word) => LOCAL_WORDS.test(word)) && list.some((w) => REMOTE_WORDS.test(w));
 }

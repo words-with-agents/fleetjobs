@@ -55,10 +55,11 @@ const INSTALLING = "installing";
 const USED = ".fleetjobs-mirror-used";
 /**
  * Matches what a mirror or its host lacks: .git, the caller's own /tmp files, Playwright's
- * browsers, and a program the job starts that is not installed here.
+ * browsers, a program the job starts that is not installed here, and a server the caller started
+ * on its own machine, which a config file may name where the command does not.
  */
 const ENVIRONMENT_ERROR =
-  /not a git repository|\/tmp\/claude-\d+\/|Executable doesn't exist at \S*ms-playwright|spawn(?:Sync)? \S+ ENOENT|: command not found|: \d+: \S+: not found$/m;
+  /not a git repository|\/tmp\/claude-\d+\/|Executable doesn't exist at \S*ms-playwright|spawn(?:Sync)? \S+ ENOENT|: command not found|: \d+: \S+: not found$|connect ECONNREFUSED (?:127\.0\.0\.1|::1):\d+/m;
 const TAIL_LENGTH = 1_000_000;
 const KILL_AFTER_MS = 30_000;
 const DAY_MS = 24 * 3600_000;

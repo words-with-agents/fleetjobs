@@ -27,7 +27,7 @@ A job runs on a host only when every rule passes; waiting lines omit the first r
 
 ## Command word lists
 
-Arguments split on whitespace and match by basename after `/`. Values after `-t`, `--testNamePattern`, `-g`, `--grep`, `-m`, or `--message` are skipped. After `vp run`, `-t` takes no value. With `pnpm`, `npm`, `yarn` or `bun`, a script name in neither list adds the words of that script and the scripts it calls from the working directory's `package.json`. This includes npm and pnpm pre- and post-scripts. Paths and local services count even with `FLEETJOBS_REMOTE=1`. Commands that change directories or select another package or workspace stay here in automatic mode.
+Arguments split on whitespace and match by basename after `/`. Values after `-t`, `--testNamePattern`, `-g`, `--grep`, `-m`, or `--message` are skipped. After `vp run`, `-t` takes no value. With `pnpm`, `npm`, `yarn` or `bun`, a script name in neither list adds the words of that script and the scripts it calls from the working directory's `package.json`. This includes npm and pnpm pre- and post-scripts. Paths and local services count even with `FLEETJOBS_REMOTE=1`. Commands that change directories or select another package or workspace stay here in automatic mode. An argument that holds `node_modules/playwright/`, `node_modules/@playwright/` or `node_modules/cypress/` keeps the job here.
 
 ```text [Remote words (allowed)]
 tsc, vue-tsc, tsgo, typecheck, type-check, typecheck:*, vitest, test, test:*, lint, lint:*, eslint, oxlint, biome, knip, vite-doctor, doctor, doctor:*, build, build:*, pack, generate, check, check:*, --noEmit, *#build, *#test, *#typecheck, *#lint, *#check, *typecheck*.{mjs,js,ts}
