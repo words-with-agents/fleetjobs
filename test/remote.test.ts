@@ -1,5 +1,5 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import {
   chmod,
   link,
@@ -1474,6 +1474,74 @@ describe("mirror eviction on a host", () => {
     evict();
     expect([existsSync(downloaded), existsSync(idle)]).toEqual([false, false]);
   });
+
+  it("yields while listing the store before any deletion", async () => {
+    const idle = await mirrorAt("idle", 5 * HOUR);
+    const index = join(overflow(), "store", "v11", "index");
+    await mkdir(index, { recursive: true });
+    await Promise.all(
+      Array.from({ length: 1500 }, (_, i) => writeFile(join(index, String(i)), "")),
+    );
+    const slot = join(overflow(), "fleetjobs-slot-1");
+    await mkdir(slot);
+    await writeFile(join(slot, "pid"), String(process.pid));
+    // Start the install on the first index read without racing the host process.
+    const hook = join(overflow(), "install.mjs");
+    await writeFile(
+      hook,
+      `
+      import { Dir, writeFileSync } from "node:fs";
+      const read = Dir.prototype.readSync;
+      let count = 0;
+      Dir.prototype.readSync = function () {
+        if (this.path === ${JSON.stringify(index)} && ++count === 1)
+          writeFileSync(${JSON.stringify(join(slot, "installing"))}, "");
+        return read.call(this);
+      };
+      process.on("exit", () => console.log(count));
+    `,
+    );
+    const reads = execFileSync(
+      process.execPath,
+      ["--import", hook, join(import.meta.dirname, "../src/host.ts"), "evict"],
+      {
+        env: { ...process.env, HOME: join(hosts(), "h1"), FLEETJOBS_HOST_KEEP_FREE_GB: "1000000" },
+      },
+    );
+    expect(Number(reads)).toBeGreaterThan(0);
+    expect(Number(reads)).toBeLessThan(1500);
+    expect(existsSync(idle)).toBe(true);
+    expect(existsSync(join(overflow(), "pruning"))).toBe(false);
+  });
+
+  it("stops deleting store files when a slot starts installing", async () => {
+    await mirrorAt("idle", 4 * 24 * HOUR);
+    const files = join(overflow(), "store", "v11", "files");
+    const folders = Array.from({ length: 10 }, (_, i) => join(files, String(i).padStart(2, "0")));
+    for (const folder of folders) {
+      await mkdir(folder, { recursive: true });
+      await Promise.all(
+        Array.from({ length: 1000 }, (_, i) => writeFile(join(folder, String(i)), "")),
+      );
+    }
+    const left = (): number => folders.reduce((n, folder) => n + readdirSync(folder).length, 0);
+    const slot = join(overflow(), "fleetjobs-slot-1");
+    await mkdir(slot);
+    await writeFile(join(slot, "pid"), String(process.pid));
+    const evicting = promisify(execFile)(
+      process.execPath,
+      [join(import.meta.dirname, "../src/host.ts"), "evict"],
+      { env: { ...process.env, HOME: join(hosts(), "h1") } },
+    );
+    // Without yielding to the event loop, so the install starts while most files are still there.
+    const deadline = Date.now() + 15_000;
+    while (left() === 10_000 && Date.now() < deadline);
+    writeFileSync(join(slot, "installing"), "");
+    await evicting;
+    expect(left()).toBeGreaterThan(0);
+    expect(left()).toBeLessThan(10_000);
+    expect(existsSync(join(overflow(), "pruning"))).toBe(false);
+  }, 30_000);
 
   it("keeps the mirror a slot runs in", async () => {
     const running = await mirrorAt("running", 5 * 24 * HOUR);

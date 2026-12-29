@@ -15,6 +15,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  opendirSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -213,7 +214,8 @@ function startEvicting(): void {
 
 /**
  * Deletes the store files no mirror links. False when a slot is installing: a file it just
- * downloaded has no link yet.
+ * downloaded has no link yet. An install waits for a prune to end, and a prune after a large
+ * eviction takes minutes, so it also stops when a slot starts installing meanwhile.
  */
 function pruneStore(): boolean {
   if (!existsSync(store)) return true;
@@ -221,12 +223,26 @@ function pruneStore(): boolean {
   mkdirSync(PRUNING);
   try {
     writeFileSync(join(PRUNING, "pid"), String(process.pid));
-    if (liveSlots().some((slot) => existsSync(join(slot, INSTALLING)))) return false;
-    for (const entry of readdirSync(store, { recursive: true, withFileTypes: true })) {
-      const file = join(entry.parentPath, entry.name);
-      // Only package files: pnpm's index has one link too, and pnpm downloads what it finds missing.
-      if (entry.isFile() && file.includes(`${sep}files${sep}`) && statSync(file).nlink === 1)
-        rmSync(file);
+    const installing = (): boolean =>
+      liveSlots().some((slot) => existsSync(join(slot, INSTALLING)));
+    const pending = [store];
+    for (let path = pending.pop(); path !== undefined; path = pending.pop()) {
+      if (installing()) return false;
+      const dir = opendirSync(path);
+      try {
+        for (let seen = 0; ; seen++) {
+          if (seen > 0 && seen % 128 === 0 && installing()) return false;
+          const entry = dir.readSync();
+          if (!entry) break;
+          const file = join(path, entry.name);
+          if (entry.isDirectory()) pending.push(file);
+          // Only package files: pnpm's index has one link too, and pnpm downloads what it finds missing.
+          if (entry.isFile() && file.includes(`${sep}files${sep}`) && statSync(file).nlink === 1)
+            rmSync(file);
+        }
+      } finally {
+        dir.closeSync();
+      }
     }
     return true;
   } finally {
