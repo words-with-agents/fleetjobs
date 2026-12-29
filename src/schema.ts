@@ -141,6 +141,6 @@ export interface TrustEntry {
   disagreements: number;
   /** Set after a pass on a host that failed here: every command of this entry stays here. */
   localOnlyUntil?: number;
-  /** Commands that failed on a host and passed here, with the time each one stays here until. */
+  /** Commands that failed on a host and passed here, or that a host could not run, with the time each one stays here until. */
   localOnlyCommands?: Record<string, number>;
 }
