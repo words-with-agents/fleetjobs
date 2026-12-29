@@ -52,7 +52,12 @@ export function parseJobs(text: string, file: string, logs: Logs = emptyLogs()):
         // A line cut short by a crash mid-write is reported, not fatal.
         job = undefined;
       }
-      if (!isFinalJob(job)) {
+      if (
+        !isFinalJob(job) ||
+        job.endedAt < job.submittedAt ||
+        (job.startedAt !== undefined &&
+          (job.startedAt < job.submittedAt || job.startedAt > job.endedAt))
+      ) {
         logs.unparsed.push({ file, line: lineNumber, text: line });
       } else {
         const endTime = job.endedAt;
