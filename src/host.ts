@@ -582,10 +582,11 @@ async function run(a: RunArgs): Promise<number> {
     rmSync(join(slot, INSTALLING));
     if (!done) {
       writeFileSync(join(mirror, ".fleetjobs-install-failed"), a.lockHash);
-      const tail = readFileSync(join(mirror, ".fleetjobs-install.log"), "utf8")
-        .split("\n")
-        .slice(-15);
-      exit(203, `installing dependencies on ${name} failed:\n${tail.join("\n")}`);
+      const file = join(mirror, ".fleetjobs-install.log");
+      exit(
+        203,
+        `installing dependencies on ${name} failed (full log there: ${file}):\n${failureLines(readFileSync(file, "utf8"))}`,
+      );
     }
     writeFileSync(join(mirror, ".fleetjobs-lockhash"), a.lockHash);
     rmSync(join(mirror, ".fleetjobs-install-failed"), { force: true });
@@ -666,6 +667,29 @@ function signalGroup(pid: number, signal: NodeJS.Signals): void {
   } catch {
     // The whole group already ended.
   }
+}
+
+const TAIL_LINES = 15;
+const ERROR_LINES = 12;
+/** How pnpm, npm, a compiler or a bundler starts the line that names what failed. */
+const ERROR_LINE = /^npm error\b|\b(?:error|Error|ERROR)(?: TS\d+)?:|\bERR[!_]/;
+
+/**
+ * What to show of a failed install's log: its end, and the first error when that is further up.
+ * A build in a postinstall script names the file and the error once, then prints a stack trace and
+ * a summary longer than the end that is shown.
+ */
+function failureLines(log: string): string {
+  const lines = log.trimEnd().split("\n");
+  const tailAt = Math.max(0, lines.length - TAIL_LINES);
+  const first = lines.findIndex((line) => ERROR_LINE.test(line));
+  const cut = (from: number, to: number): string[] =>
+    lines.slice(from, to).map((line) => (line.length > 300 ? `${line.slice(0, 300)}…` : line));
+  if (first < 0 || first >= tailAt) return cut(tailAt, lines.length).join("\n");
+  const end = Math.min(first + ERROR_LINES, tailAt);
+  return [...cut(first, end), ...(end < tailAt ? ["…"] : []), ...cut(tailAt, lines.length)].join(
+    "\n",
+  );
 }
 
 function installed(mirror: string, lockHash: string): boolean {
