@@ -11,7 +11,7 @@ fleetjobs reads the first table from the `fj` call and the second from each host
 
 | Variable | Default | Value rule and effect |
 | --- | --- | --- |
-| `FLEETJOBS_MAX` | `1200` (`300` `--light`) | Seconds to run (`Number()`; `0`, negative, or non-numeric disables limit). Over limit locally: `TERM` (`124`), then `KILL` 30 s later (`137`) |
+| `FLEETJOBS_MAX` | `1200` (`300` `--light`) | Seconds to run (`Number()`; `0`, negative, or non-numeric disables limit). Over limit locally: `TERM` (`124`), then `KILL` 30 s later (`137`). Over `1200` or without a limit, a `--light` job waits in `heavy` |
 | `FLEETJOBS_LOCAL` | unset | `1` only; keeps job local, beats `FLEETJOBS_REMOTE=1` |
 | `FLEETJOBS_REMOTE` | unset | `1` only; lets any command (even without lockfile) use a host |
 | `FLEETJOBS_DIR` | `~/.local/state/fleetjobs` | [Store](/reference/job#the-store) path |

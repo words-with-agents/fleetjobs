@@ -49,6 +49,20 @@ const RECENT_SECONDS = 600;
 const here = fileURLToPath(import.meta.url);
 const supervisor = join(dirname(here), `supervisor${extname(here)}`);
 
+/** The heavy lane's default limit: a job allowed to run longer is not a quick one. */
+const LIGHT_MAX_SECONDS = 1200;
+
+/**
+ * The lane a job waits in. The light lane has one slot most of the time, so a job that may hold
+ * it for longer than a heavy job's default limit, or without a limit, waits in the heavy lane.
+ */
+export function laneFor(lane: Job["lane"], env: NodeJS.ProcessEnv = process.env): Job["lane"] {
+  if (lane === "heavy" || env.FLEETJOBS_MAX === undefined) return lane;
+  const max = Number(env.FLEETJOBS_MAX);
+  // Zero, a negative number or a word means no limit.
+  return max > 0 && max <= LIGHT_MAX_SECONDS ? "light" : "heavy";
+}
+
 function placementOf(argv: string[], cwd: string, override?: Job["remote"]) {
   const env = process.env;
   const remote: Job["remote"] =
@@ -71,7 +85,7 @@ export async function submitJob(
   const input = options.cwd ?? process.cwd();
   // Let the filesystem follow symlinks before stepping up to a parent.
   const cwd = input.split(sep).includes("..") ? realpathSync.native(input) : resolve(input);
-  const lane = options.lane ?? "heavy";
+  const lane = laneFor(options.lane ?? "heavy");
   const key = jobKey(cwd, argv);
   const worktree = worktreeOf(cwd);
   const repo = repoOf(worktree);

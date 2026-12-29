@@ -12,7 +12,7 @@ import {
   type Renderer,
 } from "readerly";
 import { duration, limitText, notFound, refusal } from "./local.ts";
-import { cancelJob, canOffload, follow, listJobs, submitJob, worktreeOf } from "./jobs.ts";
+import { cancelJob, canOffload, follow, laneFor, listJobs, submitJob, worktreeOf } from "./jobs.ts";
 import { defaultLogFiles, readLogs } from "./log.ts";
 import { REPLAY_SCHEMA, replay, replayText } from "./replay.ts";
 import { decideNight, listNight, runNight, showNight } from "./night.ts";
@@ -156,7 +156,12 @@ export async function main(argv: readonly string[]): Promise<number> {
       out.fail(new FailureError(failure("runtime", refused)));
       return 64;
     }
-    const lane = values.light ? "light" : "heavy";
+    const lane = laneFor(values.light ? "light" : "heavy");
+    if (values.light && lane === "heavy")
+      // On stderr now, for the same reason as the stdin line below.
+      process.stderr.write(
+        `fleetjobs: FLEETJOBS_MAX=${process.env.FLEETJOBS_MAX} lets this job run for more than 20 minutes, so it waits in the heavy lane: the light lane is for quick commands.\n`,
+      );
     const cwd = process.cwd();
     const missing =
       name === "run" || name === "submit" ? notFound(cmd, cwd, process.env) : undefined;

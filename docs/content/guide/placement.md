@@ -75,6 +75,7 @@ A memory kill exits `137`. The supervisor waits up to `FLEETJOBS_OOM_WAIT` secon
 | Second-job gate | Hold when the lane's start floor does not fit below `memory.high` or `memory.max` in the jobs' slice or any ancestor (idle file cache counts as room, and 512 MB stay free below the shared slice's `memory.max`), or >= 10% full memory stall while memory is short |
 | Memory is short | < 4 GB free, or < 1 GB below `memory.high` or `memory.max` in the jobs' slice or any ancestor, excluding idle file cache |
 | Default limit (`FLEETJOBS_MAX`) | `1200` s (`heavy`), `300` s (`light`) |
+| Longest `light` limit | `1200` s; a `--light` job with a higher limit, or none, waits in `heavy` |
 | Fair-share decay | 30 min half-life; runs that ended over 4 hours ago do not count |
 | Assumed estimate | 60 s (no history) |
 | Memory retry target | `peak + 2 GB`, clamped to 4–12 GB (`heavy`) or 2–12 GB (`light`) |
