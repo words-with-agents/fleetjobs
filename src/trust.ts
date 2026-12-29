@@ -79,26 +79,29 @@ export const recordRemote = (key: string, exit: number): Promise<void> =>
 /**
  * Counts a disagreement between the remote and the local result. A failure on the host keeps only
  * that command here: `rerunClass` confirms the entry's later failures, so their results stay right.
- * Nothing confirms a wrong pass, so that keeps every command of the entry here.
+ * Nothing confirms a wrong pass, so that keeps every command of the entry here. A host that lacked
+ * what the command needs gave no result to compare, so the command stays here whatever it did
+ * here: sending a failing test there again would only spend the time of another run.
  */
 export async function recordConfirmation(
   key: string,
   argv: readonly string[],
-  remoteExit: number,
+  remote: { exit: number; environment: boolean },
   localExit: number,
   now: number,
 ): Promise<boolean> {
-  const disagree = (remoteExit === 0) !== (localExit === 0);
-  if (disagree)
+  const disagree = (remote.exit === 0) !== (localExit === 0);
+  const staysHere = disagree || remote.environment;
+  if (staysHere)
     await update(key, (e) => {
       const until = now + LOCAL_ONLY_SECONDS;
-      const counted = { ...e, disagreements: e.disagreements + 1 };
-      if (remoteExit === 0) return { ...counted, localOnlyUntil: until };
+      const counted = disagree ? { ...e, disagreements: e.disagreements + 1 } : e;
+      if (remote.exit === 0) return { ...counted, localOnlyUntil: until };
       const active = Object.entries(e.localOnlyCommands ?? {}).filter(([, end]) => end > now);
       return {
         ...counted,
         localOnlyCommands: { ...Object.fromEntries(active), [commandKey(argv)]: until },
       };
     });
-  return disagree;
+  return staysHere;
 }

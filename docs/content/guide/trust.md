@@ -24,6 +24,8 @@ A disagreement happens when host and local pass/fail outcomes differ, adding `1`
 - **Failed on the host, passed here**: only that exact command. Later failures of the entry's other commands rerun locally, so their results stay right.
 - **Passed on the host, failed here**: every command of the entry, because nothing would catch the next wrong pass.
 
+A command that failed on the host with an environment error also stays local for 24 hours when it fails here too, without counting a disagreement: the host could not run it, so sending it again would only add a wasted run. It prints `the host could not run it, so this command stays here for a day.`
+
 ## The trust table
 
 `trust.json` in the [store](/reference/job#the-store) maps `<40-character root commit> <first three command words>` to an entry (`pnpm test run src/a.test.ts` and `pnpm test run src/b.test.ts` share one key).
@@ -39,7 +41,7 @@ A disagreement happens when host and local pass/fail outcomes differ, adding `1`
 }
 ```
 
-`remotePass` and `remoteFail` count host outcomes. `localOnlyCommands` maps each JSON-encoded argument array to its expiration time in epoch seconds. `localOnlyUntil` does the same for the whole entry. Delete a key or the file to reset. A missing file starts empty. An unreadable one keeps jobs local.
+`remotePass` and `remoteFail` count host outcomes. `localOnlyCommands` maps each JSON-encoded argument array, of a command that disagreed or that a host could not run, to its expiration time in epoch seconds. `localOnlyUntil` does the same for the whole entry. Delete a key or the file to reset. A missing file starts empty. An unreadable one keeps jobs local.
 
 ## Related
 

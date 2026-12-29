@@ -214,8 +214,8 @@ function commandTiming(startedAt: number | undefined): Promise<void> {
   return timingWrite;
 }
 const attempts: Job["attempts"] = [];
-/** The remote exit that a local rerun is checked against. */
-let remoteExit: number | undefined;
+/** The remote result that a local rerun is checked against. */
+let remote: { exit: number; environment: boolean } | undefined;
 while (await takeSlot()) {
   if (waited)
     say(
@@ -234,12 +234,16 @@ while (await takeSlot()) {
     attempts.push(...result.attempts);
     ran = result.attempts.at(-1)?.seconds;
     timedOut = result.timedOut;
-    if (remoteExit !== undefined && exit !== CANCELLED) {
-      const disagreed = await recordConfirmation(trustId, job.argv, remoteExit, exit, now()).catch(
+    if (remote !== undefined && exit !== CANCELLED) {
+      const staysHere = await recordConfirmation(trustId, job.argv, remote, exit, now()).catch(
         trustFailure,
       );
-      if (disagreed)
-        say("it disagreed with the run on the host, so this command stays here for a day.");
+      if (staysHere)
+        say(
+          remote.environment && exit !== 0
+            ? "the host could not run it, so this command stays here for a day."
+            : "it disagreed with the run on the host, so this command stays here for a day.",
+        );
     }
     break;
   }
@@ -278,7 +282,7 @@ while (await takeSlot()) {
       idle: localState(machine.proc).idle,
     });
     if (again === undefined) break;
-    remoteExit = result.exit;
+    remote = { exit: result.exit, environment: result.rerun === "environment" };
     say(
       again === "sample"
         ? `it passed on ${host.name}; this is a spot check, so it also runs here and that result counts.`
