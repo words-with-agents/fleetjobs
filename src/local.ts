@@ -5,7 +5,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { accessSync, constants as fsConstants, readFileSync, statSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
-import { delimiter, dirname, join, relative, resolve } from "node:path";
+import { basename, delimiter, dirname, join, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { detectHost } from "whohosts";
 import { allHosts } from "whohosts/adapters";
@@ -267,11 +267,18 @@ export function usageFrom(logged: Job[], now: number): Record<string, number> {
 
 // --- dev servers and watchers ---
 
-const SERVER_WORDS = /^(dev|serve|preview|start|watch|--watch|dev:.*|serve:.*|preview:.*)$/;
+const SERVER_WORDS = /^(dev|serve|preview|watch|--watch|dev:.*|serve:.*|preview:.*)$/;
+const SHELL = /^(?:ba|da|z|k)?sh$/;
 
 /** Dev servers and watchers hold memory, not CPU, and would keep a slot for their whole life. */
 export function isServer(argv: readonly string[]): boolean {
-  return commandArgs(argv).some((word) => SERVER_WORDS.test(word.slice(word.lastIndexOf("/") + 1)));
+  return commandArgs(argv).some(
+    (word, i, args) =>
+      SERVER_WORDS.test(basename(word)) ||
+      // `start` is a script or a subcommand (`npm start`, `next start`). A file a shell runs can
+      // carry that name and start anything, and it ran outside the queue with every slot taken.
+      (word === "start" && !SHELL.test(basename(args[i - 1] ?? ""))),
+  );
 }
 
 // --- commands fleetjobs refuses ---
