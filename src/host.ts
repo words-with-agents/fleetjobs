@@ -672,7 +672,7 @@ function signalGroup(pid: number, signal: NodeJS.Signals): void {
 const TAIL_LINES = 15;
 const ERROR_LINES = 12;
 /** How pnpm, npm, a compiler or a bundler starts the line that names what failed. */
-const ERROR_LINE = /\b(?:error|Error|ERROR)(?: TS\d+)?:|\bERR[!_]/;
+const ERROR_LINE = /^npm error\b|\b(?:error|Error|ERROR)(?: TS\d+)?:|\bERR[!_]/;
 
 /**
  * What to show of a failed install's log: its end, and the first error when that is further up.

@@ -822,6 +822,24 @@ exit 24
     expect(result.stderr).not.toContain("dist/errors.js");
   });
 
+  it("shows the missing dependency before a long npm ci usage message", async () => {
+    const bin = join(hosts(), "h1", ".local", "bin");
+    await mkdir(bin, { recursive: true });
+    const usage = "npm error Usage: npm ci\n".repeat(40);
+    await writeFile(
+      join(bin, "npm"),
+      `#!/bin/sh\ncat >&2 <<'LOG'\nnpm error code EUSAGE\nnpm error Missing: example@1.0.0 from lock file\n${usage}npm error Run npm help ci\nLOG\nexit 1\n`,
+      { mode: 0o755 },
+    );
+    await writeFile(join(repo(), "package.json"), "{}\n");
+    await writeFile(join(repo(), "package-lock.json"), "{}\n");
+    const result = await runOn(["sh", "-c", "true"]);
+    expect(result.exit).toBe(203);
+    expect(result.stderr).toContain("npm error code EUSAGE");
+    expect(result.stderr).toContain("npm error Missing: example@1.0.0 from lock file");
+    expect(result.stderr).toContain("npm error Run npm help ci");
+  });
+
   it("runs the project's version of a tool the host has too", async () => {
     const bin = join(hosts(), "h1", ".local", "bin");
     await mkdir(bin, { recursive: true });
