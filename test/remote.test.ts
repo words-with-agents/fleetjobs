@@ -724,10 +724,23 @@ exit 24
     "Error: spawnSync unzip ENOENT",
     "/usr/local/bin/git: line 3: grep: command not found",
     "sh: 1: fj_missing_tool: not found",
+    "Error: connect ECONNREFUSED ::1:5432",
   ])("asks for a local run when the output shows a missing host resource: %s", async (line) => {
     const result = await runOn(["sh", "-c", 'echo "$1" >&2; exit 1', "sh", line]);
     expect(result.rerun).toBe("environment");
     expect(result.stderr).toContain("running it locally instead");
+  });
+
+  it("asks for a local run when a server of this machine refused the connection on the host", async () => {
+    // A config file named the address: in the command it would have kept the job here.
+    const result = await runOn([
+      "sh",
+      "-c",
+      'echo "apiRequestContext.post: connect ECONNREFUSED 127.0.0.$1:41837" >&2; exit 1',
+      "sh",
+      "1",
+    ]);
+    expect(result.rerun).toBe("environment");
   });
 
   const scan = (path: string) => [
@@ -1060,6 +1073,16 @@ describe("which jobs may leave", () => {
       "only builds, tests, typechecks and lint run elsewhere",
     );
     expect(why(job({ remote: "any", argv: ["echo"] }))).toBeUndefined();
+  });
+
+  it("keeps a browser runner started by its path here", async () => {
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "");
+    const reason = (argv: string[]) => why(job({ remote: "auto", argv }));
+    expect(reason(["node", "node_modules/@playwright/test/cli.js", "test", "a.spec.ts"])).toBe(
+      "only builds, tests, typechecks and lint run elsewhere",
+    );
+    expect(reason(["sh", "-c", "node_modules/cypress/bin/cypress run && pnpm test"])).toBeDefined();
+    expect(reason(["pnpm", "test", "test/playwright/setup.test.ts"])).toBeUndefined();
   });
 
   it("reads -t after vp run as a flag without a value, and as a test name once a test runs", async () => {
