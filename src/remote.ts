@@ -482,13 +482,19 @@ const TAIL_LENGTH = 100_000;
 
 /**
  * A path the failed job could not find on the host although this checkout has it. The mirror gets
- * every file of the checkout except the withheld ones, so the job missed a withheld file.
+ * every file of the checkout except the withheld ones, so the job missed a withheld file. A job
+ * that writes a new file names a path neither side has: then it missed the file's git-ignored
+ * folder, which only this checkout has.
  */
 function withheld(mirror: Mirror, tail: string): string | undefined {
   for (const [, node, shell, browser] of tail.matchAll(MISSING_PATH)) {
     const path = (node ?? shell ?? browser)!;
     const here = resolve(mirror.cwd, path);
-    if (!relative(mirror.root, here).startsWith("..") && existsSync(here)) return path;
+    if (relative(mirror.root, here).startsWith("..")) continue;
+    if (existsSync(here)) return path;
+    const folder = dirname(here);
+    if (existsSync(folder) && git(mirror.root, ["check-ignore", "-q", folder]) !== undefined)
+      return dirname(path);
   }
   return undefined;
 }

@@ -775,6 +775,19 @@ exit 24
     expect(result.stderr).toContain(`did not find ${browser} on h1`);
   });
 
+  it("asks for a local run when a shell could not write into a git-ignored folder this checkout has", async () => {
+    await mkdir(join(repo(), "out", "logs"), { recursive: true });
+    const result = await runOn(["bash", "-c", "echo done > out/logs/run.txt"]);
+    expect(result.rerun).toBe("environment");
+    expect(result.stderr).toContain("did not find out/logs on h1");
+  });
+
+  it("keeps the failure of a job that missed a file in a folder the host has", async () => {
+    const result = await runOn(["bash", "-c", "exec < src/nowhere.ts"]);
+    expect(result).toMatchObject({ exit: 1 });
+    expect(result.rerun).toBeUndefined();
+  });
+
   it("keeps the failure of a job that missed a file this checkout lacks too", async () => {
     const result = await runOn(scan("out/nowhere"));
     expect(result).toMatchObject({ exit: 1 });
