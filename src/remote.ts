@@ -132,29 +132,68 @@ export function words(argv: readonly string[]): string[] {
     .map((word) => word.slice(word.lastIndexOf("/") + 1));
 }
 
-/**
- * The words of the package scripts a command names and the rules above do not know: `pnpm ready`
- * is a build, a check and a test when the `ready` script of the folder's package.json runs those.
- */
-function scriptWords(list: readonly string[], cwd: string): string[] {
-  if (!list.some((word) => /^(pnpm|npm|yarn|bun)$/.test(word))) return [];
+function shellCommands(script: string): string[][] {
+  const commands: string[][] = [[]];
+  for (const token of script.match(/(?:[^\s'"\\;&|]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+|[;&|\n]+/g) ??
+    []) {
+    if (/^[;&|\n]/.test(token)) commands.push([]);
+    else commands.at(-1)!.push(token.replace(/^(['"])(.*)\1$/, "$2"));
+  }
+  return commands;
+}
+
+function scriptName(args: readonly string[]): string | undefined {
+  let i = 0;
+  while (args[i] === "env" || /^\w+=/.test(args[i] ?? "")) i++;
+  const manager = basename(args[i++] ?? "");
+  if (!/^(pnpm|npm|yarn|bun)$/.test(manager)) return;
+  while (args[i]?.startsWith("-")) {
+    if (WRAPPER_OPTIONS.get(manager)?.includes(args[i]!)) i++;
+    i++;
+  }
+  if (args[i] === "run" || args[i] === "run-script") i++;
+  else if (manager === "npm") return;
+  return args[i];
+}
+
+// Follow script calls once each so cycles cannot stall the scheduler.
+function packageScripts(argv: readonly string[], cwd: string): string[][] {
+  const commands =
+    /^(?:ba|da|z|k)?sh$/.test(basename(argv[0] ?? "")) && /^-\w*c$/.test(argv[1] ?? "")
+      ? shellCommands(argv[2] ?? "")
+      : [[...argv]];
+  const names = new Set(
+    commands
+      .map(scriptName)
+      .filter(
+        (name): name is string => !!name && !LOCAL_WORDS.test(name) && !REMOTE_WORDS.test(name),
+      ),
+  );
+  if (!names.size) return [];
   let scripts: unknown;
   try {
     scripts = Reflect.get(JSON.parse(read(join(cwd, "package.json")) || "{}"), "scripts");
   } catch {
-    // A package.json that does not parse names no script, so the command stays here.
+    // A package.json that does not parse names no script.
     return [];
   }
   if (typeof scripts !== "object" || scripts === null) return [];
-  return list
-    .filter((word) => !LOCAL_WORDS.test(word) && !REMOTE_WORDS.test(word))
-    .map((word): unknown => (Object.hasOwn(scripts, word) ? Reflect.get(scripts, word) : undefined))
-    .flatMap((script) => (typeof script === "string" ? words([script]) : []));
+  const resolved: string[][] = [];
+  for (const name of names) {
+    if (!Object.hasOwn(scripts, name)) continue;
+    const script: unknown = Reflect.get(scripts, name);
+    if (typeof script !== "string") continue;
+    for (const command of shellCommands(script)) {
+      resolved.push(command);
+      const nested = scriptName(command);
+      if (nested) names.add(nested);
+    }
+  }
+  return resolved;
 }
 
-function offloadable(argv: readonly string[], cwd: string): boolean {
-  const named = words(argv);
-  const list = [...named, ...scriptWords(named, cwd)];
+function offloadable(argv: readonly string[], scripts: string[][]): boolean {
+  const list = [...words(argv), ...scripts.flatMap(words)];
   return !list.some((word) => LOCAL_WORDS.test(word)) && list.some((w) => REMOTE_WORDS.test(w));
 }
 
@@ -270,7 +309,8 @@ export function eligibility(
 ): Mirror | { local: string } {
   if (job.remote === "never") return { local: "FLEETJOBS_LOCAL=1 keeps it here" };
   if (config.hosts.length === 0) return { local: "the config lists no hosts" };
-  if (job.remote === "auto" && !offloadable(job.argv, job.cwd))
+  const scripts = job.remote === "auto" ? packageScripts(job.argv, job.cwd) : [];
+  if (job.remote === "auto" && !offloadable(job.argv, scripts))
     return { local: "only builds, tests, typechecks and lint run elsewhere" };
   const rawRoot = git(job.cwd, ["rev-parse", "--show-toplevel"]);
   if (rawRoot === undefined) return { local: "it is not in a git checkout" };
@@ -297,10 +337,11 @@ export function eligibility(
   if (never !== undefined) return { local: `the config keeps ${never} here` };
   // Paths outside the checkout don't exist on the host.
   const home = homedir();
-  if (job.argv.some((arg) => (arg.includes(home) && !arg.includes(root)) || arg.includes("/tmp/")))
+  const args = [...job.argv, ...scripts.flat()];
+  if (args.some((arg) => (arg.includes(home) && !arg.includes(root)) || arg.includes("/tmp/")))
     return { local: "it names files outside the checkout" };
   // A database or server the caller started listens on this machine only.
-  const service = [...job.argv, ...Object.values(job.env ?? {})]
+  const service = [...args, ...Object.values(job.env ?? {})]
     .map((word) => LOOPBACK.exec(word))
     .map((found) => found?.[1] ?? found?.[2])
     .find((found) => found !== undefined);
