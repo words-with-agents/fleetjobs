@@ -1235,6 +1235,22 @@ describe("the supervisor with hosts", () => {
     expect(await wait(failing)).toBe(5);
   }, 20_000);
 
+  it("keeps a command the host could not run here, although it fails here too", async () => {
+    await fastHost();
+    const argv = ["sh", "-c", "echo 'fatal: not a git repository' >&2; exit 1"];
+    const first = await submit(argv, { cwd: repo(), remote: "any" });
+    expect(await wait(first)).toBe(1);
+    expect((await readJob(first))?.attempts).toMatchObject([
+      { where: "h1", why: "environment" },
+      { where: "local", exit: 1 },
+    ]);
+    await settle(join(dir, "store"));
+    const again = await submit(argv, { cwd: repo(), remote: "any" });
+    expect(await wait(again)).toBe(1);
+    expect((await readJob(again))?.attempts).toMatchObject([{ where: "local", exit: 1 }]);
+    await settle(join(dir, "store"));
+  }, 20_000);
+
   it.each([
     ["run", "heavy"],
     ["submit", "heavy"],
