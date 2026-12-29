@@ -800,6 +800,28 @@ exit 24
     expect(result).toMatchObject({ exit: 200, rerun: "not started" });
   });
 
+  it("shows the first error of a failed install, not only the end of its log", async () => {
+    const bin = join(hosts(), "h1", ".local", "bin");
+    await mkdir(bin, { recursive: true });
+    const trace = Array.from({ length: 40 }, (_, i) => `    at build (step ${i})`).join("\n");
+    await writeFile(
+      join(bin, "pnpm"),
+      `#!/bin/sh\ncat <<'LOG'\ndist/errors.js 2 kB\nerror: Build failed with 1 error:\nTS9007: Function must have an explicit return type\n,-[src/a.ts:84:17]\n${trace}\nFailed\nLOG\nexit 1\n`,
+      { mode: 0o755 },
+    );
+    await writeFile(join(repo(), "package.json"), "{}\n");
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "");
+    const result = await runOn(["sh", "-c", "true"]);
+    expect(result).toMatchObject({ exit: 203 });
+    expect(result.stderr).toContain(" failed (full log there: ");
+    expect(result.stderr).toContain(".fleetjobs-install.log):\nerror: Build failed with 1 error:");
+    expect(result.stderr).toContain(",-[src/a.ts:84:17]");
+    expect(result.stderr).toContain("(step 8)\n…\n");
+    expect(result.stderr).toContain("(step 39)\nFailed");
+    expect(result.stderr).not.toContain("(step 20)");
+    expect(result.stderr).not.toContain("dist/errors.js");
+  });
+
   it("runs the project's version of a tool the host has too", async () => {
     const bin = join(hosts(), "h1", ".local", "bin");
     await mkdir(bin, { recursive: true });
