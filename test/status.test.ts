@@ -125,6 +125,21 @@ it("shows live jobs before finished jobs can fill the agent report", async () =>
   });
 });
 
+it("exits quietly when the reader of a long status closes early", async () => {
+  const job = await running();
+  const done = { ...job, state: "done", endedAt: job.submittedAt, exit: 0 };
+  // Far more than a pipe holds, so the reader is gone while most of the document is unwritten.
+  const finished = Array.from({ length: 400 }, (_, i) =>
+    JSON.stringify({ ...done, id: `done${i}`, argv: ["echo", "x".repeat(4096)] }),
+  );
+  await fs.writeFile(join(dir, "log/jobs.jsonl"), finished.join("\n"));
+  const cli = join(import.meta.dirname, "../src/cli.ts");
+  const pipe = '"$0" "$1" status --json | head -c 400; echo "${PIPESTATUS[0]}" >&2';
+  const ran = spawnSync("bash", ["-c", pipe, process.execPath, cli], { encoding: "utf8" });
+  expect(ran.stdout).toHaveLength(400);
+  expect(ran.stderr).toBe("141\n");
+});
+
 it("reports a lane whose oldest queued job has waited 15 minutes, not no problems", async () => {
   const status = (format: string): string => {
     const cli = join(import.meta.dirname, "../src/cli.ts");
