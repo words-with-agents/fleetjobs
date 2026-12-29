@@ -185,7 +185,8 @@ function packageScripts(argv: readonly string[], cwd: string) {
       ? shellCommands(argv[2] ?? "")
       : [[...argv]];
   const names = new Set<string>();
-  const result = { scripts: [] as string[][], selectsPackage: false };
+  const commandsFound: string[][] = [];
+  const result = { scripts: commandsFound, selectsPackage: false };
   for (const command of commands) {
     const calls = scriptNames(command);
     if (!calls) result.selectsPackage = true;
