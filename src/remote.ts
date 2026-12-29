@@ -149,7 +149,7 @@ function scriptNames(
 ): string[] | undefined {
   let i = 0;
   while (i < args.length) {
-    if (/^\w+=/.test(args[i]!)) i++;
+    if (args[i] === "exec" || args[i] === "command" || /^\w+=/.test(args[i]!)) i++;
     else if (basename(args[i]!) === "env") {
       i++;
       while (args[i]?.startsWith("-")) {
@@ -209,6 +209,7 @@ function packageScripts(argv: readonly string[], cwd: string) {
     for (const name of calls ?? []) names.add(name);
   }
   if (!names.size) return result;
+  for (const command of commands.slice(1)) result.scripts.push(command);
   let scripts: unknown;
   try {
     scripts = Reflect.get(JSON.parse(read(join(cwd, "package.json")) || "{}"), "scripts");

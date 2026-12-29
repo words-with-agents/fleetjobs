@@ -1095,6 +1095,8 @@ describe("which jobs may leave", () => {
       mixed: "vitest /tmp/data && npm --prefix packages/api run ready",
       changed: "cd packages/api && npm run verify",
       wrapped: "vitest && sh -c 'npm run upload'",
+      executed: "vitest && exec npm run upload",
+      executedFiles: "exec npm run files",
       wrappedServer: "bash -lc 'npm run server'",
       moved: "vitest && env -C packages/api npm run verify",
     };
@@ -1110,6 +1112,11 @@ describe("which jobs may leave", () => {
     expect(reason(["pnpm", "run", "guarded"])).toBeDefined();
     expect(reason(["pnpm", "changed"])).toBeDefined();
     expect(reason(["pnpm", "wrapped"])).toBeDefined();
+    expect(reason(["sh", "-c", "pnpm run ready && npm publish; echo done"])).toBeDefined();
+    expect(reason(["pnpm", "executed"])).toBeDefined();
+    expect(why(job({ remote: "any", argv: ["pnpm", "executedFiles"] }))).toContain(
+      "outside the checkout",
+    );
     expect(reason(["pnpm", "moved"])).toBeDefined();
     expect(why(job({ remote: "any", argv: ["pnpm", "wrappedServer"] }))).toContain(
       "service on this machine",
