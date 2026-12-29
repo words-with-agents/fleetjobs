@@ -132,8 +132,29 @@ export function words(argv: readonly string[]): string[] {
     .map((word) => word.slice(word.lastIndexOf("/") + 1));
 }
 
-function offloadable(argv: readonly string[]): boolean {
-  const list = words(argv);
+/**
+ * The words of the package scripts a command names and the rules above do not know: `pnpm ready`
+ * is a build, a check and a test when the `ready` script of the folder's package.json runs those.
+ */
+function scriptWords(list: readonly string[], cwd: string): string[] {
+  if (!list.some((word) => /^(pnpm|npm|yarn|bun)$/.test(word))) return [];
+  let scripts: unknown;
+  try {
+    scripts = Reflect.get(JSON.parse(read(join(cwd, "package.json")) || "{}"), "scripts");
+  } catch {
+    // A package.json that does not parse names no script, so the command stays here.
+    return [];
+  }
+  if (typeof scripts !== "object" || scripts === null) return [];
+  return list
+    .filter((word) => !LOCAL_WORDS.test(word) && !REMOTE_WORDS.test(word))
+    .map((word): unknown => (Object.hasOwn(scripts, word) ? Reflect.get(scripts, word) : undefined))
+    .flatMap((script) => (typeof script === "string" ? words([script]) : []));
+}
+
+function offloadable(argv: readonly string[], cwd: string): boolean {
+  const named = words(argv);
+  const list = [...named, ...scriptWords(named, cwd)];
   return !list.some((word) => LOCAL_WORDS.test(word)) && list.some((w) => REMOTE_WORDS.test(w));
 }
 
@@ -249,7 +270,7 @@ export function eligibility(
 ): Mirror | { local: string } {
   if (job.remote === "never") return { local: "FLEETJOBS_LOCAL=1 keeps it here" };
   if (config.hosts.length === 0) return { local: "the config lists no hosts" };
-  if (job.remote === "auto" && !offloadable(job.argv))
+  if (job.remote === "auto" && !offloadable(job.argv, job.cwd))
     return { local: "only builds, tests, typechecks and lint run elsewhere" };
   const rawRoot = git(job.cwd, ["rev-parse", "--show-toplevel"]);
   if (rawRoot === undefined) return { local: "it is not in a git checkout" };

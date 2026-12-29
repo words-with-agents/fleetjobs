@@ -1062,6 +1062,22 @@ describe("which jobs may leave", () => {
     expect(why(job({ remote: "any", argv: ["echo"] }))).toBeUndefined();
   });
 
+  it("reads what a package script runs when its name says nothing", async () => {
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "");
+    const scripts = {
+      ready: "vp fmt && pnpm build && pnpm check && pnpm test",
+      ship: "pnpm build && pnpm publish",
+      tidy: "vp fmt",
+    };
+    await writeFile(join(repo(), "package.json"), JSON.stringify({ scripts }));
+    const reason = (argv: string[]) => why(job({ remote: "auto", argv }));
+    expect(reason(["pnpm", "ready"])).toBeUndefined();
+    expect(reason(["sh", "-c", "pnpm run ready"])).toBeUndefined();
+    expect(reason(["pnpm", "ship"])).toBe("only builds, tests, typechecks and lint run elsewhere");
+    expect(reason(["pnpm", "tidy"])).toBeDefined();
+    expect(reason(["echo", "ready"])).toBeDefined();
+  });
+
   it("reads -t after vp run as a flag without a value, and as a test name once a test runs", async () => {
     await writeFile(join(repo(), "pnpm-lock.yaml"), "");
     const reason = (argv: string[]) => why(job({ remote: "auto", argv }));
