@@ -45,7 +45,7 @@ Do not:
   The second line returns the command's own exit code. `69` stands for a busy lock here: pick a code your command never returns. Each try queues again and nothing keeps the lock for it, so busier work can win it every time.
 
 - Start a dev server or watcher through `fj` or `fj submit` expecting it to queue. It runs at once, outside the queue, under a time limit.
-- Raise `FLEETJOBS_MAX` for a job that hangs, or before you have read the `done in … of … (n%)` line it prints: a job well under its limit needs another fix. The limit is 1200 seconds, 300 for `--light`, and `FLEETJOBS_MAX=0` removes it.
+- Raise `FLEETJOBS_MAX` for a job that hangs, or before you have read the `done in … of … (n%)` line it prints: a job well under its limit needs another fix. The limit is 1200 seconds, 300 for `--light`, and `FLEETJOBS_MAX=0` removes it. A `--light` job with a limit over 1200 seconds, or none, waits in the heavy lane.
 
 A second local job can wait despite free machine memory if the shared slice lacks room. See [Placement limits](https://fleetjobs.wordswithagents.com/guide/placement#limits).
 

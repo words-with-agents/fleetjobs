@@ -1,6 +1,13 @@
 // Runs `schedule()` over the jobs of the job log, as if they had arrived again, and compares the
 // waits it gives with the waits the log recorded.
-import { expectedEnd, HALF_LIFE, scheduleStarts, SLOTS } from "./policy.ts";
+import {
+  expectedEnd,
+  HALF_LIFE,
+  HEAVY_DEFAULT_SECONDS,
+  queueLane,
+  scheduleStarts,
+  SLOTS,
+} from "./policy.ts";
 import type { LoggedJob, Logs } from "./log.ts";
 import { JOB_SCHEMA, type Job, type QueueState } from "./schema.ts";
 
@@ -355,6 +362,7 @@ export function replay(logs: Logs, options: ReplayOptions = {}): ReplayReport {
     const arrival = logged.end - logged.ran - logged.waited;
     const host = logged.slot.startsWith("remote-") ? logged.slot.slice(7) : undefined;
     const speed = host === undefined ? 1 : (hostSpeeds.get(host) ?? 1);
+    const max = logged.max ?? (logged.lane === "light" ? 300 : HEAVY_DEFAULT_SECONDS);
     sims.push({
       job: {
         schema: JOB_SCHEMA,
@@ -362,11 +370,11 @@ export function replay(logs: Logs, options: ReplayOptions = {}): ReplayReport {
         key: "",
         cwd: logged.cwd,
         argv: EMPTY_ARGV,
-        lane: logged.lane,
+        lane: queueLane(logged.lane, max),
         class: logged.class,
         worktree: logged.worktree,
         ...(logged.estimate === undefined ? {} : { estimate: logged.estimate }),
-        max: 0,
+        max,
         remote: logged.remote,
         state: "queued",
         submittedAt: arrival * 1000,
