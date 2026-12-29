@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Host, Job, Mirror, QueueState, Sinks, Transport } from "./schema.ts";
 import { allHosts } from "whohosts/adapters";
+import { uniqueHosts } from "./policy.ts";
 import { readConfig, writeAtomic } from "./store.ts";
 import { localTransport, probeAnswer, sshTransport } from "./transport.ts";
 
@@ -42,7 +43,7 @@ export async function readRemoteConfig(
   }
   const never = field(parsed, "never");
   return {
-    hosts,
+    hosts: uniqueHosts(hosts),
     never: Array.isArray(never) ? never.filter((p) => typeof p === "string") : [],
   };
 }

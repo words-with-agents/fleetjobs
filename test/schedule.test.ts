@@ -305,6 +305,8 @@ it("skips a host that says it is busy and fills only its free slots", () => {
   const places = (hosts: QueueState["hosts"]) =>
     schedule(state({ queued, running: busy, hosts })).map((d) => ("start" in d ? d.start : "wait"));
   expect(places([{ ...two, busy: "CPU pressure 80%" }])).toEqual(["wait", "wait", "wait"]);
+  expect(places([two, { ...two }])).toEqual(["far", "far", "wait"]);
+  expect(places([{ ...two, running: 2 }, two])).toEqual(["wait", "wait", "wait"]);
   expect(places([two])).toEqual(["far", "far", "wait"]);
   expect(places([{ ...two, running: 1 }])).toEqual(["far", "wait", "wait"]);
   expect(places([{ ...two, running: 2 }])).toEqual(["wait", "wait", "wait"]);

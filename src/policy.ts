@@ -262,10 +262,21 @@ function localPlaces(state: QueueState, slots: readonly string[]): Place[] {
   return places;
 }
 
+/** The supervisor connects to the first configured host with the chosen name. */
+export function uniqueHosts<T extends { name: string }>(hosts: T[]): T[] {
+  if (hosts.length < 2) return hosts;
+  const seen = new Set<string>();
+  return hosts.filter(({ name }) => {
+    if (seen.has(name)) return false;
+    seen.add(name);
+    return true;
+  });
+}
+
 function hostPlaces(state: QueueState, lane: Job["lane"]): Place[] {
   const places: Place[] = [];
   const running = state.running;
-  for (const h of state.hosts) {
+  for (const h of uniqueHosts(state.hosts)) {
     if (h.busy !== undefined || (lane === "light" && h.running > 0)) continue;
     const mirrors = new Set(
       running.filter((job) => job.where === h.name).map((job) => job.worktree),

@@ -123,7 +123,7 @@ fj replay [--log <file>] [--from <day>] [--to <day>] [--host <name:slots>] [--js
 | --- | --- | --- |
 | `--log <file>` | current and rolled job logs | Log file to read; repeatable |
 | `--from <day>`, `--to <day>` | earliest / latest | Day bounds (`YYYY-MM-DD`, local time) |
-| `--host <name:slots>` | none | Host for replay; repeatable (speed from commands passing on host and locally, copy included) |
+| `--host <name:slots>` | none | Repeat for each host. The last slot count for each name wins. Speed comes from commands that passed on the host and locally, including copy time. |
 | `--json` | off | Print `fleetjobs/replay@2` |
 
 ```sh
