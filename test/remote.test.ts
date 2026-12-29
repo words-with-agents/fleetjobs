@@ -1459,6 +1459,45 @@ describe("mirror eviction on a host", () => {
     expect([existsSync(downloaded), existsSync(idle)]).toEqual([false, false]);
   });
 
+  it("yields while listing the store before any deletion", async () => {
+    const idle = await mirrorAt("idle", 5 * HOUR);
+    const index = join(overflow(), "store", "v11", "index");
+    await mkdir(index, { recursive: true });
+    await Promise.all(
+      Array.from({ length: 1500 }, (_, i) => writeFile(join(index, String(i)), "")),
+    );
+    const slot = join(overflow(), "fleetjobs-slot-1");
+    await mkdir(slot);
+    await writeFile(join(slot, "pid"), String(process.pid));
+    // Start the install on the first index read without racing the host process.
+    const hook = join(overflow(), "install.mjs");
+    await writeFile(
+      hook,
+      `
+      import { Dir, writeFileSync } from "node:fs";
+      const read = Dir.prototype.readSync;
+      let count = 0;
+      Dir.prototype.readSync = function () {
+        if (this.path === ${JSON.stringify(index)} && ++count === 1)
+          writeFileSync(${JSON.stringify(join(slot, "installing"))}, "");
+        return read.call(this);
+      };
+      process.on("exit", () => console.log(count));
+    `,
+    );
+    const reads = execFileSync(
+      process.execPath,
+      ["--import", hook, join(import.meta.dirname, "../src/host.ts"), "evict"],
+      {
+        env: { ...process.env, HOME: join(hosts(), "h1"), FLEETJOBS_HOST_KEEP_FREE_GB: "1000000" },
+      },
+    );
+    expect(Number(reads)).toBeGreaterThan(0);
+    expect(Number(reads)).toBeLessThan(1500);
+    expect(existsSync(idle)).toBe(true);
+    expect(existsSync(join(overflow(), "pruning"))).toBe(false);
+  });
+
   it("stops deleting store files when a slot starts installing", async () => {
     await mirrorAt("idle", 4 * 24 * HOUR);
     const files = join(overflow(), "store", "v11", "files");

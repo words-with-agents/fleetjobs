@@ -15,6 +15,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  opendirSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -224,14 +225,24 @@ function pruneStore(): boolean {
     writeFileSync(join(PRUNING, "pid"), String(process.pid));
     const installing = (): boolean =>
       liveSlots().some((slot) => existsSync(join(slot, INSTALLING)));
-    if (installing()) return false;
-    let seen = 0;
-    for (const entry of readdirSync(store, { recursive: true, withFileTypes: true })) {
-      if (++seen % 1000 === 0 && installing()) return false;
-      const file = join(entry.parentPath, entry.name);
-      // Only package files: pnpm's index has one link too, and pnpm downloads what it finds missing.
-      if (entry.isFile() && file.includes(`${sep}files${sep}`) && statSync(file).nlink === 1)
-        rmSync(file);
+    const pending = [store];
+    for (let path = pending.pop(); path !== undefined; path = pending.pop()) {
+      if (installing()) return false;
+      const dir = opendirSync(path);
+      try {
+        for (let seen = 0; ; seen++) {
+          if (seen > 0 && seen % 128 === 0 && installing()) return false;
+          const entry = dir.readSync();
+          if (!entry) break;
+          const file = join(path, entry.name);
+          if (entry.isDirectory()) pending.push(file);
+          // Only package files: pnpm's index has one link too, and pnpm downloads what it finds missing.
+          if (entry.isFile() && file.includes(`${sep}files${sep}`) && statSync(file).nlink === 1)
+            rmSync(file);
+        }
+      } finally {
+        dir.closeSync();
+      }
     }
     return true;
   } finally {
