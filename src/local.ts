@@ -571,7 +571,7 @@ export function crowdsStall(lane: Job["lane"], running: Job[], machine: Machine)
 
 export interface LocalRun {
   done: Promise<{ exit: number; attempts: Job["attempts"]; timedOut: boolean }>;
-  /** Stops the job: TERM to its group, KILL after `killAfterMs`. */
+  /** Stops the job: TERM to every process of its scope, KILL after `killAfterMs`. */
   stop(): void;
 }
 
@@ -596,10 +596,26 @@ export function runLocal(
       // The whole group already ended.
     }
   };
+  const systemctl = (...args: string[]): boolean =>
+    spawnSync(machine.systemctl, ["--user", ...args], { env: runtimeEnv(machine) }).status === 0;
+  let running: Scope | undefined;
+  // A `timeout`, a `setsid` or a browser leaves the job's process group and stays in its scope.
+  const signalJob = (signal: NodeJS.Signals): void => {
+    if (running === undefined || !systemctl("kill", `--signal=${signal}`, running.unit))
+      signalGroup(signal);
+  };
+  /**
+   * Waits until a stopped job's scope has no process left: one that left the group can outlive the
+   * command, and whoever reads "cancelled" takes the lock or the port it still held.
+   */
+  const emptied = async (unit: string): Promise<void> => {
+    const giveUp = Date.now() + 2 * machine.killAfterMs;
+    while (systemctl("is-active", "--quiet", unit) && Date.now() < giveUp) await sleep(100);
+  };
   const stop = (): void => {
     stopped = true;
-    signalGroup("SIGTERM");
-    setTimeout(() => signalGroup("SIGKILL"), machine.killAfterMs).unref();
+    signalJob("SIGTERM");
+    setTimeout(() => signalJob("SIGKILL"), machine.killAfterMs).unref();
   };
 
   const once = (scope: Scope | undefined): Promise<{ exit: number; timedOut: boolean }> =>
@@ -610,10 +626,11 @@ export function runLocal(
         job.max > 0
           ? setTimeout(() => {
               timedOut = true;
-              signalGroup("SIGTERM");
-              setTimeout(() => signalGroup("SIGKILL"), machine.killAfterMs).unref();
+              signalJob("SIGTERM");
+              setTimeout(() => signalJob("SIGKILL"), machine.killAfterMs).unref();
             }, job.max * 1000)
           : undefined;
+      running = scope;
       child = spawn(command!, args, {
         cwd: job.cwd,
         env: scope === undefined ? machine.env : runtimeEnv(machine),
@@ -625,8 +642,9 @@ export function runLocal(
         say(`${job.argv[0]}: ${error.message}`);
         resolve({ exit: error.code === "ENOENT" ? 127 : 126, timedOut });
       });
-      child.on("exit", (code, signal) => {
+      child.on("exit", async (code, signal) => {
         clearTimeout(limit);
+        if (scope !== undefined && (stopped || timedOut)) await emptied(scope.unit);
         const exit = code ?? 128 + (signal === "SIGKILL" ? 9 : 15);
         resolve({ exit: timedOut ? (signal === "SIGKILL" ? 137 : TIMEOUT_EXIT) : exit, timedOut });
       });

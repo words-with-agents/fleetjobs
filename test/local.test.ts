@@ -27,6 +27,7 @@ import {
   localState,
   readLocalConfig,
   runLocal,
+  systemMachine,
   usageFrom,
   usageJobs,
   type Machine,
@@ -113,6 +114,8 @@ exec "$@"
   await writeFile(
     systemctl,
     `#!/bin/sh
+[ "$2" = kill ] && echo "$@" >> "$FAKE_LOG" && exit 1
+[ "$2" = is-active ] && exit 3
 [ "$2" = show ] || exit 0
 case "$5" in
   *-retry.scope) f="$FAKE_STATE/$4-retry" ;;
@@ -578,6 +581,38 @@ describe("the time limit", () => {
     const stubborn = 'trap "" TERM; while true; do sleep 0.05; done';
     expect((await run(m, { argv: ["sh", "-c", stubborn], max: 0.2 }).done).exit).toBe(137);
   });
+
+  it("stops the scope of a cancelled job, and of one at its limit", async () => {
+    const m = await fakeMachine(dir);
+    const running = run(m, { argv: ["sleep", "30"] });
+    await sleep(100);
+    running.stop();
+    expect((await running.done).exit).toBe(130);
+    expect((await run(m, { argv: ["sleep", "30"], max: 0.2 }).done).exit).toBe(124);
+    expect(
+      (await readFile(m.env.FAKE_LOG!, "utf8")).match(
+        /--user kill --signal=SIGTERM fleetjobs-.*\.scope/g,
+      ),
+    ).toHaveLength(2);
+  });
+
+  // The fake machine has no cgroup, so this needs the user manager of a real one.
+  const manager =
+    spawnSync("systemd-run", ["--user", "--scope", "--quiet", "--collect", "true"]).status === 0;
+  it.skipIf(!manager)(
+    "leaves no process behind when a cancelled job started one outside its process group",
+    async () => {
+      const pidFile = join(dir, "pid");
+      const m = { ...systemMachine(join(dir, "store")), killAfterMs: 2000 };
+      const argv = ["sh", "-c", `setsid sleep 300 & echo $! > ${pidFile}; wait`];
+      const running = run(m, { argv });
+      await vi.waitFor(async () => expect(await readFile(pidFile, "utf8")).toMatch(/\d\n/), 5000);
+      const pid = Number(await readFile(pidFile, "utf8"));
+      running.stop();
+      expect((await running.done).exit).toBe(130);
+      expect(() => process.kill(pid, 0)).toThrow("ESRCH");
+    },
+  );
 
   it("stops a job for good when asked, with the exit of a command stopped by Ctrl-C", async () => {
     const m = await fakeMachine(dir, {}, { FLEETJOBS_NO_SCOPE: "1" });

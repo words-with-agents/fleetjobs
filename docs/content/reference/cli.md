@@ -66,7 +66,7 @@ fj wait <id>
 
 ## `fj cancel`
 
-Sends `INT` to the supervisor and returns once done; ended jobs exit `0`.
+Sends `INT` to the supervisor and returns once done; ended jobs exit `0`. A local job gets `TERM` in every process of its systemd scope, also those that left its process group (`timeout`, `setsid`, a browser), then `KILL` 30 s later. `fj cancel` returns when none is left, or 60 s after `TERM`.
 
 ```sh
 fj cancel <id>
