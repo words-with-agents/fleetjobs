@@ -1075,6 +1075,70 @@ describe("which jobs may leave", () => {
     expect(why(job({ remote: "any", argv: ["echo"] }))).toBeUndefined();
   });
 
+  it("reads what a package script runs when its name says nothing", async () => {
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "");
+    const scripts = {
+      ready: "vp fmt && pnpm build && pnpm check && vitest",
+      ship: "pnpm build && pnpm publish",
+      tidy: "vp fmt",
+      nested: "pnpm build && npm run upload",
+      upload: "pnpm publish",
+      server: "BASE_URL=http://localhost:3000 pnpm test",
+      files: "vitest /tmp/data",
+      cycle: "bun run cycle",
+      verify: "yarn ready",
+      suite: "npm test",
+      test: "BASE_URL=http://localhost:3000 vitest",
+      guarded: "vitest",
+      preguarded: "docker compose up",
+      selected: "vitest && npm --prefix packages/api run ready",
+      mixed: "vitest /tmp/data && npm --prefix packages/api run ready",
+      changed: "cd packages/api && npm run verify",
+      wrapped: "vitest && sh -c 'npm run upload'",
+      executed: "vitest && exec npm run upload",
+      executedFiles: "exec npm run files",
+      wrappedServer: "bash -lc 'npm run server'",
+      moved: "vitest && env -C packages/api npm run verify",
+    };
+    await writeFile(join(repo(), "package.json"), JSON.stringify({ scripts }));
+    const reason = (argv: string[]) => why(job({ remote: "auto", argv }));
+    expect(reason(["pnpm", "ready"])).toBeUndefined();
+    expect(reason(["sh", "-c", "pnpm run ready"])).toBeUndefined();
+    expect(reason(["pnpm", "ship"])).toBe("only builds, tests, typechecks and lint run elsewhere");
+    expect(reason(["pnpm", "tidy"])).toBeDefined();
+    expect(reason(["echo", "ready"])).toBeDefined();
+    expect(reason(["npm", "run", "suite"])).toContain("service on this machine");
+    expect(reason(["npm", "run", "guarded"])).toBeDefined();
+    expect(reason(["pnpm", "run", "guarded"])).toBeDefined();
+    expect(reason(["pnpm", "changed"])).toBeDefined();
+    expect(reason(["pnpm", "wrapped"])).toBeDefined();
+    expect(reason(["sh", "-c", "pnpm run ready && npm publish; echo done"])).toBeDefined();
+    expect(reason(["pnpm", "executed"])).toBeDefined();
+    expect(why(job({ remote: "any", argv: ["pnpm", "executedFiles"] }))).toContain(
+      "outside the checkout",
+    );
+    expect(reason(["pnpm", "moved"])).toBeDefined();
+    expect(why(job({ remote: "any", argv: ["pnpm", "wrappedServer"] }))).toContain(
+      "service on this machine",
+    );
+    expect(reason(["pnpm", "--filter", "api", "run", "test"])).toBeDefined();
+    expect(reason(["pnpm", "run", "test", "--filter", "unit"])).toBeUndefined();
+    expect(why(job({ remote: "any", argv: ["pnpm", "mixed"] }))).toContain("outside the checkout");
+    expect(reason(["npm", "--prefix", "packages/api", "run", "ready"])).toBeDefined();
+    expect(reason(["pnpm", "selected"])).toBeDefined();
+    expect(why(job({ remote: "any", argv: ["pnpm", "files"] }))).toContain("outside the checkout");
+    expect(why(job({ remote: "any", argv: ["pnpm", "server"] }))).toContain(
+      "service on this machine",
+    );
+    expect(reason(["pnpm", "nested"])).toBeDefined();
+    expect(reason(["npm", "run", "server"])).toContain("service on this machine");
+    expect(reason(["bun", "run", "files"])).toContain("outside the checkout");
+    expect(reason(["pnpm", "cycle"])).toBeDefined();
+    expect(reason(["pnpm", "verify"])).toBeUndefined();
+    expect(reason(["sh", "-c", "pnpm run tidy && echo ready"])).toBeDefined();
+    expect(reason(["pnpm", "ready", "--", "ship"])).toBeUndefined();
+  });
+
   it("keeps a browser runner started by its path here", async () => {
     await writeFile(join(repo(), "pnpm-lock.yaml"), "");
     const reason = (argv: string[]) => why(job({ remote: "auto", argv }));

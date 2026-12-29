@@ -132,12 +132,113 @@ export function words(argv: readonly string[]): string[] {
     .map((word) => word.slice(word.lastIndexOf("/") + 1));
 }
 
+function shellCommands(script: string): string[][] {
+  const commands: string[][] = [[]];
+  for (const token of script.match(/(?:[^\s'"\\;&|]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+|[;&|\n]+/g) ??
+    []) {
+    if (/^[;&|\n]/.test(token)) commands.push([]);
+    else commands.at(-1)!.push(token.replace(/^(['"])(.*)\1$/, "$2"));
+  }
+  return commands;
+}
+
+function scriptNames(
+  args: readonly string[],
+  commands: string[][],
+  nested = false,
+): string[] | undefined {
+  let i = 0;
+  while (i < args.length) {
+    if (args[i] === "exec" || args[i] === "command" || /^\w+=/.test(args[i]!)) i++;
+    else if (basename(args[i]!) === "env") {
+      i++;
+      while (args[i]?.startsWith("-")) {
+        const option = args[i++]!;
+        if (/^(?:-C|--chdir(?:=|$))/.test(option)) return;
+        if (WRAPPER_OPTIONS.get("env")?.includes(option)) i++;
+        if (option === "--") break;
+      }
+    } else break;
+  }
+  const manager = basename(args[i++] ?? "");
+  if (/^(?:ba|da|z|k)?sh$/.test(manager) && /^-\w*c$/.test(args[i] ?? "")) {
+    for (const command of shellCommands(args[i + 1] ?? "")) commands.push(command);
+    return [];
+  }
+  if (/^(cd|pushd|popd)$/.test(manager)) return;
+  if (!/^(pnpm|npm|yarn|bun)$/.test(manager)) return [];
+  const selector =
+    /^(?:--(?:prefix|dir|cwd|filter|filter-prod|workspace|workspaces|workspace-root|recursive)(?:=|$)|-[CFwrW])/;
+  let run = false;
+  while (i < args.length) {
+    const arg = args[i]!;
+    if (selector.test(arg)) return;
+    if (arg.startsWith("-")) {
+      if (WRAPPER_OPTIONS.get(manager)?.includes(arg)) i++;
+    } else if (!run && (arg === "run" || arg === "run-script")) run = true;
+    else break;
+    i++;
+  }
+  let name = args[i];
+  if (!run && /^(workspace|workspaces|recursive)$/.test(name ?? "")) return;
+  if (manager === "npm") {
+    // npm consumes its own options after the script name up to --.
+    for (const arg of args.slice(i + 1)) {
+      if (arg === "--") break;
+      if (selector.test(arg)) return;
+    }
+    if (!run) {
+      if (name === "t" || name === "tst") name = "test";
+      else if (name !== "test" && name !== "start" && name !== "stop" && name !== "restart")
+        return [];
+    }
+  }
+  if (!name || (!nested && (LOCAL_WORDS.test(name) || REMOTE_WORDS.test(name)))) return [];
+  return manager === "npm" || manager === "pnpm" ? [name, "pre" + name, "post" + name] : [name];
+}
+
+// Follow script calls once each so cycles cannot stall the scheduler.
+function packageScripts(argv: readonly string[], cwd: string) {
+  const commands = [[...argv]];
+  const names = new Set<string>();
+  const commandsFound: string[][] = [];
+  const result = { scripts: commandsFound, selectsPackage: false };
+  for (const command of commands) {
+    const calls = scriptNames(command, commands);
+    if (!calls) result.selectsPackage = true;
+    for (const name of calls ?? []) names.add(name);
+  }
+  if (!names.size) return result;
+  for (const command of commands.slice(1)) result.scripts.push(command);
+  let scripts: unknown;
+  try {
+    scripts = Reflect.get(JSON.parse(read(join(cwd, "package.json")) || "{}"), "scripts");
+  } catch {
+    // A package.json that does not parse names no script.
+    return result;
+  }
+  if (typeof scripts !== "object" || scripts === null) return result;
+  for (const name of names) {
+    if (!Object.hasOwn(scripts, name)) continue;
+    const script: unknown = Reflect.get(scripts, name);
+    if (typeof script !== "string") continue;
+    const nestedCommands = shellCommands(script);
+    for (const command of nestedCommands) {
+      result.scripts.push(command);
+      const nested = scriptNames(command, nestedCommands, true);
+      if (!nested) result.selectsPackage = true;
+      for (const call of nested ?? []) names.add(call);
+    }
+  }
+  return result;
+}
+
 /** A browser runner started by its path, such as `node node_modules/@playwright/test/cli.js`. */
 const BROWSER_RUNNER = /node_modules\/@?(?:playwright|cypress)\//;
 
-function offloadable(argv: readonly string[]): boolean {
-  if (argv.some((arg) => BROWSER_RUNNER.test(arg))) return false;
-  const list = words(argv);
+function offloadable(argv: readonly string[], scripts: string[][]): boolean {
+  if ([...argv, ...scripts.flat()].some((arg) => BROWSER_RUNNER.test(arg))) return false;
+  const list = [...words(argv), ...scripts.flatMap(words)];
   return !list.some((word) => LOCAL_WORDS.test(word)) && list.some((w) => REMOTE_WORDS.test(w));
 }
 
@@ -253,7 +354,10 @@ export function eligibility(
 ): Mirror | { local: string } {
   if (job.remote === "never") return { local: "FLEETJOBS_LOCAL=1 keeps it here" };
   if (config.hosts.length === 0) return { local: "the config lists no hosts" };
-  if (job.remote === "auto" && !offloadable(job.argv))
+  const { scripts, selectsPackage } = packageScripts(job.argv, job.cwd);
+  if (selectsPackage && job.remote === "auto")
+    return { local: "the command selects another package" };
+  if (job.remote === "auto" && !offloadable(job.argv, scripts))
     return { local: "only builds, tests, typechecks and lint run elsewhere" };
   const rawRoot = git(job.cwd, ["rev-parse", "--show-toplevel"]);
   if (rawRoot === undefined) return { local: "it is not in a git checkout" };
@@ -280,10 +384,11 @@ export function eligibility(
   if (never !== undefined) return { local: `the config keeps ${never} here` };
   // Paths outside the checkout don't exist on the host.
   const home = homedir();
-  if (job.argv.some((arg) => (arg.includes(home) && !arg.includes(root)) || arg.includes("/tmp/")))
+  const args = [...job.argv, ...scripts.flat()];
+  if (args.some((arg) => (arg.includes(home) && !arg.includes(root)) || arg.includes("/tmp/")))
     return { local: "it names files outside the checkout" };
   // A database or server the caller started listens on this machine only.
-  const service = [...job.argv, ...Object.values(job.env ?? {})]
+  const service = [...args, ...Object.values(job.env ?? {})]
     .map((word) => LOOPBACK.exec(word))
     .map((found) => found?.[1] ?? found?.[2])
     .find((found) => found !== undefined);
