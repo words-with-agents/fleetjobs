@@ -571,7 +571,7 @@ export function crowdsStall(lane: Job["lane"], running: Job[], machine: Machine)
 
 export interface LocalRun {
   done: Promise<{ exit: number; attempts: Job["attempts"]; timedOut: boolean }>;
-  /** Stops the job: TERM to its group, KILL after `killAfterMs`. */
+  /** Stops the job: TERM to every process of its scope, KILL after `killAfterMs`. */
   stop(): void;
 }
 
@@ -596,22 +596,54 @@ export function runLocal(
       // The whole group already ended.
     }
   };
+  const systemctl = (timeout: number, ...args: string[]) =>
+    spawnSync(machine.systemctl, ["--user", ...args], {
+      env: runtimeEnv(machine),
+      encoding: "utf8",
+      timeout,
+    });
+  // A failed bus query cannot tell us whether descendants still hold a lock or port.
+  const emptied = async (unit: string, deadline: number): Promise<void> => {
+    let remaining = deadline - Date.now();
+    while (remaining > 0) {
+      const { status, stdout } = systemctl(Math.min(1000, remaining), "is-active", unit);
+      if (status === 4 || (status === 3 && /^(inactive|failed|unknown)$/.test(stdout.trim())))
+        return;
+      await sleep(Math.min(100, Math.max(0, deadline - Date.now())));
+      remaining = deadline - Date.now();
+    }
+  };
+  let terminate: (() => void) | undefined;
   const stop = (): void => {
     stopped = true;
-    signalGroup("SIGTERM");
-    setTimeout(() => signalGroup("SIGKILL"), machine.killAfterMs).unref();
+    terminate?.();
   };
 
   const once = (scope: Scope | undefined): Promise<{ exit: number; timedOut: boolean }> =>
     new Promise((resolve) => {
       const [command, ...args] = [...(scope?.prefix ?? []), ...job.argv];
       let timedOut = false;
+      let deadline = 0;
+      let escalation: ReturnType<typeof setTimeout> | undefined;
+      // A timeout, setsid or browser can leave the process group but stays in the scope.
+      const signalJob = (signal: NodeJS.Signals): void => {
+        if (
+          scope === undefined ||
+          systemctl(machine.killAfterMs, "kill", `--signal=${signal}`, scope.unit).status !== 0
+        )
+          signalGroup(signal);
+      };
+      terminate = () => {
+        if (escalation !== undefined) return;
+        deadline = Date.now() + 2 * machine.killAfterMs;
+        escalation = setTimeout(() => signalJob("SIGKILL"), machine.killAfterMs).unref();
+        signalJob("SIGTERM");
+      };
       const limit =
         job.max > 0
           ? setTimeout(() => {
               timedOut = true;
-              signalGroup("SIGTERM");
-              setTimeout(() => signalGroup("SIGKILL"), machine.killAfterMs).unref();
+              terminate?.();
             }, job.max * 1000)
           : undefined;
       child = spawn(command!, args, {
@@ -625,8 +657,13 @@ export function runLocal(
         say(`${job.argv[0]}: ${error.message}`);
         resolve({ exit: error.code === "ENOENT" ? 127 : 126, timedOut });
       });
-      child.on("exit", (code, signal) => {
+      child.on("exit", async (code, signal) => {
         clearTimeout(limit);
+        terminate = undefined;
+        if (scope !== undefined && escalation !== undefined) {
+          await emptied(scope.unit, deadline);
+          clearTimeout(escalation);
+        }
         const exit = code ?? 128 + (signal === "SIGKILL" ? 9 : 15);
         resolve({ exit: timedOut ? (signal === "SIGKILL" ? 137 : TIMEOUT_EXIT) : exit, timedOut });
       });
