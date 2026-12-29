@@ -142,10 +142,29 @@ function shellCommands(script: string): string[][] {
   return commands;
 }
 
-function scriptNames(args: readonly string[], nested = false): string[] | undefined {
+function scriptNames(
+  args: readonly string[],
+  commands: string[][],
+  nested = false,
+): string[] | undefined {
   let i = 0;
-  while (args[i] === "env" || /^\w+=/.test(args[i] ?? "")) i++;
+  while (i < args.length) {
+    if (/^\w+=/.test(args[i]!)) i++;
+    else if (basename(args[i]!) === "env") {
+      i++;
+      while (args[i]?.startsWith("-")) {
+        const option = args[i++]!;
+        if (/^(?:-C|--chdir(?:=|$))/.test(option)) return;
+        if (WRAPPER_OPTIONS.get("env")?.includes(option)) i++;
+        if (option === "--") break;
+      }
+    } else break;
+  }
   const manager = basename(args[i++] ?? "");
+  if (/^(?:ba|da|z|k)?sh$/.test(manager) && /^-\w*c$/.test(args[i] ?? "")) {
+    for (const command of shellCommands(args[i + 1] ?? "")) commands.push(command);
+    return [];
+  }
   if (/^(cd|pushd|popd)$/.test(manager)) return;
   if (!/^(pnpm|npm|yarn|bun)$/.test(manager)) return [];
   const selector =
@@ -180,15 +199,12 @@ function scriptNames(args: readonly string[], nested = false): string[] | undefi
 
 // Follow script calls once each so cycles cannot stall the scheduler.
 function packageScripts(argv: readonly string[], cwd: string) {
-  const commands =
-    /^(?:ba|da|z|k)?sh$/.test(basename(argv[0] ?? "")) && /^-\w*c$/.test(argv[1] ?? "")
-      ? shellCommands(argv[2] ?? "")
-      : [[...argv]];
+  const commands = [[...argv]];
   const names = new Set<string>();
   const commandsFound: string[][] = [];
   const result = { scripts: commandsFound, selectsPackage: false };
   for (const command of commands) {
-    const calls = scriptNames(command);
+    const calls = scriptNames(command, commands);
     if (!calls) result.selectsPackage = true;
     for (const name of calls ?? []) names.add(name);
   }
@@ -205,9 +221,10 @@ function packageScripts(argv: readonly string[], cwd: string) {
     if (!Object.hasOwn(scripts, name)) continue;
     const script: unknown = Reflect.get(scripts, name);
     if (typeof script !== "string") continue;
-    for (const command of shellCommands(script)) {
+    const nestedCommands = shellCommands(script);
+    for (const command of nestedCommands) {
       result.scripts.push(command);
-      const nested = scriptNames(command, true);
+      const nested = scriptNames(command, nestedCommands, true);
       if (!nested) result.selectsPackage = true;
       for (const call of nested ?? []) names.add(call);
     }

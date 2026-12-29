@@ -1094,6 +1094,9 @@ describe("which jobs may leave", () => {
       selected: "vitest && npm --prefix packages/api run ready",
       mixed: "vitest /tmp/data && npm --prefix packages/api run ready",
       changed: "cd packages/api && npm run verify",
+      wrapped: "vitest && sh -c 'npm run upload'",
+      wrappedServer: "bash -lc 'npm run server'",
+      moved: "vitest && env -C packages/api npm run verify",
     };
     await writeFile(join(repo(), "package.json"), JSON.stringify({ scripts }));
     const reason = (argv: string[]) => why(job({ remote: "auto", argv }));
@@ -1106,6 +1109,11 @@ describe("which jobs may leave", () => {
     expect(reason(["npm", "run", "guarded"])).toBeDefined();
     expect(reason(["pnpm", "run", "guarded"])).toBeDefined();
     expect(reason(["pnpm", "changed"])).toBeDefined();
+    expect(reason(["pnpm", "wrapped"])).toBeDefined();
+    expect(reason(["pnpm", "moved"])).toBeDefined();
+    expect(why(job({ remote: "any", argv: ["pnpm", "wrappedServer"] }))).toContain(
+      "service on this machine",
+    );
     expect(reason(["pnpm", "--filter", "api", "run", "test"])).toBeDefined();
     expect(reason(["pnpm", "run", "test", "--filter", "unit"])).toBeUndefined();
     expect(why(job({ remote: "any", argv: ["pnpm", "mixed"] }))).toContain("outside the checkout");
