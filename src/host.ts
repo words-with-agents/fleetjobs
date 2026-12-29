@@ -55,11 +55,13 @@ const INSTALLING = "installing";
 const USED = ".fleetjobs-mirror-used";
 /**
  * Matches what a mirror or its host lacks: .git, the caller's own /tmp files, Playwright's
- * browsers, a program the job starts that is not installed here, and a server the caller started
- * on its own machine, which a config file may name where the command does not.
+ * browsers, a program the job starts that is not installed here, a server the caller started
+ * on its own machine, which a config file may name where the command does not, and dependencies
+ * a manifest asks for that the lockfile this host installed from does not have. pnpm 11 then
+ * installs before the script and asks whether to replace node_modules, which no one answers here.
  */
 const ENVIRONMENT_ERROR =
-  /not a git repository|\/tmp\/claude-\d+\/|Executable doesn't exist at \S*ms-playwright|spawn(?:Sync)? \S+ ENOENT|: command not found|: \d+: \S+: not found$|connect ECONNREFUSED (?:127\.0\.0\.1|::1):\d+/m;
+  /not a git repository|\/tmp\/claude-\d+\/|Executable doesn't exist at \S*ms-playwright|spawn(?:Sync)? \S+ ENOENT|: command not found|: \d+: \S+: not found$|connect ECONNREFUSED (?:127\.0\.0\.1|::1):\d+|ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY/m;
 const TAIL_LENGTH = 1_000_000;
 const KILL_AFTER_MS = 30_000;
 const DAY_MS = 24 * 3600_000;
@@ -640,7 +642,7 @@ async function run(a: RunArgs): Promise<number> {
   writeFileSync(join(mirror, ".fleetjobs-changed"), changedSince(mirror, before, started));
   if (code !== 0 && (existsSync(toolFailed) || ENVIRONMENT_ERROR.test(tail.slice(-TAIL_LENGTH)))) {
     process.stderr.write(
-      `fleetjobs: the job needs git metadata, docker, local /tmp files, a browser or a program that ${name} lacks; running it locally instead\n`,
+      `fleetjobs: the job needs git metadata, docker, local /tmp files, a browser, dependencies newer than its lockfile or a program that ${name} lacks; running it locally instead\n`,
     );
     return 206;
   }
