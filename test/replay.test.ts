@@ -152,6 +152,19 @@ it.each([5400, 0, NaN])("respects a short job's limit of %i when replaying loans
   expect(replay(logs).lanes.heavy.simulated.total).toBe(90);
 });
 
+it("requeues historical long light jobs as heavy but compares the original cohort", () => {
+  const lines = [
+    record("a", "heavy-1", 0, 0, 100),
+    record("b", "heavy-2", 0, 0, 100),
+    { ...record("c", "light-1", 10, 0, 10), lane: "light", max: 5400 },
+  ];
+  const logs = parseJobs(lines.map((job) => JSON.stringify(job)).join("\n"), "busy.jsonl");
+  expect(replay(logs).lanes.light).toMatchObject({
+    logged: { jobs: 1, total: 0 },
+    simulated: { jobs: 1, total: 90 },
+  });
+});
+
 it("reconsiders a slot when a zero estimate lets jobs share it at the same instant", () => {
   const lines = [
     { ...record("a", "light-1", 0, 0, 0), lane: "light" },

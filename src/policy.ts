@@ -10,12 +10,12 @@ export const SLOTS = {
 
 export const HEAVY_DEFAULT_SECONDS = 1200;
 
-export function fitsLightLimit(max: number): boolean {
-  return max > 0 && max <= HEAVY_DEFAULT_SECONDS;
+export function queueLane(requested: Job["lane"], max: number): Job["lane"] {
+  return requested === "light" && max > 0 && max <= HEAVY_DEFAULT_SECONDS ? "light" : "heavy";
 }
 
 function canBorrow(job: Job): boolean {
-  return job.class === "short" && fitsLightLimit(job.max);
+  return job.class === "short" && queueLane("light", job.max) === "light";
 }
 
 /** Usage halves every 30 minutes, so a session that used little goes first. */

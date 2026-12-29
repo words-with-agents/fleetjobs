@@ -7,7 +7,7 @@ import { dirname, extname, join, resolve, sep } from "node:path";
 import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { callerEnv, eligibility, readRemoteConfig } from "./remote.ts";
-import { fitsLightLimit, HEAVY_DEFAULT_SECONDS } from "./policy.ts";
+import { HEAVY_DEFAULT_SECONDS, queueLane } from "./policy.ts";
 import { JOB_SCHEMA, type Job, type Sinks } from "./schema.ts";
 import {
   addWaiter,
@@ -76,7 +76,7 @@ export async function submitJob(
   const limit = process.env.FLEETJOBS_MAX;
   const max =
     limit === undefined ? (requested === "light" ? 300 : HEAVY_DEFAULT_SECONDS) : Number(limit);
-  const lane = requested === "light" && fitsLightLimit(max) ? "light" : "heavy";
+  const lane = queueLane(requested, max);
   const key = jobKey(cwd, argv);
   const worktree = worktreeOf(cwd);
   const repo = repoOf(worktree);
