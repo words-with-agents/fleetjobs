@@ -1079,6 +1079,8 @@ describe("which jobs may leave", () => {
       guarded: "vitest",
       preguarded: "docker compose up",
       selected: "vitest && npm --prefix packages/api run ready",
+      mixed: "vitest /tmp/data && npm --prefix packages/api run ready",
+      changed: "cd packages/api && npm run verify",
     };
     await writeFile(join(repo(), "package.json"), JSON.stringify({ scripts }));
     const reason = (argv: string[]) => why(job({ remote: "auto", argv }));
@@ -1089,6 +1091,11 @@ describe("which jobs may leave", () => {
     expect(reason(["echo", "ready"])).toBeDefined();
     expect(reason(["npm", "run", "suite"])).toContain("service on this machine");
     expect(reason(["npm", "run", "guarded"])).toBeDefined();
+    expect(reason(["pnpm", "run", "guarded"])).toBeDefined();
+    expect(reason(["pnpm", "changed"])).toBeDefined();
+    expect(reason(["pnpm", "--filter", "api", "run", "test"])).toBeDefined();
+    expect(reason(["pnpm", "run", "test", "--filter", "unit"])).toBeUndefined();
+    expect(why(job({ remote: "any", argv: ["pnpm", "mixed"] }))).toContain("outside the checkout");
     expect(reason(["npm", "--prefix", "packages/api", "run", "ready"])).toBeDefined();
     expect(reason(["pnpm", "selected"])).toBeDefined();
     expect(why(job({ remote: "any", argv: ["pnpm", "files"] }))).toContain("outside the checkout");
