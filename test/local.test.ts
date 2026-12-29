@@ -115,7 +115,11 @@ exec "$@"
     systemctl,
     `#!/bin/sh
 [ "$2" = kill ] && echo "$@" >> "$FAKE_LOG" && exit 1
-[ "$2" = is-active ] && exit 3
+if [ "$2" = is-active ]; then
+  if [ -n "$FAKE_BUS_ERROR" ] && ! grep -q SIGKILL "$FAKE_LOG"; then exit 1; fi
+  echo inactive
+  exit 3
+fi
 [ "$2" = show ] || exit 0
 case "$5" in
   *-retry.scope) f="$FAKE_STATE/$4-retry" ;;
@@ -594,6 +598,15 @@ describe("the time limit", () => {
         /--user kill --signal=SIGTERM fleetjobs-.*\.scope/g,
       ),
     ).toHaveLength(2);
+  });
+
+  it("keeps escalation alive when the scope query fails after child exit", async () => {
+    const m = await fakeMachine(dir, {}, { FAKE_BUS_ERROR: "1" });
+    const running = run(m, { argv: ["sleep", "30"] });
+    await sleep(100);
+    running.stop();
+    expect((await running.done).exit).toBe(130);
+    expect(await readFile(m.env.FAKE_LOG!, "utf8")).toContain("--signal=SIGKILL");
   });
 
   // The fake machine has no cgroup, so this needs the user manager of a real one.
