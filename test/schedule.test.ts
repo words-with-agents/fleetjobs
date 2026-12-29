@@ -78,6 +78,13 @@ it("lends light-1 to a short heavy job while no light job waits", () => {
   expect(decisions[1]).toHaveProperty("wait");
 });
 
+it.each([5400, 0, -1])("keeps a short heavy job with limit %i out of light-1", (max) => {
+  const short = job("s", { class: "short", estimate: 20, max });
+  const queue = state({ queued: [short], running: busy });
+  expect(schedule(queue)[0]).toHaveProperty("wait");
+  expect(scheduleStarts(queue)).toEqual([]);
+});
+
 it("lends the light slot to a short job so a longer job can start too", () => {
   const queue = state({
     queued: [job("short", { class: "short" }), job("build")],

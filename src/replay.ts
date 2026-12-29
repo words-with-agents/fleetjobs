@@ -1,6 +1,6 @@
 // Runs `schedule()` over the jobs of the job log, as if they had arrived again, and compares the
 // waits it gives with the waits the log recorded.
-import { expectedEnd, HALF_LIFE, scheduleStarts, SLOTS } from "./policy.ts";
+import { expectedEnd, HALF_LIFE, HEAVY_DEFAULT_SECONDS, scheduleStarts, SLOTS } from "./policy.ts";
 import type { LoggedJob, Logs } from "./log.ts";
 import { JOB_SCHEMA, type Job, type QueueState } from "./schema.ts";
 
@@ -366,7 +366,8 @@ export function replay(logs: Logs, options: ReplayOptions = {}): ReplayReport {
         class: logged.class,
         worktree: logged.worktree,
         ...(logged.estimate === undefined ? {} : { estimate: logged.estimate }),
-        max: 0,
+        // Logs omit limits. Assume the default so short heavy jobs can still borrow.
+        max: logged.lane === "light" ? 300 : HEAVY_DEFAULT_SECONDS,
         remote: logged.remote,
         state: "queued",
         submittedAt: arrival * 1000,

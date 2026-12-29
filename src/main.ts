@@ -12,7 +12,7 @@ import {
   type Renderer,
 } from "readerly";
 import { duration, limitText, notFound, refusal } from "./local.ts";
-import { cancelJob, canOffload, follow, laneFor, listJobs, submitJob, worktreeOf } from "./jobs.ts";
+import { cancelJob, canOffload, follow, listJobs, submitJob, worktreeOf } from "./jobs.ts";
 import { defaultLogFiles, readLogs } from "./log.ts";
 import { REPLAY_SCHEMA, replay, replayText } from "./replay.ts";
 import { decideNight, listNight, runNight, showNight } from "./night.ts";
@@ -156,12 +156,7 @@ export async function main(argv: readonly string[]): Promise<number> {
       out.fail(new FailureError(failure("runtime", refused)));
       return 64;
     }
-    const lane = laneFor(values.light ? "light" : "heavy");
-    if (values.light && lane === "heavy")
-      // On stderr now, for the same reason as the stdin line below.
-      process.stderr.write(
-        `fleetjobs: FLEETJOBS_MAX=${process.env.FLEETJOBS_MAX} lets this job run for more than 20 minutes, so it waits in the heavy lane: the light lane is for quick commands.\n`,
-      );
+    const lane = values.light ? "light" : "heavy";
     const cwd = process.cwd();
     const missing =
       name === "run" || name === "submit" ? notFound(cmd, cwd, process.env) : undefined;
@@ -184,7 +179,7 @@ export async function main(argv: readonly string[]): Promise<number> {
         return await run(out, cmd, lane);
       case "submit": {
         if (cmd.length === 0) throw usageError("fleetjobs submit needs a command.");
-        const { job } = await submitJob(cmd, { lane });
+        const { job } = await submitCommand(cmd, lane, false);
         process.stdout.write(`${job.id}\n`);
         return 0;
       }
@@ -270,8 +265,17 @@ const output = {
   stderr: (chunk: Uint8Array) => process.stderr.write(chunk),
 };
 
+async function submitCommand(cmd: string[], lane: Job["lane"], blocking: boolean) {
+  const result = await submitJob(cmd, { lane, blocking });
+  if (!result.followed && lane === "light" && result.job.lane === "heavy")
+    process.stderr.write(
+      `fleetjobs: FLEETJOBS_MAX=${process.env.FLEETJOBS_MAX} lets this job run for more than 20 minutes, so it waits in the heavy lane: the light lane is for quick commands.\n`,
+    );
+  return result;
+}
+
 async function run(out: Out, cmd: string[], lane: Job["lane"]): Promise<number> {
-  const { job, followed } = await submitJob(cmd, { lane, blocking: true });
+  const { job, followed } = await submitCommand(cmd, lane, true);
   if (followed)
     out.info(
       `The same command already runs or waits here as job ${job.id}; following its output instead of running it twice. Files changed after it started are not in its result.`,

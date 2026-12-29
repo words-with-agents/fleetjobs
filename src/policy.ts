@@ -8,6 +8,16 @@ export const SLOTS = {
   lightExtra: "light-2",
 } as const;
 
+export const HEAVY_DEFAULT_SECONDS = 1200;
+
+export function fitsLightLimit(max: number): boolean {
+  return max > 0 && max <= HEAVY_DEFAULT_SECONDS;
+}
+
+function canBorrow(job: Job): boolean {
+  return job.class === "short" && fitsLightLimit(job.max);
+}
+
 /** Usage halves every 30 minutes, so a session that used little goes first. */
 export const HALF_LIFE = 1800;
 /** The seconds a remote failure being confirmed starts ahead of the other jobs. */
@@ -397,11 +407,11 @@ function earliestHeavy(
   const lists = [local, remote, borrow];
   const freeHeavy = local.filter((p) => p.freeAt <= state.now).length;
   const lendFirst =
-    borrow.length > 0 && waiters.length > freeHeavy && waiters.some((job) => job.class !== "short");
+    borrow.length > 0 && waiters.length > freeHeavy && waiters.some((job) => !canBorrow(job));
   function choices(job: Job): Place[] {
     const here = short === undefined ? local : [];
     const away = job.remote === "never" ? [] : remote;
-    if (short === undefined && job.class === "short" && borrow.length > 0)
+    if (short === undefined && canBorrow(job) && borrow.length > 0)
       return lendFirst ? [...borrow, ...here, ...away] : [...here, ...away, ...borrow];
     return away.length === 0 ? here : [...here, ...away];
   }
@@ -433,13 +443,13 @@ function earliestHeavy(
       if (borrow.length > 0) {
         const pick =
           waiters.length <= 1
-            ? waiters.filter((j) => j.class === "short" && !started?.has(j.id))
+            ? waiters.filter((j) => canBorrow(j) && !started?.has(j.id))
             : selectTopByScore(
                 waiters,
                 1,
                 state,
                 runningHeavy!,
-                (j) => j.class === "short" && !started?.has(j.id),
+                (j) => canBorrow(j) && !started?.has(j.id),
               );
         for (const job of pick) {
           const decision = place(job, choices(job), lists, state.now);

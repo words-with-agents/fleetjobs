@@ -7,6 +7,7 @@ import { dirname, extname, join, resolve, sep } from "node:path";
 import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { callerEnv, eligibility, readRemoteConfig } from "./remote.ts";
+import { fitsLightLimit, HEAVY_DEFAULT_SECONDS } from "./policy.ts";
 import { JOB_SCHEMA, type Job, type Sinks } from "./schema.ts";
 import {
   addWaiter,
@@ -49,20 +50,6 @@ const RECENT_SECONDS = 600;
 const here = fileURLToPath(import.meta.url);
 const supervisor = join(dirname(here), `supervisor${extname(here)}`);
 
-/** The heavy lane's default limit: a job allowed to run longer is not a quick one. */
-const LIGHT_MAX_SECONDS = 1200;
-
-/**
- * The lane a job waits in. The light lane has one slot most of the time, so a job that may hold
- * it for longer than a heavy job's default limit, or without a limit, waits in the heavy lane.
- */
-export function laneFor(lane: Job["lane"], env: NodeJS.ProcessEnv = process.env): Job["lane"] {
-  if (lane === "heavy" || env.FLEETJOBS_MAX === undefined) return lane;
-  const max = Number(env.FLEETJOBS_MAX);
-  // Zero, a negative number or a word means no limit.
-  return max > 0 && max <= LIGHT_MAX_SECONDS ? "light" : "heavy";
-}
-
 function placementOf(argv: string[], cwd: string, override?: Job["remote"]) {
   const env = process.env;
   const remote: Job["remote"] =
@@ -85,11 +72,14 @@ export async function submitJob(
   const input = options.cwd ?? process.cwd();
   // Let the filesystem follow symlinks before stepping up to a parent.
   const cwd = input.split(sep).includes("..") ? realpathSync.native(input) : resolve(input);
-  const lane = laneFor(options.lane ?? "heavy");
+  const requested = options.lane ?? "heavy";
+  const limit = process.env.FLEETJOBS_MAX;
+  const max =
+    limit === undefined ? (requested === "light" ? 300 : HEAVY_DEFAULT_SECONDS) : Number(limit);
+  const lane = requested === "light" && fitsLightLimit(max) ? "light" : "heavy";
   const key = jobKey(cwd, argv);
   const worktree = worktreeOf(cwd);
   const repo = repoOf(worktree);
-  const env = process.env;
   const spec: Omit<Job, "owner"> = {
     schema: JOB_SCHEMA,
     id: newId(),
@@ -99,8 +89,7 @@ export async function submitJob(
     class: "normal",
     worktree,
     ...(repo === undefined ? {} : { repo }),
-    max:
-      env.FLEETJOBS_MAX === undefined ? (lane === "light" ? 300 : 1200) : Number(env.FLEETJOBS_MAX),
+    max,
     ...(options.blocking === true ? { blocking: true } : {}),
     state: "queued",
     submittedAt: Date.now() / 1000,
