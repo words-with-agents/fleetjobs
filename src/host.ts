@@ -1,8 +1,9 @@
 // The host side of a remote job. The transport sends this file to the host with every call, so a
 // host needs only Node, and it imports only Node's own modules. Modes:
 //   probe <slots>                                         prints {"free":n,"busy":"..."}
-//   run <slots> <root> <rel> <lockHash> <install> <wrap> -- <argv...>
+//   run <slots> <root> <rel> <lockHash> <install> <wrap> <id> -- <argv...>
 //                                                         reads the job's variables from stdin
+//   result <root>                                         prints the last completed run's exit and id
 //   changed <root>                                        prints the files the last run changed
 //   evict                                                 deletes old mirrors, started by busy()
 // The mirror of a checkout at <root> is ~/overflow/mirror<root>. Exit codes 200-205 mean the job
@@ -20,6 +21,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  renameSync,
   rmdirSync,
   rmSync,
   statfsSync,
@@ -497,7 +499,7 @@ function* installs(a: RunArgs, mirror: string): Generator<ReturnType<typeof comm
   yield command(a, mirror, ".", ["pnpm", "--store-dir", store, "-r", "rebuild", "--pending"]);
 }
 
-async function run(a: RunArgs): Promise<number> {
+async function run(a: RunArgs): Promise<number | undefined> {
   const mirror = join(base, `mirror${a.root}`);
   if (!existsSync(mirror)) exit(202, `no mirror at ${mirror}`);
   touch(join(mirror, USED));
@@ -624,7 +626,9 @@ async function run(a: RunArgs): Promise<number> {
   child.stdout.on("data", keep).pipe(process.stdout);
   child.stderr.on("data", keep).pipe(process.stderr);
   // The caller keeps stdin open while it waits; end of input means it went away or gave up.
+  let interrupted = false;
   const stop = (): void => {
+    interrupted = true;
     signalGroup(child.pid!, "SIGTERM");
     setTimeout(() => signalGroup(child.pid!, "SIGKILL"), KILL_AFTER_MS).unref();
   };
@@ -638,6 +642,7 @@ async function run(a: RunArgs): Promise<number> {
   });
   // The caller keeps stdin open until we exit. Let the output pipes drain before then.
   process.stdin.off("end", stop).destroy();
+  if (interrupted) return undefined;
 
   writeFileSync(join(mirror, ".fleetjobs-changed"), changedSince(mirror, before, started));
   if (code !== 0 && (existsSync(toolFailed) || ENVIRONMENT_ERROR.test(tail.slice(-TAIL_LENGTH)))) {
@@ -787,7 +792,7 @@ if (mode === "probe") {
 } else if (mode === "evict") {
   evict();
 } else if (mode === "run") {
-  const [slots, root, rel, lockHash, install, wrap, dashes, ...argv] = args;
+  const [slots, root, rel, lockHash, install, wrap, id, dashes, ...argv] = args;
   if (dashes !== "--" || argv.length === 0) exit(2, `bad run arguments: ${args.join(" ")}`);
   const line: unknown = JSON.parse(await firstLine());
   const env = Object.fromEntries(
@@ -795,7 +800,7 @@ if (mode === "probe") {
       (pair): pair is [string, string] => typeof pair[1] === "string",
     ),
   );
-  process.exitCode = await run({
+  const code = await run({
     slots: Number(slots),
     root: root!,
     rel: rel!,
@@ -805,6 +810,21 @@ if (mode === "probe") {
     argv,
     env,
   });
+  if (code === undefined) exit(255, "connection lost during the job");
+  process.exitCode = code;
+  // Replace a link the job left in the mirror rather than writing through it.
+  const result = join(base, `mirror${root}`, ".fleetjobs-result");
+  const pending = `${result}.${process.pid}`;
+  try {
+    writeFileSync(pending, `${code} ${id}`, { flag: "wx" });
+    renameSync(pending, result);
+  } catch {
+    // A full disk must not change the command's exit code on a working connection.
+  }
+} else if (mode === "result") {
+  const result = join(base, `mirror${args[0]}`, ".fleetjobs-result");
+  if (lstatSync(result, { throwIfNoEntry: false })?.isFile())
+    process.stdout.write(read(result) ?? "");
 } else if (mode === "changed") {
   const mirror = join(base, `mirror${args[0]}`);
   const file = join(mirror, ".fleetjobs-changed");

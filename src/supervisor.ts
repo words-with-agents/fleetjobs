@@ -266,7 +266,7 @@ while (await takeSlot()) {
   attempts.push(result.attempt);
   ran = result.ran;
   timedOut = result.attempt.why === "timeout";
-  if (cancelled) break;
+  if (cancelled || timedOut) break;
   if (result.rerun === "not started") {
     await rest(storeDir(), host, `it did not start a job (exit ${result.exit})`, now());
     say(`it did not start on ${host.name}, so it goes back to its place in the queue here.`);

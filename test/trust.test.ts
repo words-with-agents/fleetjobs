@@ -204,6 +204,25 @@ describe("a job with a host", () => {
     expect((await readJob(id))?.attempts.map((a) => a.where)).toEqual(["h1", "local"]);
   }, 30_000);
 
+  it("keeps a host timeout final after a disagreement", async () => {
+    const argv = ["sh", "-c", "test -d .git || exec sleep 30"];
+    const key = trustKey(rootCommit(), argv);
+    await writeFile(
+      join(dir, "store", "trust.json"),
+      JSON.stringify({ [key]: { ...clean, disagreements: 1 } }),
+    );
+    const previous = process.env.FLEETJOBS_MAX;
+    process.env.FLEETJOBS_MAX = "1";
+    try {
+      const id = await submit(argv, { cwd: repo(), remote: "any" });
+      expect(await wait(id)).toBe(124);
+      expect((await readJob(id))?.attempts).toMatchObject([{ where: "h1", why: "timeout" }]);
+    } finally {
+      if (previous === undefined) delete process.env.FLEETJOBS_MAX;
+      else process.env.FLEETJOBS_MAX = previous;
+    }
+  }, 30_000);
+
   it("runs a plain failure once, and a confirmed disagreement keeps the next run here", async () => {
     const plain = await submit(["sh", "-c", "exit 5"], { cwd: repo(), remote: "any" });
     expect(await wait(plain)).toBe(5);

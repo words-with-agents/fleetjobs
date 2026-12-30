@@ -502,6 +502,7 @@ exit 24
           "",
           "",
           "none",
+          "test-run",
           "--",
           "sh",
           "-c",
@@ -667,6 +668,61 @@ exit 24
     expect(result.ran).toBe(0.1);
   });
 
+  it("recovers only this run when ssh disconnects after the job finishes", async () => {
+    const hook = join(dir, "disconnect.mjs");
+    await writeFile(
+      hook,
+      `if (process.argv[2] === "run") {
+        if (process.env.CUT_BEFORE) process.exit(255);
+        process.on("beforeExit", () => { process.exitCode = 255 });
+      }`,
+    );
+    vi.stubEnv("NODE_OPTIONS", `--import=${hook}`);
+    try {
+      const argv = ["sh", "-c", "echo once >> count; ln -s count .fleetjobs-result; echo done"];
+      const result = await runOn(argv);
+      expect(result.exit).toBe(0);
+      expect(result.rerun).toBeUndefined();
+      expect(result.stdout).toBe("done\n");
+      expect(await readFile(join(repo(), "count"), "utf8")).toBe("once\n");
+      const failed = await runOn(["sh", "-c", "exit 3"]);
+      expect(failed.exit).toBe(3);
+      expect(failed.rerun).toBeUndefined();
+      vi.stubEnv("CUT_BEFORE", "1");
+      expect(await runOn(argv)).toMatchObject({ exit: 255, rerun: "not started" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("does not recover partial output when the connection drops during the job", async () => {
+    const hook = join(dir, "interrupt.mjs");
+    await writeFile(
+      hook,
+      `if (process.argv[2] === "run") {
+        process.stdout.once("pipe", source => {
+          source.once("data", () => process.stdin.emit("end"));
+        });
+        process.on("beforeExit", () => { process.exitCode = 255 });
+      }`,
+    );
+    vi.stubEnv("NODE_OPTIONS", `--import=${hook}`);
+    try {
+      const result = await runOn(["sh", "-c", "echo partial > count; echo ready; exec sleep 5"]);
+      expect(existsSync(join(hosts(), "h1", "overflow", `mirror${repo()}`, "count"))).toBe(true);
+      expect(result).toMatchObject({ exit: 255, rerun: "not started" });
+      expect(existsSync(join(repo(), "count"))).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps the command exit when the host cannot save the result", async () => {
+    const result = await runOn(["sh", "-c", "mkdir .fleetjobs-result && exit 7"]);
+    expect(result.exit).toBe(7);
+    expect(result.rerun).toBeUndefined();
+  });
+
   it("returns a failing job's exit code", async () => {
     const result = await runOn(["sh", "-c", "echo broken >&2; exit 3"]);
     expect(result.exit).toBe(3);
@@ -687,6 +743,7 @@ exit 24
         "",
         "",
         "none",
+        "test-run",
         "--",
         "sh",
         "-c",
@@ -967,6 +1024,7 @@ exit 24
         "hash",
         "pnpm install",
         "bwrap",
+        "test-run",
         "--",
         "true",
       ],
@@ -1061,6 +1119,23 @@ fi
     expect(result).toMatchObject({ exit: 130, attempt: { why: "cancelled" } });
     expect(result.rerun).toBeUndefined();
     expect(result.ran).toBeUndefined();
+  });
+
+  it("does not requeue a job when stopping it at the time limit closes ssh", async () => {
+    const result = await runOn(
+      ["sleep", "30"],
+      { max: 1 },
+      {
+        ...localTransport(hosts()),
+        sync: async () => {},
+        run: async (_host, _mirror, _argv, _out, signal) => {
+          await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
+          return { started: false, exit: 255 };
+        },
+      },
+    );
+    expect(result.exit).toBe(124);
+    expect(result.rerun).toBeUndefined();
   });
 
   it("stops the job at its time limit", async () => {
