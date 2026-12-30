@@ -674,10 +674,16 @@ export function runRemote(run: {
     const ran = (Date.now() - ranAt) / 1000;
     await onRun?.(undefined);
     if (stopped) return { ...cancelled(), ran };
+    if (timedOut) {
+      say(
+        `stopped after ${job.max}s because FLEETJOBS_MAX is ${job.max}s. If it needs longer, rerun with a higher FLEETJOBS_MAX; if it hung, find out why.`,
+      );
+      return { exit: TIMEOUT_EXIT, attempt: attempt(TIMEOUT_EXIT, "timeout"), ran };
+    }
     const rerun = rerunFor(result.started, result.exit);
     if (rerun !== undefined)
       return { exit: result.exit, attempt: attempt(result.exit, rerun), rerun, ran };
-    const missing = result.exit === 0 || timedOut ? undefined : withheld(mirror, tail);
+    const missing = result.exit === 0 ? undefined : withheld(mirror, tail);
     if (missing !== undefined) {
       say(
         `the job did not find ${missing} on ${h.name}: this checkout has it, but git-ignored files and caches are not copied to a host; running it locally instead`,
@@ -688,12 +694,6 @@ export function runRemote(run: {
         rerun: "environment",
         ran,
       };
-    }
-    if (timedOut) {
-      say(
-        `stopped after ${job.max}s because FLEETJOBS_MAX is ${job.max}s. If it needs longer, rerun with a higher FLEETJOBS_MAX; if it hung, find out why.`,
-      );
-      return { exit: TIMEOUT_EXIT, attempt: attempt(TIMEOUT_EXIT, "timeout"), ran };
     }
     const copyBack = (retry: boolean): ReturnType<Transport["fetch"]> =>
       transport

@@ -1113,6 +1113,23 @@ fi
     expect(result.ran).toBeUndefined();
   });
 
+  it("does not requeue a job when stopping it at the time limit closes ssh", async () => {
+    const result = await runOn(
+      ["sleep", "30"],
+      { max: 1 },
+      {
+        ...localTransport(hosts()),
+        sync: async () => {},
+        run: async (_host, _mirror, _argv, _out, signal) => {
+          await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
+          return { started: false, exit: 255 };
+        },
+      },
+    );
+    expect(result.exit).toBe(124);
+    expect(result.rerun).toBeUndefined();
+  });
+
   it("stops the job at its time limit", async () => {
     const result = await runOn(["sleep", "30"], { max: 1 });
     expect(result.exit).toBe(124);
