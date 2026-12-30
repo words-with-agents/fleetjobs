@@ -668,10 +668,19 @@ export function runRemote(run: {
         if (tail.length > 2 * TAIL_LENGTH) tail = tail.slice(-TAIL_LENGTH);
         return sink(chunk);
       };
-    const sinks = { stdout: keep(out.stdout), stderr: keep(out.stderr) };
+    // A result lookup has its own timeout after ssh closes.
+    let closedAt: number | undefined;
+    const sinks = {
+      stdout: keep(out.stdout),
+      stderr: keep(out.stderr),
+      onClose() {
+        closedAt = Date.now();
+        clearTimeout(limit);
+      },
+    };
     const result = await transport.run(h, mirror, job.argv, sinks, controller.signal, job.env);
     clearTimeout(limit);
-    const ran = (Date.now() - ranAt) / 1000;
+    const ran = ((closedAt ?? Date.now()) - ranAt) / 1000;
     await onRun?.(undefined);
     if (stopped) return { ...cancelled(), ran };
     if (timedOut) {

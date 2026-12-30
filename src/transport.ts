@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { lstat, mkdir, open, readlink, writeFile } from "node:fs/promises";
 import { dirname, extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Host, Transport } from "./schema.ts";
+import type { Host, Sinks, Transport } from "./schema.ts";
 
 /** Exit codes host.ts uses when the job did not start; ssh uses 255 when it can't connect. */
 const NOT_STARTED = new Set([200, 201, 202, 203, 204, 205, 255]);
@@ -201,7 +201,7 @@ function scriptTransport(reach: Reach): Transport {
       }
     },
 
-    async run(h, m, argv, out, signal, env) {
+    async run(h, m, argv, out: Sinks & { onClose?: () => void }, signal, env) {
       const id = randomUUID();
       const rel = relative(m.root, m.cwd) || ".";
       const child = reach.start(h, [
@@ -232,6 +232,7 @@ function scriptTransport(reach: Reach): Transport {
         child.on("close", (status, sig) => resolve(status ?? (sig === "SIGKILL" ? 137 : 143))),
       );
       signal.removeEventListener("abort", stop);
+      out.onClose?.();
       // ssh also exits 255 when the connection drops after the job finished. A reused
       // mirror can still hold the previous job's result if this one never started.
       if (code === 255 && !signal.aborted) {
