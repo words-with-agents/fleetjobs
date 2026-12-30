@@ -628,7 +628,13 @@ exit 24
     expect(result.stdout).toBe(`cloudflare ${join(hosts(), "h1")}\n`);
   });
 
-  it("times the command alone, so copy in and copy back stay out of its share of the limit", async () => {
+  it("times the command alone, so copy in and copy back stay out of its share of the limit", async ({
+    onTestFinished,
+  }) => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     let active = false;
     const result = await runOn(
       ["sh", "-c", "true"],
@@ -637,26 +643,28 @@ exit 24
         ...localTransport(hosts()),
         sync: async () => {
           expect(active).toBe(false);
-          await sleep(700);
+          await vi.advanceTimersByTimeAsync(1100);
         },
-        run: async () => {
+        run: async (_host, _mirror, _argv, _out, signal) => {
+          expect(signal.aborted).toBe(false);
           expect(active).toBe(true);
+          await vi.advanceTimersByTimeAsync(100);
           return { started: true, exit: 0 };
         },
         fetch: async () => {
           expect(active).toBe(false);
-          await sleep(700);
+          await vi.advanceTimersByTimeAsync(1100);
           return { ok: true, files: 0 };
         },
       },
       async (startedAt) => {
-        if (startedAt === undefined) await sleep(10);
+        if (startedAt === undefined) await vi.advanceTimersByTimeAsync(10);
         active = startedAt !== undefined;
       },
     );
     expect(result.exit).toBe(0);
-    expect(result.attempt.seconds).toBeGreaterThan(1.3);
-    expect(result.ran).toBeLessThan(0.5);
+    expect(result.attempt.seconds).toBe(2.31);
+    expect(result.ran).toBe(0.1);
   });
 
   it("returns a failing job's exit code", async () => {
