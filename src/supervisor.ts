@@ -228,7 +228,6 @@ while (await takeSlot()) {
     logCursor = undefined;
     const local = runLocal(job, machine, say, commandTiming);
     run = local;
-    if (cancelled) local.stop();
     const result = await local.done;
     exit = result.exit;
     attempts.push(...result.attempts);
@@ -262,7 +261,6 @@ while (await takeSlot()) {
     onRun: commandTiming,
   });
   run = far;
-  if (cancelled) far.stop();
   const result = await far.done;
   exit = result.exit;
   attempts.push(result.attempt);
@@ -308,7 +306,7 @@ async function takeSlot(): Promise<boolean> {
     );
     job = { ...job, state: "running", startedAt: now(), where: "local" };
     await writeJob(job);
-    return true;
+    return !cancelled;
   }
   // Each job removes its key when it finishes. A burst of submissions also changes keys.
   const keys = watchDir(join(storeDir(), "keys"), 100);
@@ -375,6 +373,8 @@ async function queueUp(keys: DirWatch): Promise<boolean> {
       };
       // The config is read on every tick, so a change of slot counts applies to the next one.
       const slots = await readLocalConfig(machine.configFile, warn);
+      // A cancellation can arrive while we wait for the lock or read the queue.
+      if (cancelled) return "cancelled";
       const decisions = scheduleWithBorrow(
         state,
         admit("heavy", SLOTS.light, running, local, slots),
@@ -424,6 +424,8 @@ async function queueUp(keys: DirWatch): Promise<boolean> {
       await writeJob(job);
       return undefined;
     });
+    // Publishing the slot and releasing the lock both yield before the command starts.
+    if (cancelled) return false;
     if (reason === undefined) return true;
     if (job.lane === "light" && !waited && attempts.length === 0 && requested !== "never") {
       await prepareHost(requested);

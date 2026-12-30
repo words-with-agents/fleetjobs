@@ -34,6 +34,7 @@ import {
 } from "../src/local.ts";
 import { addNight, decideNight, listNight, runNight, showNight } from "../src/night.ts";
 import type { Job } from "../src/schema.ts";
+import { jobDir, withLock } from "../src/store.ts";
 
 const GB = 1024 * 1024;
 let dir: string;
@@ -985,6 +986,30 @@ describe("the detached supervisor", () => {
     expect((await status()).find((j) => j.id === id)?.state).toBe("queued");
     await config({ heavy: 2 });
     expect(await wait(id)).toBe(6);
+  }, 15_000);
+
+  it("does not start a job cancelled while waiting for the queue lock", async () => {
+    await config({ heavy: 0, idle: 0 });
+    const id = await submit(["sh", "-c", "echo ran > marker"], { cwd: dir, remote: "never" });
+    const [queued] = await status();
+    const pid = queued!.owner.pid;
+    await withLock(async () => {
+      await vi.waitFor(async () => {
+        const files = await readdir(join(dir, "store"));
+        expect(files.some((name) => name.startsWith(`queue.lock.${pid}.`))).toBe(true);
+      }, 5000);
+      // TERM acknowledges cancellation on stderr, so we can release the slot without a timing race.
+      process.kill(pid, "SIGTERM");
+      await vi.waitFor(async () => {
+        expect(await readFile(join(jobDir(id), "stderr"), "utf8")).toContain("TERM");
+      }, 5000);
+      await config({ heavy: 1, idle: 0 });
+    });
+    expect(await wait(id)).toBe(130);
+    const [done] = await status();
+    expect(done?.attempts).toEqual([]);
+    expect(done?.startedAt).toBeUndefined();
+    expect(await readdir(dir)).not.toContain("marker");
   }, 15_000);
 
   it("records the git folder a linked worktree shares with its repository", async () => {
