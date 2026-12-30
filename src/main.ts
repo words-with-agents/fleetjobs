@@ -171,10 +171,10 @@ export async function main(argv: readonly string[]): Promise<number> {
       );
     switch (name) {
       case undefined:
-        if (out.profile.format === "json" || out.profile.format === "jsonl")
-          throw usageError("fleetjobs needs a command.");
-        process.stdout.write(usage);
-        return 2;
+        throw usageError(
+          "fleetjobs needs a command to run.",
+          "Put it after the name, such as `npx fleetjobs echo hello`, or run `npx fleetjobs --help`.",
+        );
       case "run":
         return await run(out, cmd, lane);
       case "submit": {

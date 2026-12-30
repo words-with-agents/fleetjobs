@@ -307,7 +307,7 @@ describe("structured JSON failure output", () => {
     });
   });
 
-  it("emits a structured JSON error for bare --json while preserving text usage", async () => {
+  it("asks for a command, with one that runs anywhere, when it gets none", async () => {
     const jsonRes = await captureMain(["--json"]);
     expect(jsonRes.code).toBe(2);
     expect(jsonRes.stdout).toBe("");
@@ -315,15 +315,16 @@ describe("structured JSON failure output", () => {
       schema: "fleetjobs/result@1",
       status: "failed",
       error: {
-        message: "fleetjobs needs a command.",
-        fix: expect.stringContaining("--help"),
+        message: "fleetjobs needs a command to run.",
+        fix: expect.stringContaining("`npx fleetjobs echo hello`"),
       },
     });
 
     const textRes = await captureMain(["--format", "text"]);
     expect(textRes.code).toBe(2);
-    expect(textRes.stdout).toContain("Usage:");
-    expect(textRes.stderr).toBe("");
+    expect(textRes.stdout).toBe("");
+    expect(textRes.stderr).toContain("fleetjobs needs a command to run.");
+    expect(textRes.stderr).toContain("`npx fleetjobs echo hello`");
   });
 
   it("preserves human text failure output for refused and missing commands", async () => {
