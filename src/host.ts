@@ -499,7 +499,7 @@ function* installs(a: RunArgs, mirror: string): Generator<ReturnType<typeof comm
   yield command(a, mirror, ".", ["pnpm", "--store-dir", store, "-r", "rebuild", "--pending"]);
 }
 
-async function run(a: RunArgs): Promise<number> {
+async function run(a: RunArgs): Promise<number | undefined> {
   const mirror = join(base, `mirror${a.root}`);
   if (!existsSync(mirror)) exit(202, `no mirror at ${mirror}`);
   touch(join(mirror, USED));
@@ -626,7 +626,9 @@ async function run(a: RunArgs): Promise<number> {
   child.stdout.on("data", keep).pipe(process.stdout);
   child.stderr.on("data", keep).pipe(process.stderr);
   // The caller keeps stdin open while it waits; end of input means it went away or gave up.
+  let interrupted = false;
   const stop = (): void => {
+    interrupted = true;
     signalGroup(child.pid!, "SIGTERM");
     setTimeout(() => signalGroup(child.pid!, "SIGKILL"), KILL_AFTER_MS).unref();
   };
@@ -640,6 +642,7 @@ async function run(a: RunArgs): Promise<number> {
   });
   // The caller keeps stdin open until we exit. Let the output pipes drain before then.
   process.stdin.off("end", stop).destroy();
+  if (interrupted) return undefined;
 
   writeFileSync(join(mirror, ".fleetjobs-changed"), changedSince(mirror, before, started));
   if (code !== 0 && (existsSync(toolFailed) || ENVIRONMENT_ERROR.test(tail.slice(-TAIL_LENGTH)))) {
@@ -807,6 +810,7 @@ if (mode === "probe") {
     argv,
     env,
   });
+  if (code === undefined) exit(255, "connection lost during the job");
   process.exitCode = code;
   // Replace a link the job left in the mirror rather than writing through it.
   const result = join(base, `mirror${root}`, ".fleetjobs-result");

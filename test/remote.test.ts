@@ -687,6 +687,28 @@ exit 24
     }
   });
 
+  it("does not recover partial output when the connection drops during the job", async () => {
+    const hook = join(dir, "interrupt.mjs");
+    await writeFile(
+      hook,
+      `if (process.argv[2] === "run") {
+        process.stdout.once("pipe", source => {
+          source.once("data", () => process.stdin.emit("end"));
+        });
+        process.on("beforeExit", () => { process.exitCode = 255 });
+      }`,
+    );
+    vi.stubEnv("NODE_OPTIONS", `--import=${hook}`);
+    try {
+      const result = await runOn(["sh", "-c", "echo partial > count; echo ready; exec sleep 5"]);
+      expect(existsSync(join(hosts(), "h1", "overflow", `mirror${repo()}`, "count"))).toBe(true);
+      expect(result).toMatchObject({ exit: 255, rerun: "not started" });
+      expect(existsSync(join(repo(), "count"))).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("keeps the command exit when the host cannot save the result", async () => {
     const result = await runOn(["sh", "-c", "mkdir .fleetjobs-result && exit 7"]);
     expect(result.exit).toBe(7);
