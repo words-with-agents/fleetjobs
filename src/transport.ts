@@ -2,7 +2,7 @@
 // on this machine with `<dir>/<host name>` as the host's home, for tests. Both run src/host.ts
 // on the host side, so a test exercises the same slots, install and copy-back code as a host.
 import { spawn, type ChildProcess } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { lstat, mkdir, open, readlink, writeFile } from "node:fs/promises";
 import { dirname, extname, join, relative } from "node:path";
@@ -202,6 +202,7 @@ function scriptTransport(reach: Reach): Transport {
     },
 
     async run(h, m, argv, out, signal, env) {
+      const id = randomUUID();
       const rel = relative(m.root, m.cwd) || ".";
       const child = reach.start(h, [
         "run",
@@ -212,6 +213,7 @@ function scriptTransport(reach: Reach): Transport {
         // Install commands are plain words, so spaces join them.
         (m.install ?? []).join(" "),
         reach.wrap ? "bwrap" : "none",
+        id,
         "--",
         ...argv,
       ]);
@@ -230,6 +232,13 @@ function scriptTransport(reach: Reach): Transport {
         child.on("close", (status, sig) => resolve(status ?? (sig === "SIGKILL" ? 137 : 143))),
       );
       signal.removeEventListener("abort", stop);
+      // ssh also exits 255 when the connection drops after the job finished. A reused
+      // mirror can still hold the previous job's result if this one never started.
+      if (code === 255 && !signal.aborted) {
+        const result = await call(h, ["result", m.root], PROBE_TIMEOUT_MS).catch(() => "");
+        const [status, run] = result.split(" ");
+        if (run === id && /^\d+$/.test(status!)) return { started: true, exit: Number(status) };
+      }
       return { started: !NOT_STARTED.has(code), exit: code };
     },
 
