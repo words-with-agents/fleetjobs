@@ -8,6 +8,8 @@
 //   evict                                                 deletes old mirrors, started by busy()
 // The mirror of a checkout at <root> is ~/overflow/mirror<root>. Exit codes 200-205 mean the job
 // did not start; 206 means it failed for something the mirror or this host lacks, not for the code.
+// `run` ends its stderr with `\0<id> <exit>\n`. Without that line the caller has no result, so whatever
+// breaks here before it, such as a full disk, never passes for the job's own failure.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -29,7 +31,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { availableParallelism, homedir, hostname } from "node:os";
+import { availableParallelism, constants, homedir, hostname } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -187,12 +189,12 @@ function listMirrors(): { path: string; used: number }[] {
 /** Only walk inside a candidate before deletion: it may contain another checkout's marker. */
 function latestMirrorUse(path: string): number {
   let latest = 0;
-  const dirs = [path];
+  const dirs: Buffer[] = [Buffer.from(path)];
   for (let dir = dirs.pop(); dir !== undefined; dir = dirs.pop()) {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const child = join(dir, entry.name);
+    for (const entry of readdirSync(dir, { withFileTypes: true, encoding: "buffer" })) {
+      const child = Buffer.concat([dir, Buffer.from(sep), entry.name]);
       if (entry.isDirectory()) dirs.push(child);
-      else if (entry.name === USED && dir !== path && entry.isFile())
+      else if (entry.name.toString() === USED && entry.isFile())
         latest = Math.max(latest, statSync(child, { throwIfNoEntry: false })?.mtimeMs ?? 0);
     }
   }
@@ -461,12 +463,14 @@ function command(
 }
 
 // With separate workspace lockfiles each project records its own pending scripts.
-function hasProjectModules(dir: string): boolean {
-  return readdirSync(dir, { withFileTypes: true }).some((entry) => {
-    if (!entry.isDirectory() || [".git", ".pnpm-store", "node_modules"].includes(entry.name))
+function hasProjectModules(dir: Buffer): boolean {
+  return readdirSync(dir, { withFileTypes: true, encoding: "buffer" }).some((entry) => {
+    const name = entry.name.toString();
+    if (!entry.isDirectory() || [".git", ".pnpm-store", "node_modules"].includes(name))
       return false;
-    const project = join(dir, entry.name);
-    return existsSync(join(project, "node_modules", ".modules.yaml")) || hasProjectModules(project);
+    const project = Buffer.concat([dir, Buffer.from(sep), entry.name]);
+    const metadata = Buffer.concat([project, Buffer.from("/node_modules/.modules.yaml")]);
+    return existsSync(metadata) || hasProjectModules(project);
   });
 }
 
@@ -507,7 +511,7 @@ function* installs(a: RunArgs, mirror: string): Generator<ReturnType<typeof comm
         "pendingBuilds" in data &&
         Array.isArray(data.pendingBuilds) &&
         data.pendingBuilds.length === 0 &&
-        !(existsSync(join(mirror, "pnpm-workspace.yaml")) && hasProjectModules(mirror))
+        !(existsSync(join(mirror, "pnpm-workspace.yaml")) && hasProjectModules(Buffer.from(mirror)))
       )
         return;
     } catch {
@@ -661,18 +665,29 @@ async function run(a: RunArgs): Promise<number | undefined> {
     }, 2_000).unref();
   });
   const code = await new Promise<number>((resolve) => {
-    child.on("error", (error) => {
-      process.stderr.write(`fleetjobs: ${a.argv[0]}: ${error.message}\n`);
-      resolve(127);
-    });
-    child.on("close", (status, signal) => resolve(status ?? 128 + (signal === "SIGKILL" ? 9 : 15)));
+    child.on("error", (error) => exit(204, `cannot start a job on ${name}: ${error.message}`));
+    child.on("close", (status, signal) => resolve(status ?? 128 + constants.signals[signal!]));
   });
   // The caller keeps stdin open until we exit. Let the output pipes drain before then.
   process.stdin.off("end", stop).destroy();
   if (interrupted) return undefined;
 
-  writeFileSync(join(mirror, ".fleetjobs-changed"), changedSince(mirror, before, started));
-  if (code !== 0 && (existsSync(toolFailed) || ENVIRONMENT_ERROR.test(tail.slice(-TAIL_LENGTH)))) {
+  const list = join(mirror, ".fleetjobs-changed");
+  try {
+    if (code === 137) rmSync(list, { force: true });
+    writeFileSync(list, changedSince(mirror, before, started));
+  } catch (error) {
+    if (code !== 137) throw error;
+    process.stderr.write(
+      `fleetjobs: could not list outputs after the job was killed: ${String(error)}\n`,
+    );
+    return code;
+  }
+  if (
+    code !== 0 &&
+    code !== 137 &&
+    (existsSync(toolFailed) || ENVIRONMENT_ERROR.test(tail.slice(-TAIL_LENGTH)))
+  ) {
     process.stderr.write(
       `fleetjobs: the job needs git metadata, docker, local /tmp files, a browser, dependencies newer than its lockfile or a program that ${name} lacks; running it locally instead\n`,
     );
@@ -753,6 +768,7 @@ interface Outputs {
   entries: Map<string, string>;
   /** The node_modules folders an install made, which are not output. */
   installed: Set<string>;
+  undecodable: Map<string, string>;
 }
 
 // A warm mirror can already hold the same bytes and mtime after a local clean.
@@ -764,6 +780,15 @@ function fingerprint(stat: import("node:fs").BigIntStats): string {
 function outputs(mirror: string, since: bigint, before?: Outputs): Outputs {
   const entries = new Map<string, string>();
   const installed = new Set<string>();
+  const undecodable = new Map<string, string>();
+  const remember = (raw: Buffer): void => {
+    const stat = lstatSync(raw, { bigint: true, throwIfNoEntry: false });
+    if (!stat) return;
+    undecodable.set(raw.toString("hex"), fingerprint(stat));
+    if (stat.isDirectory())
+      for (const child of readdirSync(raw, { encoding: "buffer" }))
+        remember(Buffer.concat([raw, Buffer.from(sep), child]));
+  };
   const walk = (dir: string, rel: string, written: boolean): void => {
     // A cache can restore the server manifest and its dependencies with old timestamps.
     const manifest = lstatSync(join(dir, "package.json"), { bigint: true, throwIfNoEntry: false });
@@ -771,27 +796,32 @@ function outputs(mirror: string, since: bigint, before?: Outputs): Outputs {
       manifest !== undefined &&
       (!before ||
         before.entries.get(rel ? rel + "/package.json" : "package.json") === fingerprint(manifest));
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name === ".git") continue;
+    for (const entry of readdirSync(dir, { withFileTypes: true, encoding: "buffer" })) {
+      const name = entry.name.toString();
+      if (!entry.name.equals(Buffer.from(name))) {
+        // Compare raw names so an unchanged input is harmless but a new output fails copy-back.
+        remember(Buffer.concat([Buffer.from(dir + sep), entry.name]));
+        continue;
+      }
+      if (name === ".git") continue;
       // pnpm keeps its store at the root of the mount when it cannot link from the usual one.
-      if (rel === "" && entry.name === ".pnpm-store") continue;
-      const path = join(dir, entry.name);
-      const relPath = rel === "" ? entry.name : `${rel}/${entry.name}`;
-      if (entry.name === "node_modules" && installs) installed.add(relPath);
+      if (rel === "" && name === ".pnpm-store") continue;
+      const path = join(dir, name);
+      const relPath = rel === "" ? name : `${rel}/${name}`;
+      if (name === "node_modules" && installs) installed.add(relPath);
       // The job rewrote the package.json beside an install, so only what it wrote there is output.
       else if (entry.isDirectory())
         walk(path, relPath, written || before?.installed.has(relPath) === true);
-      else if (
-        (entry.isFile() || entry.isSymbolicLink()) &&
-        !entry.name.startsWith(".fleetjobs-")
-      ) {
-        const stat = lstatSync(path, { bigint: true });
+      else if ((entry.isFile() || entry.isSymbolicLink()) && !name.startsWith(".fleetjobs-")) {
+        // The job may have left a process that still removes files.
+        const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+        if (stat === undefined) continue;
         if (!written || stat.ctimeNs >= since) entries.set(relPath, fingerprint(stat));
       }
     }
   };
   walk(mirror, "", false);
-  return { entries, installed };
+  return { entries, installed, undecodable };
 }
 
 /**
@@ -801,7 +831,10 @@ function outputs(mirror: string, since: bigint, before?: Outputs): Outputs {
  */
 function changedSince(mirror: string, before: Outputs, since: bigint): string {
   const lines: string[] = [];
-  for (const [relPath, state] of outputs(mirror, since, before).entries) {
+  const after = outputs(mirror, since, before);
+  for (const [path, state] of after.undecodable)
+    if (before.undecodable.get(path) !== state) return INVALID_NAME;
+  for (const [relPath, state] of after.entries) {
     if (before.entries.get(relPath) === state) continue;
     const path = join(mirror, relPath);
     const content = lstatSync(path).isSymbolicLink() ? readlinkSync(path) : readFileSync(path);
@@ -809,6 +842,8 @@ function changedSince(mirror: string, before: Outputs, since: bigint): string {
   }
   return lines.map((line) => `${line}\0`).join("");
 }
+
+const INVALID_NAME = "an output filename is not UTF-8";
 
 // Last, so every declaration above is initialized when a mode runs.
 if (mode === "probe") {
@@ -839,6 +874,7 @@ if (mode === "probe") {
   });
   if (code === undefined) exit(255, "connection lost during the job");
   process.exitCode = code;
+  process.stderr.write(`\0${id} ${code}\n`);
   // Replace a link the job left in the mirror rather than writing through it.
   const result = join(base, `mirror${root}`, ".fleetjobs-result");
   const pending = `${result}.${process.pid}`;
@@ -856,7 +892,9 @@ if (mode === "probe") {
   const mirror = join(base, `mirror${args[0]}`);
   const file = join(mirror, ".fleetjobs-changed");
   // A process the job left running, such as a test server, removes its own files after the list was written.
-  const left = (existsSync(file) ? readFileSync(file, "utf8") : "")
+  const changes = existsSync(file) ? readFileSync(file, "utf8") : "";
+  if (changes === INVALID_NAME) exit(1, changes);
+  const left = changes
     .split("\0")
     .filter(
       (line) =>

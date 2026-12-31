@@ -162,4 +162,5 @@ Wait per day in seconds, logged / simulated:
 | `130` | Job cancelled, or its supervisor got `TERM` because the session that started it ended (stderr says `was stopped from outside`) | Run it again if stopped from outside |
 | `137` | Killed by `KILL`: OOM, external `KILL`, or ignored `TERM` 30 s after local timeout | Read stderr; check [night queue](/guide/night) only if `Queued for tonight` printed |
 | `141` | The reader of `fj`'s output closed the pipe early, as `head` does | Nothing: a job that was running keeps running |
-| `143` | Killed by another signal, or `fj` client got `TERM` while job kept running | Reattach with `fj wait <id>` if client stopped |
+| `128` + n | Command killed by signal n, such as `139` for a crash (`SEGV`) | Read stderr |
+| `143` | Killed by `TERM`, or `fj` client got `TERM` while job kept running | Reattach with `fj wait <id>` if client stopped |

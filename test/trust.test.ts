@@ -206,6 +206,18 @@ describe("a job with a host", () => {
     expect((await readJob(id))?.attempts.map((a) => a.where)).toEqual(["h1", "local"]);
   }, 30_000);
 
+  it("keeps a host kill final after a disagreement", async () => {
+    const argv = ["sh", "-c", "test -d .git || kill -KILL $$"];
+    const key = trustKey(rootCommit(), argv);
+    await writeFile(
+      join(dir, "store", "trust.json"),
+      JSON.stringify({ [key]: { ...clean, disagreements: 1 } }),
+    );
+    const id = await submit(argv, { cwd: repo(), remote: "any" });
+    expect(await wait(id)).toBe(137);
+    expect((await readJob(id))?.attempts.map((a) => a.where)).toEqual(["h1"]);
+  }, 30_000);
+
   it("keeps a host timeout final after a disagreement", async () => {
     const argv = ["sh", "-c", "test -d .git || exec sleep 30"];
     const key = trustKey(rootCommit(), argv);

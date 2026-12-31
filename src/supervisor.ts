@@ -268,11 +268,15 @@ while (await takeSlot()) {
   timedOut = result.attempt.why === "timeout";
   if (cancelled || timedOut) break;
   if (result.rerun === "not started") {
-    await rest(storeDir(), host, `it did not start a job (exit ${result.exit})`, now());
-    say(`it did not start on ${host.name}, so it goes back to its place in the queue here.`);
+    await rest(storeDir(), host, `it gave no result for a job (exit ${result.exit})`, now());
+    say(
+      `${host.name} gave no result for it (exit ${result.exit}), so it goes back to its place in the queue here.`,
+    );
     job = { ...requeued(job), remote: "never" };
   } else {
     const table = await recordRemote(trustId, result.exit).then(readTrust).catch(trustFailure);
+    // A job killed for memory on a host must not put this machine under the same pressure.
+    if (result.exit === 137) break;
     const again = rerunClass(table?.[trustId], {
       exit: result.exit,
       environment: result.rerun === "environment" || table === undefined,

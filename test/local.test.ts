@@ -555,6 +555,11 @@ describe("one systemd scope per job", () => {
     expect((await run(none, { argv: ["sh", "-c", "exit 5"] }).done).exit).toBe(5);
     expect(await logOf(none)).not.toContain("--unit=");
   });
+
+  it("returns the exit of a job that crashed", async () => {
+    const m = await fakeMachine(dir, {}, { FLEETJOBS_NO_SCOPE: "1" });
+    expect(await run(m, { argv: ["sh", "-c", "kill -SEGV $$"] }).done).toMatchObject({ exit: 139 });
+  });
 });
 
 describe("the time limit", () => {
