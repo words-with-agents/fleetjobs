@@ -1444,14 +1444,22 @@ describe("which jobs may leave", () => {
     ).toBeUndefined();
   });
 
+  it("accepts inline code longer than a filename", () => {
+    expect(why(job({ argv: ["node", "-e", "x".repeat(300)] }))).toBeUndefined();
+  });
+
   it("keeps a command that names a git-ignored file here", async () => {
     await mkdir(join(repo(), "out"));
     await mkdir(join(repo(), "dist"));
     await writeFile(join(repo(), "out", "b.test.ts"), "");
+    await writeFile(join(repo(), "out", "two words.test.ts"), "");
     await writeFile(join(repo(), "dist", "cli.js"), "");
     await writeFile(join(repo(), ".gitignore"), "out/\ndist/\n");
     expect(why(job({ argv: ["vitest", "run", "src/a.txt", "out/b.test.ts"] }))).toBe(
       "it names out/b.test.ts, which git ignores",
+    );
+    expect(why(job({ argv: ["vitest", "run", "src/a.txt", "out/two words.test.ts"] }))).toBe(
+      "it names out/two words.test.ts, which git ignores",
     );
     expect(why(job({ argv: ["vitest", "run", "src/a.txt", "out"] }))).toBeUndefined();
     // The copy takes dist along.

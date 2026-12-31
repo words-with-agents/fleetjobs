@@ -351,14 +351,19 @@ function lockHash(root: string): string {
  */
 function withheldFile(root: string, cwd: string, args: string[]): string | undefined {
   const files = args
-    .flatMap((arg) => arg.split(/\s+/))
+    // An argv entry can be a single path with spaces or a shell command.
+    .flatMap((arg) => (/\s/.test(arg) ? [arg, ...arg.split(/\s+/)] : [arg]))
     .map((word) => relative(root, resolve(cwd, word)))
-    .filter(
-      (path) =>
-        !path.startsWith("..") &&
-        !/(^|\/)(node_modules|dist|\.nuxt|\.vitehub)\//.test(path) &&
-        statSync(join(root, path), { throwIfNoEntry: false })?.isFile() === true,
-    );
+    .filter((path) => {
+      if (path.startsWith("..") || /(^|\/)(node_modules|dist|\.nuxt|\.vitehub)\//.test(path))
+        return false;
+      try {
+        return statSync(join(root, path), { throwIfNoEntry: false })?.isFile() === true;
+      } catch {
+        // An argument such as inline code can exceed the filesystem's name limit.
+        return false;
+      }
+    });
   if (files.length === 0) return undefined;
   return git(root, ["check-ignore", "--", ...files])?.split("\n")[0];
 }
