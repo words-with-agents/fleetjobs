@@ -188,7 +188,7 @@ describe("a job with a host", () => {
   it("keeps the job local when it cannot read the trust table", async () => {
     await mkdir(join(dir, "store", "trust.json"));
     const id = await submit(["sh", "-c", "exit 7"], { cwd: repo(), remote: "any" });
-    const stderr: Buffer[] = [];
+    const stderr: Uint8Array[] = [];
     const output = { stdout: () => {}, stderr: (chunk: Uint8Array) => stderr.push(chunk) };
     expect(await wait(id, { output })).toBe(7);
     expect((await readJob(id))?.attempts.map((a) => a.where)).toEqual(["local"]);
