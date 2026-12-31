@@ -39,6 +39,14 @@ const host = (name = "h1", fields: Partial<Host> = {}): Host => ({
   ...fields,
 });
 
+/** A slot or lock a dead job left, whose pid the kernel has since given to this process. */
+async function reused(name: string): Promise<void> {
+  const left = join(hosts(), "h1", "overflow", name);
+  await mkdir(left, { recursive: true });
+  await writeFile(join(left, "pid"), String(process.pid));
+  await writeFile(join(left, "start"), "1");
+}
+
 /** A host's home with overflow switched on. */
 async function enable(name = "h1"): Promise<void> {
   await mkdir(join(hosts(), name, "overflow"), { recursive: true });
@@ -153,6 +161,15 @@ describe("a run on a host", () => {
   it("keeps the job's exit when the time of the copy cannot be saved", async () => {
     await mkdir(join(dir, "store", "hosts", "h1.sync"));
     expect((await runOn(["sh", "-c", "exit 3"])).exit).toBe(3);
+  });
+
+  it("refuses to sync an ignored name that cannot be decoded", async () => {
+    await writeFile(join(repo(), ".gitignore"), "*.ignored\n");
+    await writeFile(
+      Buffer.concat([Buffer.from(repo() + "/"), Buffer.from([255]), Buffer.from(".ignored")]),
+      "",
+    );
+    await expect(localTransport(hosts()).sync(host(), mirrorOf(job()))).rejects.toThrow(/utf-8/i);
   });
 
   it("sends a same-size edit made half a second after the previous sync", async () => {
@@ -570,7 +587,8 @@ exit 24
     const left = join(tmps, "legacy");
     const live = join(tmps, `job-${process.pid}-abcdef`);
     const locked = join(tmps, "blocked");
-    for (const path of [left, live, locked]) {
+    const taken = join(tmps, `job-${process.pid}-1-abcdef`);
+    for (const path of [left, live, locked, taken]) {
       await mkdir(path);
       await writeFile(join(path, "a.txt"), "old\n");
       await utimes(path, 1, 1);
@@ -586,6 +604,44 @@ exit 24
     expect(dirname(tmp)).toBe(tmps);
     expect(existsSync(tmp)).toBe(false);
     expect(existsSync(left)).toBe(false);
+    expect(existsSync(taken)).toBe(false);
+  });
+
+  it("takes a slot and an install lock whose dead holder's pid names another process now", async () => {
+    await reused("fleetjobs-slot-1");
+    await reused("pruning");
+    const bin = join(hosts(), "h1", ".local", "bin");
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, "pnpm"), "#!/bin/sh\n", { mode: 0o755 });
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "");
+    const result = await runOn(["true"], { max: 10 });
+    expect(result.exit).toBe(0);
+  });
+
+  // Running jobs keep the version that started them, so two versions share a host after an update.
+  it("shares slots with jobs of an earlier version, which know a holder by its pid alone", async () => {
+    const slot = join(hosts(), "h1", "overflow", "fleetjobs-slot-1");
+    await mkdir(slot, { recursive: true });
+    await writeFile(join(slot, "pid"), String(process.pid));
+    expect(await localTransport(hosts()).probe(host())).toMatchObject({ free: 0 });
+    await rm(slot, { recursive: true });
+    const { stdout } = await runOn([
+      "sh",
+      "-c",
+      "kill -0 $(cat ~/overflow/fleetjobs-slot-1/pid) && echo alive",
+    ]);
+    expect(stdout).toBe("alive\n");
+  });
+
+  it("ends with the job when a process it left keeps the output open", async () => {
+    const started = Date.now();
+    const result = await runOn([
+      "sh",
+      "-c",
+      "(for i in $(seq 60); do echo tick >&2; sleep 0.25; done) & echo hi; exit 3",
+    ]);
+    expect(result).toMatchObject({ exit: 3, stdout: "hi\n" });
+    expect(Date.now() - started).toBeLessThan(12_000);
   });
 
   it("leaves git metadata and ignored output out of the mirror", async () => {
@@ -987,6 +1043,24 @@ exit 24
     expect(result.rerun).toBeUndefined();
   });
 
+  it("reports a copy failure for a new output with a non-UTF-8 name", async () => {
+    const result = await runOn(["bash", "-c", `echo x > $'\\xff.txt'`]);
+    expect(result.exit).toBe(74);
+    expect(result.stderr).toContain("not UTF-8");
+  });
+
+  it("reports changes inside a directory with a non-UTF-8 name", async () => {
+    execFileSync("bash", ["-c", `cd "${repo()}" && mkdir $'\\xff' && echo a > $'\\xff/a'`]);
+    const result = await runOn(["bash", "-c", `echo changed > $'\\xff/a'`]);
+    expect(result.exit).toBe(74);
+  });
+
+  it("keeps a kill final when the host cannot save the output list", async () => {
+    const result = await runOn(["sh", "-c", "mkdir .fleetjobs-changed; kill -KILL $$"]);
+    expect(result.exit).toBe(137);
+    expect(result.rerun).toBeUndefined();
+  });
+
   // A job the host killed for memory must not run again on this computer, which others share.
   it.each([
     ["crashed", "SEGV", 139],
@@ -1159,7 +1233,9 @@ exit 24
     await mkdir(join(repo(), "out"));
     await writeFile(join(repo(), "out", "my check"), "exit 0\n");
     for (const shell of ["bash", "sh"]) {
-      const result = await runOn([shell, "out/my check"]);
+      const result = await runOn(["sh", "-c", `exec ${shell} "$SCRIPT"`], {
+        env: { SCRIPT: "out/my check" },
+      });
       expect(result.rerun).toBe("environment");
       expect(result.stderr).toContain("did not find out/my check on h1");
     }
@@ -1378,6 +1454,19 @@ exit 24
     const calls = await readFile(join(home, "installs"), "utf8");
     expect(calls.match(/install --ignore-scripts/g)).toHaveLength(2);
     expect(calls.includes("rebuild --pending")).toBe(rebuild);
+  });
+
+  it("skips a workspace rebuild with no pending scripts and a non-UTF-8 directory", async () => {
+    const home = await wrappedInstall(
+      recordInstall +
+        `if [ "$SANDBOX" = checkout ]; then
+  touch pnpm-workspace.yaml
+  mkdir "$(printf '\\377')"
+  echo '{"pendingBuilds":[]}' > node_modules/.modules.yaml
+fi
+`,
+    );
+    expect(await readFile(join(home, "installs"), "utf8")).not.toContain("rebuild --pending");
   });
 
   it("rebuilds pending workspace scripts with separate lockfiles", async () => {
@@ -1642,18 +1731,64 @@ describe("which jobs may leave", () => {
     ).toBeUndefined();
   });
 
+  it("accepts inline code longer than a filename", () => {
+    expect(why(job({ argv: ["node", "-e", "x".repeat(300)] }))).toBeUndefined();
+  });
+
+  it("keeps npm test here when its script changes directory", async () => {
+    const scripts = { test: "cd packages/app && vitest run src/a.test.ts out/b.test.ts" };
+    await writeFile(join(repo(), "package.json"), JSON.stringify({ scripts }));
+    expect(why(job({ remote: "auto", argv: ["npm", "test"] }))).toBe(
+      "the command selects another package",
+    );
+  });
+
   it("keeps a command that names a git-ignored file here", async () => {
     await mkdir(join(repo(), "out"));
     await mkdir(join(repo(), "dist"));
     await writeFile(join(repo(), "out", "b.test.ts"), "");
+    await writeFile(join(repo(), "out", "two words.test.ts"), "");
     await writeFile(join(repo(), "dist", "cli.js"), "");
     await writeFile(join(repo(), ".gitignore"), "out/\ndist/\n");
     expect(why(job({ argv: ["vitest", "run", "src/a.txt", "out/b.test.ts"] }))).toBe(
       "it names out/b.test.ts, which git ignores",
     );
+    expect(why(job({ argv: ["vitest", "run", "src/a.txt", "out/two words.test.ts"] }))).toBe(
+      "it names out/two words.test.ts, which git ignores",
+    );
     expect(why(job({ argv: ["vitest", "run", "src/a.txt", "out"] }))).toBeUndefined();
+    const shell = ["sh", "-c", 'vitest run src/a.txt "out/two words.test.ts"'];
+    expect(why(job({ argv: shell }))).toBe("it names out/two words.test.ts, which git ignores");
+    const escaped = ["sh", "-c", "vitest run src/a.txt out/two\\ words.test.ts"];
+    expect(why(job({ argv: escaped }))).toBe("it names out/two words.test.ts, which git ignores");
+    await mkdir(join(repo(), "out", "dist"));
+    await writeFile(join(repo(), "out", "dist", "nested.js"), "");
+    expect(why(job({ argv: ["node", "out/dist/nested.js"] }))).toContain("out/dist/nested.js");
+    for (const argv of [
+      ["vitest", "--config=out/two words.test.ts"],
+      ["sh", "-c", 'vitest --config="out/two words.test.ts"'],
+    ])
+      expect(why(job({ argv }))).toBe("it names out/two words.test.ts, which git ignores");
+    const scripts = { test: "vitest run src/a.txt out/b.test.ts" };
+    await writeFile(join(repo(), "package.json"), JSON.stringify({ scripts }));
+    expect(why(job({ argv: ["npm", "test"] }))).toContain("out/b.test.ts");
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "");
+    expect(why(job({ remote: "auto", argv: ["corepack", "pnpm", "test"] }))).toContain(
+      "out/b.test.ts",
+    );
+    await symlink("out", join(repo(), "fixtures"));
+    git("add", "fixtures");
+    expect(why(job({ argv: ["vitest", "run", "fixtures/b.test.ts"] }))).toContain("out/b.test.ts");
+    await symlink("../outside", join(repo(), "link"));
+    await writeFile(join(dir, "outside"), "");
+    expect(why(job({ argv: ["vitest", "run", "link"] }))).toContain("outside the checkout");
     // The copy takes dist along.
     expect(why(job({ argv: ["node", "dist/cli.js"] }))).toBeUndefined();
+  });
+
+  it("keeps secrets under non-UTF-8 directory names here", () => {
+    execFileSync("bash", ["-c", `mkdir $'\\xff' && touch $'\\xff/.env'`], { cwd: repo() });
+    expect(why(job())).toContain(".env holds secrets");
   });
 
   it("keeps checkouts with secrets and commands that name /tmp here", async () => {
@@ -1678,6 +1813,7 @@ describe("which jobs may leave", () => {
       ANTHROPIC_AUTH_TOKEN: "session",
       CLAUDE_CODE_SESSION_ID: "session",
       FLEETJOBS_REMOTE: "1",
+      FLEETJOBS_JOB_ID: "parent",
       VITEHUB_HOST: "cloudflare",
       NPM_TOKEN: "s3cret",
       api_key: "s3cret",
@@ -2118,6 +2254,22 @@ describe("mirror eviction on a host", () => {
     expect(left()).toBeLessThan(10_000);
     expect(existsSync(join(overflow(), "pruning"))).toBe(false);
   }, 30_000);
+
+  it("evicts an idle mirror containing a non-UTF-8 directory", async () => {
+    const idle = await mirrorAt("idle", 4 * 24 * HOUR);
+    execFileSync("bash", ["-c", `mkdir $'\\xff'`], { cwd: idle });
+    evict();
+    expect(existsSync(idle)).toBe(false);
+  });
+
+  it("evicts past a lock whose dead holder's pid names another process now", async () => {
+    // The job must not start an eviction of its own.
+    await writeFile(join(overflow(), ".fleetjobs-evicted"), "");
+    const idle = await mirrorAt("idle", 4 * 24 * HOUR);
+    await reused("evicting");
+    evict();
+    expect(existsSync(idle)).toBe(false);
+  });
 
   it("keeps the mirror a slot runs in", async () => {
     const running = await mirrorAt("running", 5 * 24 * HOUR);

@@ -45,6 +45,10 @@ not, or the retry is killed too, the job is queued for the night (fj night). A d
 watcher is neither retried nor queued. Start a job that must not run later with
 FLEETJOBS_NIGHT_RUN=1: a memory kill then ends it with exit 137, with no retry and no night run.
 
+A build, test, typecheck or lint may run on another machine, in a copy of the checkout without
+node_modules, .git, .env files and what git ignores. Start a job that needs those files with
+FLEETJOBS_LOCAL=1 to keep it here.
+
 Options:
   --light          use the light lane
   --format <fmt>   choose text, agent, json or jsonl
@@ -185,9 +189,11 @@ export async function main(argv: readonly string[]): Promise<number> {
       }
       case "wait":
         return await follow(onlyId(positionals, "wait"), output);
-      case "cancel":
-        await cancelJob(onlyId(positionals, "cancel"));
+      case "cancel": {
+        const said = await cancelJob(onlyId(positionals, "cancel"));
+        if (said !== undefined) process.stderr.write(`fleetjobs: ${said}\n`);
         return 0;
+      }
       case "status":
         if (positionals.length > 0) throw usageError("fleetjobs status takes no arguments.");
         return showStatus(out, await listJobs());
@@ -231,7 +237,9 @@ async function night(out: Out, [sub = "list", ...ids]: string[]): Promise<number
         out.write(`${(await showNight(dir, needId())).join("\n")}\n`);
         break;
       case "run":
-        out.info(`fleetjobs night: ran ${await runNight(dir, { env: process.env })} job(s).`);
+        out.info(
+          `fleetjobs night: ran ${await runNight(dir, { env: process.env, warn: (message) => out.warn(message) })} job(s).`,
+        );
         break;
       default:
         throw usageError(

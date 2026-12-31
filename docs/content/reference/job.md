@@ -46,13 +46,13 @@ icon: i-lucide-file-json
 
 ## Record fields
 
-Only a job's supervisor writes its `job.json`; a record whose owner died frees its slot.
+Only a job's supervisor writes its `job.json`; a record whose owner died frees its slot once the command it left behind ends. That command is stopped when `fj` next looks at the queue after its time limit.
 
 | Field | Type | Description |
 | --- | --- | --- |
 | `schema` | `"fleetjobs/job@1"` | Record version |
 | `id` | `string` | Ten lowercase hex characters |
-| `key` | `string` | First 16 hex chars of SHA-256 of `cwd` and `argv`; live matches are followed |
+| `key` | `string` | First 16 hex chars of SHA-256 of `cwd`, `argv` and the variables the caller set, outside the [session variables](/reference/host-runs); live matches are followed |
 | `cwd` | `string` | Working directory |
 | `argv` | `string[]` | Command and arguments |
 | `lane` | `"heavy"` \| `"light"` | Requested lane |
@@ -74,10 +74,11 @@ Only a job's supervisor writes its `job.json`; a record whose owner died frees i
 | `slot` | `string?` | Local slot (`heavy-1`..`light-2`); absent on hosts and dev servers |
 | `exit` | `number?` | Final exit code when done |
 | `owner` | `{ pid, start }` | Supervisor PID and start time in clock ticks since boot |
+| `command` | `{ pid, start, scope? }?` | Local command process and its systemd scope when present |
 | `attempts` | `array` | `{ where, exit, seconds, why? }`; `why` is `"environment"`, `"timeout"`, `"copy-back failed"`, `"copy failed"`, `"not started"`, `"cancelled"`, or `"oom"` |
 | `waits` | `Record<string, number>?` | Seconds in the queue by reason, such as `heavy-1 frees first` or `the local slots are full`; detail in brackets is left out. Absent when the job never waited |
 
-In `attempts`, `200` to `205` (host's `fleetjobs:` line says why) and `208` (only with `why: "copy failed"`, first copy failed) mean the job never started. Any other code with `why: "not started"` means the host gave no result, for example because `ssh` failed (`255`), Node is missing there (`127`) or its disk is full, and the job goes back to the queue here. If the connection drops after the host records the job's exit code, `fj` tries once to retrieve it and copies back the files as usual. If the host is still unreachable, the job can run again here. `206` means the job failed for something the mirror or the host lacks ([Trust](/guide/trust)). Any other code except `74`, `124`, and `130` (cancelled) is the command's own.
+In `attempts`, `200` to `205` with `why: "not started"` (host's `fleetjobs:` line says why) and `208` (only with `why: "copy failed"`, first copy failed) mean the job never started. Any other code with `why: "not started"` means the host gave no result, for example because `ssh` failed (`255`), Node is missing there (`127`) or its disk is full, and the job goes back to the queue here. If the connection drops after the host records the job's exit code, `fj` tries once to retrieve it and copies back the files as usual. If the host is still unreachable, the job can run again here. `206` means the job failed for something the mirror or the host lacks ([Trust](/guide/trust)). Any other code except `74`, `124`, and `130` (cancelled) is the command's own.
 
 ## The store
 

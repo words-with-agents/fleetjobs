@@ -1,7 +1,8 @@
 // The job store on disk. A job's supervisor is the only writer of its job.json; every other
 // change to shared state (keys, the log) happens while one process holds queue.lock.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import {
   appendFile,
   link,
@@ -18,6 +19,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { scopeActive, signalScope } from "./scope.ts";
 import { JOB_SCHEMA, type Decision, type Job } from "./schema.ts";
 
 /** The process that owns a record or the lock. */
@@ -29,9 +31,19 @@ const LOG_KEEP_SECONDS = 30 * 24 * 3600;
 const JOB_KEEP_SECONDS = 24 * 3600;
 const KEY_BATCH = 8;
 
-/** `$FLEETJOBS_DIR`, read on every call so each test and each supervisor sees its own. */
+// Submissions can overlap while the caller switches stores.
+const submissionStore = new AsyncLocalStorage<string>();
+
+export function inStore<T>(dir: string, run: () => T): T {
+  return submissionStore.run(dir, run);
+}
+
 export function storeDir(): string {
-  return process.env.FLEETJOBS_DIR ?? join(homedir(), ".local/state/fleetjobs");
+  return (
+    submissionStore.getStore() ??
+    process.env.FLEETJOBS_DIR ??
+    join(homedir(), ".local/state/fleetjobs")
+  );
 }
 
 export function configFile(): string {
@@ -51,19 +63,30 @@ export async function ensureStore(): Promise<void> {
 
 export const newId = (): string => randomBytes(5).toString("hex");
 
-/** Equal working directory and argv give the same key, so a second call follows the first. */
-export function jobKey(cwd: string, argv: readonly string[]): string {
+/**
+ * Equal working directory, argv and caller variables give the same key, so a second call follows
+ * the first. Only the hash holds the values, which may be secrets.
+ */
+export function jobKey(
+  cwd: string,
+  argv: readonly string[],
+  env: Readonly<Record<string, string | undefined>>,
+): string {
   return createHash("sha256")
-    .update(JSON.stringify([cwd, argv]))
+    .update(
+      JSON.stringify([
+        cwd,
+        argv,
+        Object.keys(env)
+          .toSorted((a, b) => (a < b ? -1 : 1))
+          .map((name) => [name, env[name]]),
+      ]),
+    )
     .digest("hex")
     .slice(0, 16);
 }
 
-/**
- * Field 22 of /proc/<pid>/stat, in clock ticks since boot. With the pid it names one process,
- * so a pid the kernel hands to a new process does not pass for the old owner.
- */
-function startTime(pid: number): number | undefined {
+function processFields(pid: number): string[] | undefined {
   let stat: string;
   try {
     stat = readFileSync(`/proc/${pid}/stat`, "utf8");
@@ -73,8 +96,16 @@ function startTime(pid: number): number | undefined {
     throw error;
   }
   // The command name in field 2 may hold spaces, so the fields are counted after its ")".
-  const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-  return fields[0] === "Z" ? undefined : Number(fields[19]);
+  return stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+}
+
+/**
+ * Field 22 of /proc/<pid>/stat, in clock ticks since boot. With the pid it names one process,
+ * so a pid the kernel hands to a new process does not pass for the old owner.
+ */
+export function startTime(pid: number): number | undefined {
+  const fields = processFields(pid);
+  return fields === undefined || fields[0] === "Z" ? undefined : Number(fields[19]);
 }
 
 export function self(): Owner {
@@ -176,8 +207,108 @@ export async function checkSlot(
   return (await read()) ?? withLock(async () => (await read()) ?? check(), storeDir(), read);
 }
 
-/** A job still holds its slot while it is not done and its owner lives. */
-export const live = (job: Job): boolean => job.state !== "done" && alive(job.owner);
+const manager = () => ({ env: process.env, uid: process.getuid!(), systemctl: "systemctl" });
+
+/** Once the leader exits, a recycled session ID alone cannot identify its children. */
+function belongsToJob(pid: string, id: string): boolean {
+  try {
+    return readFileSync(`/proc/${pid}/environ`, "utf8")
+      .split("\0")
+      .includes(`FLEETJOBS_JOB_ID=${id}`);
+  } catch {
+    // An exited or inaccessible process cannot prove ownership of the group.
+    return false;
+  }
+}
+
+/** A group can outlive its leader. Signal zero alone also counts zombies. */
+function groupAlive(command: Owner, id: string): boolean {
+  const leader = processFields(command.pid);
+  if (leader !== undefined && Number(leader[19]) !== command.start) return false;
+  try {
+    process.kill(-command.pid, 0);
+  } catch {
+    // No such group remains.
+    return false;
+  }
+  return readdirSync("/proc").some((name) => {
+    if (!/^\d+$/.test(name)) return false;
+    const fields = processFields(Number(name));
+    return (
+      fields !== undefined &&
+      fields[0] !== "Z" &&
+      Number(fields[2]) === command.pid &&
+      Number(fields[3]) === command.pid &&
+      Number(fields[19]) >= command.start &&
+      belongsToJob(name, id)
+    );
+  });
+}
+
+/** The user bus can be unreachable from another login. */
+function* scopeMembers(unit: string): Generator<number> {
+  for (const name of readdirSync("/proc")) {
+    if (!/^\d+$/.test(name)) continue;
+    try {
+      if (readFileSync(`/proc/${name}/cgroup`, "utf8").includes(`/${unit}\n`)) yield Number(name);
+    } catch {
+      // Other users' processes may be hidden, and processes can exit during the scan.
+    }
+  }
+}
+
+function commandAlive(command: NonNullable<Job["command"]>, id: string): boolean {
+  if (alive(command)) return true;
+  if (command.scope === undefined) return groupAlive(command, id);
+  return scopeActive(manager(), command.scope, 1000) ?? !scopeMembers(command.scope).next().done;
+}
+
+/** A command that goes on after its supervisor was killed: nobody saves its result. */
+export const orphaned = (job: Job): boolean =>
+  job.state !== "done" &&
+  job.command !== undefined &&
+  !alive(job.owner) &&
+  commandAlive(job.command, job.id);
+
+/**
+ * A job holds its slot while it is not done and its owner lives, or the command its owner left
+ * behind: until that ends, the same command must not start beside it.
+ */
+export const live = (job: Job): boolean =>
+  job.state !== "done" && (alive(job.owner) || orphaned(job));
+
+/** Signals the process group of the command that `job` left behind. */
+export function signalOrphan(job: Job, signal: NodeJS.Signals): void {
+  if (!orphaned(job)) return;
+  const command = job.command!;
+  if (command.scope !== undefined) {
+    if (signalScope(manager(), command.scope, signal, 1000)) return;
+    for (const pid of scopeMembers(command.scope)) {
+      try {
+        process.kill(pid, signal);
+      } catch {
+        // A scope member may exit during the scan.
+      }
+    }
+    if (!alive(command)) return;
+  }
+  if (!alive(command) && !groupAlive(command, job.id)) return;
+  try {
+    process.kill(-command.pid, signal);
+  } catch {
+    // It ended just now.
+  }
+}
+
+/** How long a command that got TERM without a supervisor may take to stop before KILL. */
+export const ORPHAN_KILL_SECONDS = 30;
+
+/** Without a supervisor nobody else ends the command at its time limit, so whoever reads the job does. */
+export function stopOverdue(job: Job): void {
+  if (job.max <= 0 || !orphaned(job)) return;
+  const over = Date.now() / 1000 - job.commandStartedAt! - job.max;
+  if (over > 0) signalOrphan(job, over > ORPHAN_KILL_SECONDS ? "SIGKILL" : "SIGTERM");
+}
 
 /** Whether the process that a lock or marker file names ("pid start") still runs. */
 function named(text: string): boolean {
@@ -186,15 +317,17 @@ function named(text: string): boolean {
 }
 
 /**
- * Runs `fn` while holding queue.lock. The lock file is linked into place whole, so it always
+ * Runs `fn` while holding the requested lock. The lock file is linked into place whole, so it always
  * names its holder, and a holder that died is cleared by the next caller.
  */
 export async function withLock<T>(
   fn: () => Promise<T>,
   dir = storeDir(),
   whileWaiting?: () => Promise<T | undefined>,
+  exitDeadline = Infinity,
+  name: "queue" | "trust" = "queue",
 ): Promise<T> {
-  const lock = join(dir, "queue.lock");
+  const lock = join(dir, `${name}.lock`);
   const me = self();
   const tmp = `${lock}.${me.pid}.${randomBytes(3).toString("hex")}`;
   await writeFile(tmp, `${me.pid} ${me.start}`);
@@ -206,6 +339,7 @@ export async function withLock<T>(
       } catch (error) {
         if (errorCode(error) !== "EEXIST") throw error;
       }
+      if (Date.now() >= exitDeadline) throw new Error(`Timed out waiting for the ${name} lock.`);
       // The holder may release the lock between the link and this read.
       const held = await readIfPresent(lock);
       if (held !== undefined && !named(held)) {
@@ -226,19 +360,30 @@ export async function withLock<T>(
   try {
     return await fn();
   } finally {
-    await release(lock);
+    await release(lock, tmp, exitDeadline);
   }
 }
 
-/** Tries until it works: while this process lives, a lock it leaves behind stops every other job. */
-async function release(lock: string): Promise<void> {
-  for (;;) {
+export class LockReleaseError extends Error {}
+
+/** A bounded lock left behind is reclaimable once its supervisor exits. */
+async function release(lock: string, tmp: string, exitDeadline: number): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
     try {
       await unlink(lock);
       return;
     } catch (error) {
       // The whole store was removed.
-      if (errorCode(error) === "ENOENT") return;
+      if (errorCode(error) === "ENOENT" || Date.now() >= exitDeadline) return;
+      if (attempt >= 4 && exitDeadline === Infinity) {
+        // Move the lock aside for pruneLockFiles if only unlink is failing.
+        try {
+          await rename(lock, tmp + ".released");
+        } catch (cause) {
+          throw new LockReleaseError(`Could not release ${lock}: ${String(cause)}`, { cause });
+        }
+        return;
+      }
       await sleep(50);
     }
   }
@@ -277,7 +422,7 @@ async function clearDead(lock: string, tmp: string, held: string): Promise<void>
 async function pruneLockFiles(now: number): Promise<void> {
   const dir = storeDir();
   for (const name of await readdir(dir)) {
-    if (!/^queue\.lock\.\d+\.[0-9a-f]{6}$/.test(name)) continue;
+    if (!/^(?:queue|trust)\.lock\.\d+\.[0-9a-f]{6}(?:\.released)?$/.test(name)) continue;
     const file = join(dir, name);
     try {
       if (now - statSync(file).mtimeMs / 1000 < 60) continue;
@@ -295,7 +440,9 @@ export async function keyedJob(key: string): Promise<Job | undefined> {
   const id = await readIfPresent(keyFile(key));
   if (id === undefined) return undefined;
   const job = await readJob(id);
-  return job !== undefined && live(job) ? job : undefined;
+  if (job === undefined || !live(job)) return undefined;
+  stopOverdue(job);
+  return job;
 }
 
 export async function setKey(key: string, id: string): Promise<void> {
@@ -310,23 +457,31 @@ export async function clearKey(key: string, id: string): Promise<void> {
 }
 
 /** Only the owner can move a live job to the log. */
-export async function endJob(job: Job): Promise<void> {
-  await withLock(async () => {
-    await writeJob(job);
-    await clearKey(job.key, job.id);
-    // Let the next waiter see the freed slot without waiting out the tick.
-    await rm(waitsFile(), { force: true }).catch(() => {
-      // The snapshot also expires after one tick.
-    });
-    await appendLog(job).catch(() => {
-      // The record holds the result. A line missing here only makes later estimates worse.
-    });
-  });
+export async function endJob(job: Job, exitDeadline = Infinity): Promise<void> {
+  await withLock(
+    async () => {
+      await writeJob(job);
+      await clearKey(job.key, job.id).catch(() => {
+        // liveJobs drops stale keys. The final record is already saved.
+      });
+      // Let the next waiter see the freed slot without waiting out the tick.
+      await rm(waitsFile(), { force: true }).catch(() => {
+        // The snapshot also expires after one tick.
+      });
+      await appendLog(job).catch(() => {
+        // The record holds the result. A line missing here only makes later estimates worse.
+      });
+    },
+    storeDir(),
+    undefined,
+    exitDeadline,
+  );
 }
 
 /**
  * The live jobs. Every live job has a key, so keys/ is the index; a key whose job ended or
- * whose owner died is removed here, which frees that job's slot. Call it under the lock.
+ * whose owner died is removed here, which frees that job's slot. A command left without a
+ * supervisor is stopped here at its time limit. Call it under the lock.
  */
 export async function liveJobs(): Promise<Job[]> {
   const keys = await readdir(join(storeDir(), "keys"));
@@ -360,7 +515,24 @@ async function appendLog(job: Job): Promise<void> {
       if (rolled && now - Number(rolled[1]) > LOG_KEEP_SECONDS) await rm(join(dir, name));
     }
   }
-  await appendFile(file, `${JSON.stringify(job)}\n`);
+  // A torn append must not turn the next complete record into part of the damaged line.
+  let separator = "";
+  if (size > 0 && size < LOG_ROLL_BYTES) {
+    try {
+      const log = await open(file, "r");
+      try {
+        const last = Buffer.alloc(1);
+        await log.read(last, 0, 1, size - 1);
+        if (last[0] !== 10) separator = "\n";
+      } finally {
+        await log.close();
+      }
+    } catch {
+      // An extra blank line is harmless when the last byte cannot be read.
+      separator = "\n";
+    }
+  }
+  await appendFile(file, `${separator}${JSON.stringify(job)}\n`);
 }
 
 /** The supervisor samples only the current log. Status also needs jobs from before a roll. */

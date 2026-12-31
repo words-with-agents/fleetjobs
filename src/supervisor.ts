@@ -40,15 +40,20 @@ import {
   checkSlot,
   endJob,
   errorCode,
+  keyedJob,
   liveJobs,
+  LockReleaseError,
   type LogCursor,
   parseJob,
   pruneJobs,
   readCurrentLogDelta,
   self,
+  setKey,
   shareWaits,
+  startTime,
   storeDir,
   watched,
+  withLock,
   writeJob,
 } from "./store.ts";
 import {
@@ -214,12 +219,29 @@ let timedOut = false;
 let queuedAt = job.submittedAt;
 const waitMs = new Map<string, number>();
 let timingWrite = Promise.resolve();
-function commandTiming(startedAt: number | undefined): Promise<void> {
-  const { commandStartedAt: _previous, ...rest } = job;
-  const record = startedAt === undefined ? rest : { ...rest, commandStartedAt: startedAt };
+function commandTiming(startedAt: number | undefined, pid?: number, scope?: string): Promise<void> {
+  const { commandStartedAt: _previous, command: _ended, ...rest } = job;
+  const start = pid === undefined ? undefined : startTime(pid);
+  const record = {
+    ...rest,
+    ...(startedAt === undefined ? {} : { commandStartedAt: startedAt }),
+    ...(start === undefined ? {} : { command: { pid: pid!, start, scope } }),
+  };
   job = record;
   // Status is best-effort: a failed timing write must not block copy-back or job completion.
-  timingWrite = timingWrite.then(() => writeJob(record)).catch(() => undefined);
+  timingWrite = timingWrite.then(async () => {
+    for (;;) {
+      try {
+        await writeJob(record);
+        return;
+      } catch {
+        // Only a surviving local command needs its identity published for orphan tracking.
+        if (!record.command || job !== record) return;
+        await sleep(50);
+        if (job !== record) return;
+      }
+    }
+  });
   return timingWrite;
 }
 /** Whether job.json is behind `job` because the store refused a write; the next look writes it first. */
@@ -296,6 +318,8 @@ while (await takeSlot()) {
     job = { ...requeued(job), remote: "never" };
   } else {
     const table = await recordRemote(trustId, result.exit).then(readTrust).catch(trustFailure);
+    // A job killed for memory on a host must not put this machine under the same pressure.
+    if (result.exit === 137) break;
     const again = rerunClass(table?.[trustId], {
       exit: result.exit,
       environment: result.rerun === "environment" || table === undefined,
@@ -327,9 +351,27 @@ async function takeSlot(): Promise<boolean> {
     say(
       `dev servers and watchers run outside the queue (limit ${job.max}s, FLEETJOBS_MAX=0 for none).`,
     );
-    job = { ...job, state: "running", startedAt: now(), where: "local" };
-    await save();
-    return !cancelled;
+    while (!cancelled) {
+      try {
+        return await withLock(async () => {
+          // A client killed before readiness may have lost its key to another submission.
+          const existing = await keyedJob(job.key);
+          if (existing && existing.id !== job.id) {
+            cancelled = true;
+            return false;
+          }
+          if (!existing) await setKey(job.key, job.id);
+          job = { ...job, state: "running", startedAt: now(), where: "local" };
+          await save();
+          return !cancelled;
+        });
+      } catch (error) {
+        if (error instanceof LockReleaseError) throw error;
+        say(`waiting to register the job (${errorText(error)})`);
+        await sleep(TICK_MS);
+      }
+    }
+    return false;
   }
   // Each job removes its key when it finishes. A burst of submissions also changes keys.
   const keys = watchDir(join(storeDir(), "keys"), 100);
@@ -358,6 +400,15 @@ async function queueUp(keys: DirWatch): Promise<boolean> {
         : await hostStates(storeDir(), config, transportFor, Date.now() / 1000);
     return checkSlot(job, announce ? 0 : TICK_MS, async () => {
       const jobs = await liveJobs();
+      // A client killed before readiness can leave a key that another reader pruned.
+      if (!jobs.some((other) => other.id === job.id)) {
+        if (jobs.some((other) => other.key === job.key)) {
+          cancelled = true;
+          return "cancelled";
+        }
+        await setKey(job.key, job.id);
+        jobs.push(job);
+      }
       const running = jobs.filter((j) => j.state === "running");
       const local = localState(machine.proc);
       // The scheduler counts time in milliseconds; records and usage are in seconds.
@@ -456,6 +507,8 @@ async function queueUp(keys: DirWatch): Promise<boolean> {
     const announce = saidAt === undefined || now() - saidAt >= WAIT_REPEAT_SECONDS;
     const queued = job;
     const reason = await look(announce).catch((error: unknown) => {
+      // Only exiting frees our own lock when neither unlink nor rename works.
+      if (error instanceof LockReleaseError) throw error;
       // A full disk or a damaged file ends no job: the next look can work.
       job = queued;
       unsaved = true;
@@ -500,13 +553,15 @@ async function finish(exit: number, attempts: Job["attempts"]): Promise<void> {
   if (ran !== undefined && (ran >= QUIET_SECONDS || timedOut))
     say(`done in ${elapsedText(ran, job.max)}`);
   job = { ...job, state: "done", endedAt, exit, attempts: [...job.attempts, ...attempts] };
+  // Followers stop reading stderr as soon as the job is done.
+  if (warned.size > 0) out.end();
   // Without the final record the caller has no result for work that is already done.
   for (let told = false; ; told = true) {
     try {
-      await endJob(job);
+      await endJob(job, (endedAt + END_RETRY_SECONDS) * 1000);
       break;
     } catch (error) {
-      if (errorCode(error) === "ENOENT" || now() - endedAt > END_RETRY_SECONDS) {
+      if (errorCode(error) === "ENOENT" || now() - endedAt >= END_RETRY_SECONDS) {
         say(
           `the result (exit ${exit}) is lost, because it could not be saved: ${errorText(error)}`,
         );
@@ -522,7 +577,6 @@ async function finish(exit: number, attempts: Job["attempts"]): Promise<void> {
   await pruneJobs(endedAt).catch(() => {
     // The next job that ends cleans up.
   });
-  if (warned.size > 0) out.end();
 }
 
 /** The record of a job that goes back to the queue after an attempt elsewhere. */

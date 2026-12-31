@@ -60,15 +60,21 @@ export function rerunClass(
   return result.environment || (entry?.disagreements ?? 0) > 0 ? "confirm" : undefined;
 }
 
-/** Changes one entry while holding the store lock, so concurrent supervisors lose no count. */
+/** A stuck trust update must not hold the queue lock or delay the final record indefinitely. */
 async function update(key: string, change: (entry: TrustEntry) => TrustEntry): Promise<void> {
-  await withLock(async () => {
-    const table = await readTrust();
-    table[key] = change(table[key] ?? { remotePass: 0, remoteFail: 0, disagreements: 0 });
-    const tmp = `${trustFile()}.${process.pid}`;
-    await writeFile(tmp, `${JSON.stringify(table)}\n`);
-    await rename(tmp, trustFile());
-  });
+  await withLock(
+    async () => {
+      const table = await readTrust();
+      table[key] = change(table[key] ?? { remotePass: 0, remoteFail: 0, disagreements: 0 });
+      const tmp = `${trustFile()}.${process.pid}`;
+      await writeFile(tmp, `${JSON.stringify(table)}\n`);
+      await rename(tmp, trustFile());
+    },
+    storeDir(),
+    undefined,
+    Date.now() + 1000,
+    "trust",
+  );
 }
 
 export const recordRemote = (key: string, exit: number): Promise<void> =>

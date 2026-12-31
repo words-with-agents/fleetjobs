@@ -190,12 +190,12 @@ function listMirrors(): { path: string; used: number }[] {
 /** Only walk inside a candidate before deletion: it may contain another checkout's marker. */
 function latestMirrorUse(path: string): number {
   let latest = 0;
-  const dirs = [path];
+  const dirs: Buffer[] = [Buffer.from(path)];
   for (let dir = dirs.pop(); dir !== undefined; dir = dirs.pop()) {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const child = join(dir, entry.name);
+    for (const entry of readdirSync(dir, { withFileTypes: true, encoding: "buffer" })) {
+      const child = Buffer.concat([dir, Buffer.from(sep), entry.name]);
       if (entry.isDirectory()) dirs.push(child);
-      else if (entry.name === USED && dir !== path && entry.isFile())
+      else if (entry.name.toString() === USED && entry.isFile())
         latest = Math.max(latest, statSync(child, { throwIfNoEntry: false })?.mtimeMs ?? 0);
     }
   }
@@ -230,7 +230,7 @@ function pruneStore(): boolean {
   rmSync(PRUNING, { recursive: true, force: true });
   mkdirSync(PRUNING);
   try {
-    writeFileSync(join(PRUNING, "pid"), String(process.pid));
+    hold(PRUNING);
     const installing = (): boolean =>
       liveSlots().some((slot) => existsSync(join(slot, INSTALLING)));
     const pending = [store];
@@ -279,7 +279,7 @@ function evict(): void {
       flag: "a",
     });
   try {
-    writeFileSync(join(lock, "pid"), String(process.pid));
+    hold(lock);
     const candidates = listMirrors();
     let unpruned = freeDisk() < KEEP_FREE_GB * GB ? 10 : 0;
     for (let candidate = candidates.pop(); candidate !== undefined; candidate = candidates.pop()) {
@@ -326,31 +326,52 @@ function evict(): void {
   }
 }
 
-// --- slots: ~/overflow/fleetjobs-slot-<i>/pid ---
+// --- slots: ~/overflow/fleetjobs-slot-<i>/{pid,start} ---
 
 const slotDir = (i: number): string => join(base, `fleetjobs-slot-${i}`);
 
-function holder(dir: string): number | undefined {
+/**
+ * The start time of a running process, and undefined once it ended. It is field 22 of
+ * /proc/<pid>/stat: without it, a process that gets a dead holder's pid passes for the holder.
+ */
+function startOf(pid: string | number): string | undefined {
+  let stat: string;
   try {
-    return Number(readFileSync(join(dir, "pid"), "utf8"));
-  } catch {
-    return undefined; // no slot, or one whose holder has not written its pid yet
+    stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+  } catch (error) {
+    // Only a process that disappeared during open or read frees its slot.
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      (error.code === "ENOENT" || error.code === "ESRCH")
+    )
+      return undefined;
+    throw error;
   }
+  // The command name in field 2 may hold spaces, so fields are counted after its ")".
+  const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+  return fields[0] !== "Z" ? fields[19] : undefined;
 }
 
-function running(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
+/** Marks a slot or lock as this process's, the start time first, because the pid makes it held. */
+function hold(dir: string): void {
+  writeFileSync(join(dir, "start"), startOf(process.pid)!);
+  writeFileSync(join(dir, "pid"), String(process.pid));
 }
+
+/** What the holder of a slot or lock wrote: empty before it did, and undefined without a slot. */
+const holder = (dir: string): string | undefined => read(join(dir, "pid"));
+
+/** Without a start time, as in the slots of a job that an earlier version started, the pid decides. */
+const running = (pid: string, start: string | undefined): boolean => {
+  const now = startOf(pid);
+  return now !== undefined && (start === undefined || start === now);
+};
 
 /** A slot whose holder died, or that has had no pid for a minute, is free. */
 function stale(dir: string): boolean {
-  const pid = holder(dir);
-  if (pid !== undefined) return !running(pid);
+  const held = holder(dir);
+  if (held) return !running(held, read(join(dir, "start")));
   const stat = statSync(dir, { throwIfNoEntry: false });
   return stat === undefined || Date.now() - stat.mtimeMs > 60_000;
 }
@@ -364,10 +385,7 @@ function liveSlots(): string[] {
 
 function slotPids(): number[] {
   if (!existsSync(base)) return [];
-  return readdirSync(base)
-    .filter((entry) => /^fleetjobs-slot-\d+$/.test(entry))
-    .map((entry) => holder(join(base, entry)))
-    .filter((pid): pid is number => pid !== undefined && running(pid));
+  return liveSlots().map((slot) => Number(holder(slot)));
 }
 
 /** The mirrors live slots run in. */
@@ -392,7 +410,7 @@ function claim(slots: number, mirror: string): string | undefined {
     } catch {
       continue; // another job holds it
     }
-    writeFileSync(join(dir, "pid"), String(process.pid));
+    hold(dir);
     writeFileSync(join(dir, "mirror"), mirror);
     return dir;
   }
@@ -446,12 +464,14 @@ function command(
 }
 
 // With separate workspace lockfiles each project records its own pending scripts.
-function hasProjectModules(dir: string): boolean {
-  return readdirSync(dir, { withFileTypes: true }).some((entry) => {
-    if (!entry.isDirectory() || [".git", ".pnpm-store", "node_modules"].includes(entry.name))
+function hasProjectModules(dir: Buffer): boolean {
+  return readdirSync(dir, { withFileTypes: true, encoding: "buffer" }).some((entry) => {
+    const name = entry.name.toString();
+    if (!entry.isDirectory() || [".git", ".pnpm-store", "node_modules"].includes(name))
       return false;
-    const project = join(dir, entry.name);
-    return existsSync(join(project, "node_modules", ".modules.yaml")) || hasProjectModules(project);
+    const project = Buffer.concat([dir, Buffer.from(sep), entry.name]);
+    const metadata = Buffer.concat([project, Buffer.from("/node_modules/.modules.yaml")]);
+    return existsSync(metadata) || hasProjectModules(project);
   });
 }
 
@@ -492,7 +512,7 @@ function* installs(a: RunArgs, mirror: string): Generator<ReturnType<typeof comm
         "pendingBuilds" in data &&
         Array.isArray(data.pendingBuilds) &&
         data.pendingBuilds.length === 0 &&
-        !(existsSync(join(mirror, "pnpm-workspace.yaml")) && hasProjectModules(mirror))
+        !(existsSync(join(mirror, "pnpm-workspace.yaml")) && hasProjectModules(Buffer.from(mirror)))
       )
         return;
     } catch {
@@ -566,15 +586,15 @@ async function run(a: RunArgs): Promise<number | undefined> {
     try {
       const left = lstatSync(path);
       if (left.mtimeMs >= cutoff) continue;
-      // Nested writes do not update the folder's mtime. Legacy entries have no owner pid.
-      const owner = /^job-(\d+)-/.exec(entry);
-      if (owner && running(Number(owner[1]))) continue;
+      // Nested writes do not update the folder's mtime. Legacy entries have no owner.
+      const held = /^job-(\d+)-(?:(\d+)-)?/.exec(entry);
+      if (held && running(held[1]!, held[2])) continue;
       rmSync(path, { recursive: true, force: true });
     } catch {
       // Another slot may have removed it, or a job may have left read-only files.
     }
   }
-  const tmp = mkdtempSync(join(tmps, `job-${process.pid}-`));
+  const tmp = mkdtempSync(join(tmps, `job-${process.pid}-${startOf(process.pid)}-`));
   process.on("exit", () => {
     try {
       rmSync(tmp, { recursive: true, force: true });
@@ -695,6 +715,15 @@ async function run(a: RunArgs): Promise<number | undefined> {
     setTimeout(() => signalGroup(child.pid!, "SIGKILL"), KILL_AFTER_MS).unref();
   };
   process.stdin.on("end", stop).on("error", stop).resume();
+  // Allow buffered output to drain, but descendants can keep writing indefinitely.
+  // An interrupted group still needs its SIGKILL timer.
+  child.on("exit", () => {
+    setTimeout(() => {
+      if (interrupted) return;
+      child.stdout.destroy();
+      child.stderr.destroy();
+    }, 2_000).unref();
+  });
   const code = await new Promise<number>((resolve) => {
     child.on("error", (error) => exit(204, `cannot start a job on ${name}: ${error.message}`));
     child.on("close", (status, signal) => resolve(status ?? 128 + constants.signals[signal!]));
@@ -703,8 +732,22 @@ async function run(a: RunArgs): Promise<number | undefined> {
   process.stdin.off("end", stop).destroy();
   if (interrupted) return undefined;
 
-  writeFileSync(join(mirror, ".fleetjobs-changed"), changedSince(mirror, before, started));
-  if (code !== 0 && (existsSync(toolFailed) || ENVIRONMENT_ERROR.test(tail.slice(-TAIL_LENGTH)))) {
+  const list = join(mirror, ".fleetjobs-changed");
+  try {
+    if (code === 137) rmSync(list, { force: true });
+    writeFileSync(list, changedSince(mirror, before, started));
+  } catch (error) {
+    if (code !== 137) throw error;
+    process.stderr.write(
+      `fleetjobs: could not list outputs after the job was killed: ${String(error)}\n`,
+    );
+    return code;
+  }
+  if (
+    code !== 0 &&
+    code !== 137 &&
+    (existsSync(toolFailed) || ENVIRONMENT_ERROR.test(tail.slice(-TAIL_LENGTH)))
+  ) {
     process.stderr.write(
       `fleetjobs: the job needs git metadata, docker, local /tmp files, a browser, dependencies newer than its lockfile or a program that ${name} lacks; running it locally instead\n`,
     );
@@ -785,6 +828,7 @@ interface Outputs {
   entries: Map<string, string>;
   /** The node_modules folders an install made, which are not output. */
   installed: Set<string>;
+  undecodable: Map<string, string>;
 }
 
 // A warm mirror can already hold the same bytes and mtime after a local clean.
@@ -796,6 +840,15 @@ function fingerprint(stat: import("node:fs").BigIntStats): string {
 function outputs(mirror: string, since: bigint, before?: Outputs): Outputs {
   const entries = new Map<string, string>();
   const installed = new Set<string>();
+  const undecodable = new Map<string, string>();
+  const remember = (raw: Buffer): void => {
+    const stat = lstatSync(raw, { bigint: true, throwIfNoEntry: false });
+    if (!stat) return;
+    undecodable.set(raw.toString("hex"), fingerprint(stat));
+    if (stat.isDirectory())
+      for (const child of readdirSync(raw, { encoding: "buffer" }))
+        remember(Buffer.concat([raw, Buffer.from(sep), child]));
+  };
   const walk = (dir: string, rel: string, written: boolean): void => {
     // A cache can restore the server manifest and its dependencies with old timestamps.
     const manifest = lstatSync(join(dir, "package.json"), { bigint: true, throwIfNoEntry: false });
@@ -803,22 +856,24 @@ function outputs(mirror: string, since: bigint, before?: Outputs): Outputs {
       manifest !== undefined &&
       (!before ||
         before.entries.get(rel ? rel + "/package.json" : "package.json") === fingerprint(manifest));
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name === ".git") continue;
+    for (const entry of readdirSync(dir, { withFileTypes: true, encoding: "buffer" })) {
+      const name = entry.name.toString();
+      if (!entry.name.equals(Buffer.from(name))) {
+        // Compare raw names so an unchanged input is harmless but a new output fails copy-back.
+        remember(Buffer.concat([Buffer.from(dir + sep), entry.name]));
+        continue;
+      }
+      if (name === ".git") continue;
       // pnpm keeps its store at the root of the mount when it cannot link from the usual one.
-      if (rel === "" && entry.name === ".pnpm-store") continue;
-      const path = join(dir, entry.name);
-      const relPath = rel === "" ? entry.name : `${rel}/${entry.name}`;
-      if (entry.name === "node_modules" && installs) installed.add(relPath);
+      if (rel === "" && name === ".pnpm-store") continue;
+      const path = join(dir, name);
+      const relPath = rel === "" ? name : `${rel}/${name}`;
+      if (name === "node_modules" && installs) installed.add(relPath);
       // The job rewrote the package.json beside an install, so only what it wrote there is output.
       else if (entry.isDirectory())
         walk(path, relPath, written || before?.installed.has(relPath) === true);
-      else if (
-        (entry.isFile() || entry.isSymbolicLink()) &&
-        !entry.name.startsWith(".fleetjobs-")
-      ) {
-        // The job may have left a process that still removes files. Node also cannot open a name
-        // that is not UTF-8.
+      else if ((entry.isFile() || entry.isSymbolicLink()) && !name.startsWith(".fleetjobs-")) {
+        // The job may have left a process that still removes files.
         const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
         if (stat === undefined) continue;
         if (!written || stat.ctimeNs >= since) entries.set(relPath, fingerprint(stat));
@@ -826,7 +881,7 @@ function outputs(mirror: string, since: bigint, before?: Outputs): Outputs {
     }
   };
   walk(mirror, "", false);
-  return { entries, installed };
+  return { entries, installed, undecodable };
 }
 
 /**
@@ -836,7 +891,10 @@ function outputs(mirror: string, since: bigint, before?: Outputs): Outputs {
  */
 function changedSince(mirror: string, before: Outputs, since: bigint): string {
   const lines: string[] = [];
-  for (const [relPath, state] of outputs(mirror, since, before).entries) {
+  const after = outputs(mirror, since, before);
+  for (const [path, state] of after.undecodable)
+    if (before.undecodable.get(path) !== state) return INVALID_NAME;
+  for (const [relPath, state] of after.entries) {
     if (before.entries.get(relPath) === state) continue;
     const path = join(mirror, relPath);
     const content = lstatSync(path).isSymbolicLink() ? readlinkSync(path) : readFileSync(path);
@@ -844,6 +902,8 @@ function changedSince(mirror: string, before: Outputs, since: bigint): string {
   }
   return lines.map((line) => `${line}\0`).join("");
 }
+
+const INVALID_NAME = "an output filename is not UTF-8";
 
 // Last, so every declaration above is initialized when a mode runs.
 if (mode === "probe") {
@@ -897,7 +957,9 @@ if (mode === "probe") {
   const mirror = join(base, `mirror${args[0]}`);
   const file = join(mirror, ".fleetjobs-changed");
   // A process the job left running, such as a test server, removes its own files after the list was written.
-  const left = (existsSync(file) ? readFileSync(file, "utf8") : "")
+  const changes = existsSync(file) ? readFileSync(file, "utf8") : "";
+  if (changes === INVALID_NAME) exit(1, changes);
+  const left = changes
     .split("\0")
     .filter(
       (line) =>

@@ -33,7 +33,7 @@ With `--json` or `--format jsonl`, read the error from stderr when you omit the 
 Do not:
 
 - Pipe input into `fj`. Stdin is not passed to the job. `fj` warns when stdin is redirected from a non-empty file, but does not check pipes. Pass the command a file path or run it without `fj`.
-- Run the same command twice at once to speed it up. A second identical call from the same directory follows the first job. Files you changed after it started, and variables you set differently for the second call, are not in its result.
+- Run the same command twice at once to speed it up. A second identical call from the same directory, with the same variables set for it, follows the first job. Files you changed after it started are not in its result. A call that sets another value in a variable is its own job.
 - Wrap the command in `flock` to take turns with other agents. `fj` already queues it, and a job that waits for a lock holds a slot without working. A lock file outside the checkout also keeps the job on this machine.
 - Take a lock that other work shares, such as one emulator, before you call `fj`: it stays held while the job queues. Take it inside the job without waiting, and queue again while it is busy:
 
@@ -45,7 +45,7 @@ Do not:
   The second line returns the command's own exit code. `69` stands for a busy lock here: pick a code your command never returns. Each try queues again and nothing keeps the lock for it, so busier work can win it every time.
 
 - Start a dev server or watcher through `fj` or `fj submit` expecting it to queue. It runs at once, outside the queue, under a time limit.
-- Raise `FLEETJOBS_MAX` for a job that hangs, or before you have read the `done in … of … (n%)` line it prints: a job well under its limit needs another fix. The limit is 1200 seconds, 300 for `--light`, and `FLEETJOBS_MAX=0` removes it. A `--light` job with a limit over 1200 seconds, or none, waits in the heavy lane.
+- Raise `FLEETJOBS_MAX` for a job that hangs, or before you have read the `done in … of … (n%)` line it prints: a job well under its limit needs another fix. The limit is 1200 seconds, 300 for `--light`, and `FLEETJOBS_MAX=0` removes it. Values above 2147483 seconds count as 2147483. A `--light` job with a limit over 1200 seconds, or none, waits in the heavy lane.
 
 A second local job can wait despite free machine memory if the shared slice lacks room. See [Placement limits](https://fleetjobs.wordswithagents.com/guide/placement#limits).
 

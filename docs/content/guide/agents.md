@@ -43,7 +43,7 @@ fleetjobs: started after 42s in queue, limit 20m
 fleetjobs: done in 3m10s of 20m (16%)
 ```
 
-The first prints after a wait. The second prints when a job ran 10 seconds or more, or hit its limit; read that share before raising [`FLEETJOBS_MAX`](/reference/environment). When the line of a job stopped at its limit adds `This machine showed pressure lately`, with the stalls of the last 5 minutes, the job may only have been slow: rerun it with the `FLEETJOBS_MAX` that line gives.
+The first prints after a wait. The second prints when a job ran 10 seconds or more, or hit its limit; read that share before raising [`FLEETJOBS_MAX`](/reference/environment). The longest time limit is 2147483 seconds (about 24 days). When the line of a job stopped at its limit adds `This machine showed pressure lately`, with the stalls of the last 5 minutes, the job may only have been slow: rerun it with the `FLEETJOBS_MAX` that line gives.
 
 With `--json` or `--format jsonl`, read the error from stderr when you omit the command or `fj` refuses it or cannot find it. See the [CLI reference](/reference/cli#exit-codes) for exit codes.
 
@@ -60,7 +60,7 @@ until fj flock -n -E 69 /run/lock/emulator.lock ./measure.sh; code=$?; [ $code -
 
 The second line returns the command's own exit code. `69` stands for a busy lock here: pick a code your command never returns. Each try queues again, and nothing keeps the lock for it, so busier work can win it every time.
 
-- **Same command twice.** A second identical `fj submit` in the same folder prints only the ID. A second `fj <cmd>` follows that job (later edits and variable changes are not in its result) and prints, when the job ends:
+- **Same command twice.** A second identical `fj submit` in the same folder, with the same variables set for it, prints only the ID. A second `fj <cmd>` follows that job (later edits are not in its result) and prints, when the job ends:
 
 ```text [stderr]
 fleetjobs run: ok. 1 info job 8cc19b0140 exited 0.

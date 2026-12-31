@@ -23,6 +23,7 @@ import {
   abandoned,
   addWaiter,
   checkSlot,
+  endJob,
   ensureStore,
   jobDir,
   loggedSince,
@@ -160,6 +161,14 @@ it("keeps live and recent folders when supervisors prune together", async () => 
 });
 
 describe("the log", () => {
+  it("keeps the first result after an unfinished append", async () => {
+    await ensureStore();
+    await mkdir(jobDir("next"));
+    await writeFile(join(dir, "store/log/jobs.jsonl"), "{");
+    await endJob(job({ id: "next", endedAt: Date.now() / 1000 }));
+    expect((await status()).map((j) => j.id)).toEqual(["next"]);
+  });
+
   it("skips a torn line", async () => {
     await ensureStore();
     const good = JSON.stringify(job({ id: "a", endedAt: 50 }));
@@ -424,6 +433,36 @@ describe("queued jobs", () => {
     await config({ heavy: 2 });
     expect(await following).toBe(0);
   }, 15_000);
+
+  it("keeps the submission store while the caller changes stores", async () => {
+    await config({ heavy: 1 });
+    const pending = submit(["true"], { cwd: dir });
+    process.env.FLEETJOBS_DIR = join(dir, "other");
+    let id: string;
+    try {
+      id = await pending;
+    } finally {
+      process.env.FLEETJOBS_DIR = join(dir, "store");
+    }
+    expect(await wait(id)).toBe(0);
+  });
+
+  it("follows an equal call, and runs one that sets another value in a variable", async () => {
+    await config({ heavy: 2 });
+    const argv = ["sh", "-c", 'sleep 0.3; echo "$ROWS_N"'];
+    process.env.ROWS_N = "9000";
+    const firstCall = submit(argv, { cwd: dir });
+    const equalCall = submit(argv, { cwd: dir });
+    process.env.ROWS_N = "12000";
+    const secondCall = submit(argv, { cwd: dir });
+    delete process.env.ROWS_N;
+    const [first, equal, second] = await Promise.all([firstCall, equalCall, secondCall]);
+    expect(equal).toBe(first);
+    expect(second).not.toBe(first);
+    await Promise.all([wait(first), wait(second)]);
+    expect(await readFile(join(jobDir(first), "stdout"), "utf8")).toBe("9000\n");
+    expect(await readFile(join(jobDir(second), "stdout"), "utf8")).toBe("12000\n");
+  });
 
   it("gives a submitted job six times as long as a blocking one", () => {
     const blocking = job({ blocking: true });

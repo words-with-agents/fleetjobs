@@ -27,6 +27,8 @@ beforeAll(async () => {
      import { syncBuiltinESMExports } from "node:module";
      import { dirname } from "node:path";
      const { FAULT, FAULT_END, FAULT_LOG, FAULT_SKIP, FLEETJOBS_DIR } = process.env;
+     // A random spot check would deliberately run the command twice.
+     Math.random = () => 0.5;
      let seen = 0;
      // Every refusal takes 100 seconds, so that a test sees the end of a five-minute wait.
      let late = 0;

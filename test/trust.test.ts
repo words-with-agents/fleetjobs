@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { cancel, status, submit, wait } from "../src/index.ts";
-import { jobDir, readJob } from "../src/store.ts";
+import { readJob, withLock } from "../src/store.ts";
 import {
   localOnly,
   readTrust,
@@ -68,6 +68,11 @@ describe("which remote results run here again", () => {
 });
 
 describe("the table", () => {
+  it("counts results while the queue lock is held", async () => {
+    await withLock(() => recordRemote("test", 0));
+    expect((await readTrust()).test?.remotePass).toBe(1);
+  });
+
   it.skipIf(process.getuid?.() === 0)("never replaces a table it cannot read", async () => {
     const file = join(dir, "store", "trust.json");
     await recordConfirmation("old", ["old"], { exit: 1, environment: false }, 0, 1000);
@@ -188,9 +193,11 @@ describe("a job with a host", () => {
   it("keeps the job local when it cannot read the trust table", async () => {
     await mkdir(join(dir, "store", "trust.json"));
     const id = await submit(["sh", "-c", "exit 7"], { cwd: repo(), remote: "any" });
-    expect(await wait(id)).toBe(7);
+    const stderr: Uint8Array[] = [];
+    const output = { stdout: () => {}, stderr: (chunk: Uint8Array) => stderr.push(chunk) };
+    expect(await wait(id, { output })).toBe(7);
     expect((await readJob(id))?.attempts.map((a) => a.where)).toEqual(["local"]);
-    expect(await readFile(join(jobDir(id), "stderr"), "utf8")).toContain("trust.json");
+    expect(Buffer.concat(stderr).toString()).toContain("trust.json");
   }, 30_000);
 
   it("confirms a host failure if the table becomes unreadable during the run", async () => {
@@ -202,6 +209,18 @@ describe("a job with a host", () => {
     const id = await submit(["sh", "run.sh"], { cwd: repo(), remote: "any" });
     expect(await wait(id)).toBe(0);
     expect((await readJob(id))?.attempts.map((a) => a.where)).toEqual(["h1", "local"]);
+  }, 30_000);
+
+  it("keeps a host kill final after a disagreement", async () => {
+    const argv = ["sh", "-c", "test -d .git || kill -KILL $$"];
+    const key = trustKey(rootCommit(), argv);
+    await writeFile(
+      join(dir, "store", "trust.json"),
+      JSON.stringify({ [key]: { ...clean, disagreements: 1 } }),
+    );
+    const id = await submit(argv, { cwd: repo(), remote: "any" });
+    expect(await wait(id)).toBe(137);
+    expect((await readJob(id))?.attempts.map((a) => a.where)).toEqual(["h1"]);
   }, 30_000);
 
   it("keeps a host timeout final after a disagreement", async () => {
