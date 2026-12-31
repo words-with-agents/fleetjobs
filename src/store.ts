@@ -255,19 +255,24 @@ export async function withLock<T>(
   try {
     return await fn();
   } finally {
-    await release(lock, exitDeadline);
+    await release(lock, tmp, exitDeadline);
   }
 }
 
 /** A bounded lock left behind is reclaimable once its supervisor exits. */
-async function release(lock: string, exitDeadline: number): Promise<void> {
-  for (;;) {
+async function release(lock: string, tmp: string, exitDeadline: number): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
     try {
       await unlink(lock);
       return;
     } catch (error) {
       // The whole store was removed.
       if (errorCode(error) === "ENOENT" || Date.now() >= exitDeadline) return;
+      if (attempt >= 4 && exitDeadline === Infinity) {
+        // Move the lock aside for pruneLockFiles if only unlink is failing.
+        await rename(lock, tmp + ".released");
+        return;
+      }
       await sleep(50);
     }
   }
@@ -306,7 +311,7 @@ async function clearDead(lock: string, tmp: string, held: string): Promise<void>
 async function pruneLockFiles(now: number): Promise<void> {
   const dir = storeDir();
   for (const name of await readdir(dir)) {
-    if (!/^(?:queue|trust)\.lock\.\d+\.[0-9a-f]{6}$/.test(name)) continue;
+    if (!/^(?:queue|trust)\.lock\.\d+\.[0-9a-f]{6}(?:\.released)?$/.test(name)) continue;
     const file = join(dir, name);
     try {
       if (now - statSync(file).mtimeMs / 1000 < 60) continue;

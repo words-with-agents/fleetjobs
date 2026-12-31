@@ -271,7 +271,14 @@ export async function runNight(
       // Opening the output or spawning the command can fail before there is a child.
       exit = 127;
     } finally {
-      if (out !== undefined) closeSync(out);
+      if (out !== undefined) {
+        try {
+          closeSync(out);
+        } catch {
+          // A delayed output error must not cause another run of the command.
+          base.warn?.(`night job ${id} could not close its output`);
+        }
+      }
     }
     for (let attempt = 0; ; attempt++) {
       try {

@@ -46,6 +46,7 @@ import {
   pruneJobs,
   readCurrentLogDelta,
   self,
+  setKey,
   shareWaits,
   storeDir,
   watched,
@@ -360,6 +361,15 @@ async function queueUp(keys: DirWatch): Promise<boolean> {
         : await hostStates(storeDir(), config, transportFor, Date.now() / 1000);
     return checkSlot(job, announce ? 0 : TICK_MS, async () => {
       const jobs = await liveJobs();
+      // A client killed before readiness can leave a key that another reader pruned.
+      if (!jobs.some((other) => other.id === job.id)) {
+        if (jobs.some((other) => other.key === job.key)) {
+          cancelled = true;
+          return "cancelled";
+        }
+        await setKey(job.key, job.id);
+        jobs.push(job);
+      }
       const running = jobs.filter((j) => j.state === "running");
       const local = localState(machine.proc);
       // The scheduler counts time in milliseconds; records and usage are in seconds.

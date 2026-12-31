@@ -137,7 +137,7 @@ export function localTransport(dir: string): Transport {
 function scriptTransport(reach: Reach): Transport {
   /** Runs host.ts to the end and returns its stdout. */
   const call = async (h: Host, args: string[], timeoutMs?: number): Promise<string> => {
-    const child = reach.start(h, args);
+    const child = piped(reach.start(h, args));
     child.stdin!.end();
     const timer =
       timeoutMs === undefined ? undefined : setTimeout(() => child.kill("SIGKILL"), timeoutMs);
