@@ -46,6 +46,7 @@ import {
   readCurrentLogDelta,
   self,
   shareWaits,
+  startTime,
   storeDir,
   watched,
   writeJob,
@@ -205,9 +206,14 @@ let timedOut = false;
 let queuedAt = job.submittedAt;
 const waitMs = new Map<string, number>();
 let timingWrite = Promise.resolve();
-function commandTiming(startedAt: number | undefined): Promise<void> {
-  const { commandStartedAt: _previous, ...rest } = job;
-  const record = startedAt === undefined ? rest : { ...rest, commandStartedAt: startedAt };
+function commandTiming(startedAt: number | undefined, pid?: number, scope?: string): Promise<void> {
+  const { commandStartedAt: _previous, command: _ended, ...rest } = job;
+  const start = pid === undefined ? undefined : startTime(pid);
+  const record = {
+    ...rest,
+    ...(startedAt === undefined ? {} : { commandStartedAt: startedAt }),
+    ...(start === undefined ? {} : { command: { pid: pid!, start, scope } }),
+  };
   job = record;
   // Status is best-effort: a failed timing write must not block copy-back or job completion.
   timingWrite = timingWrite.then(() => writeJob(record)).catch(() => undefined);

@@ -1615,6 +1615,7 @@ describe("which jobs may leave", () => {
       ANTHROPIC_AUTH_TOKEN: "session",
       CLAUDE_CODE_SESSION_ID: "session",
       FLEETJOBS_REMOTE: "1",
+      FLEETJOBS_JOB_ID: "parent",
       VITEHUB_HOST: "cloudflare",
       NPM_TOKEN: "s3cret",
       api_key: "s3cret",

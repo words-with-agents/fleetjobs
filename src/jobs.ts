@@ -5,13 +5,13 @@ import { closeSync, existsSync, openSync, readFileSync, realpathSync, statSync }
 import { mkdir, open, type FileHandle } from "node:fs/promises";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import type { Readable } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { callerEnv, eligibility, readRemoteConfig } from "./remote.ts";
 import { HEAVY_DEFAULT_SECONDS, queueLane } from "./policy.ts";
 import { JOB_SCHEMA, type Job, type Sinks } from "./schema.ts";
 import {
   addWaiter,
-  alive,
   configFile,
   ensureStore,
   inStore,
@@ -22,8 +22,12 @@ import {
   liveJobs,
   loggedSince,
   newId,
+  ORPHAN_KILL_SECONDS,
+  orphaned,
   readJob,
   setKey,
+  signalOrphan,
+  stopOverdue,
   storeDir,
   withLock,
 } from "./store.ts";
@@ -221,6 +225,7 @@ export async function follow(id: string, output?: Sinks): Promise<number> {
   const unwatch = await addWaiter(id);
   // Watching starts before the first read, so no change slips between a read and the wait.
   const folder = watchDir(jobDir(id), FOLLOW_GAP_MS);
+  let told = false;
   try {
     if (output !== undefined) {
       for (const name of ["stdout", "stderr"] as const)
@@ -230,13 +235,23 @@ export async function follow(id: string, output?: Sinks): Promise<number> {
       const job = (await readJob(id))!;
       await pump();
       if (job.state === "done") return job.exit!;
-      if (!alive(job.owner)) {
-        // The owner may have written the final record just before it exited.
-        if ((await readJob(id))?.state === "done") continue;
+      if (!live(job)) {
+        // The owner may have published the command or its result while we pumped output.
+        const latest = await readJob(id);
+        if (latest !== undefined && (latest.state === "done" || live(latest))) continue;
         throw new Error(
           `Job ${id} lost its supervisor (pid ${job.owner.pid}) before it ended, so it has no exit code.`,
         );
       }
+      if (!told && orphaned(job)) {
+        told = true;
+        output?.stderr(
+          Buffer.from(
+            `fleetjobs: job ${id} lost its supervisor, so its result will be lost. This waits until its command ends; run it again after that.\n`,
+          ),
+        );
+      }
+      stopOverdue(job);
       // A dead supervisor sends no event, so the wait is still bounded.
       await folder.next(FOLLOW_MS);
     }
@@ -257,10 +272,24 @@ export async function listJobs(): Promise<Job[]> {
   return jobs.sort((a, b) => a.submittedAt - b.submittedAt);
 }
 
-/** Asks the job's supervisor to stop it and resolves once the record is done. */
-export async function cancelJob(id: string): Promise<void> {
+/**
+ * Asks the job's supervisor to stop it and resolves once the record is done. Without a supervisor
+ * it stops the command itself, and resolves with a line that says so.
+ */
+export async function cancelJob(id: string): Promise<string | undefined> {
   const job = await readJob(id);
   if (job === undefined) throw new Error(`No job ${id}.`);
+  if (orphaned(job)) {
+    signalOrphan(job, "SIGTERM");
+    const killAt = Date.now() + ORPHAN_KILL_SECONDS * 1000;
+    while (orphaned(job)) {
+      if (Date.now() > killAt + ORPHAN_KILL_SECONDS * 1000)
+        throw new Error(`Could not confirm that job ${id} stopped after its supervisor died.`);
+      if (Date.now() > killAt) signalOrphan(job, "SIGKILL");
+      await sleep(100);
+    }
+    return `Job ${id} had lost its supervisor. Its command is stopped now, and it has no result.`;
+  }
   if (!live(job)) return;
   process.kill(job.owner.pid, "SIGINT");
   await follow(id);
