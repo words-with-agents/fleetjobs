@@ -64,7 +64,7 @@ export async function canOffload(argv: string[], cwd: string): Promise<boolean> 
   return !("local" in eligibility(placement, await readRemoteConfig(configFile())));
 }
 
-/** Starts a job, or returns the live job with the same working directory and argv. */
+/** Starts a job, or returns the live job with the same working directory, argv and variables. */
 export async function submitJob(
   argv: string[],
   options: SubmitOptions = {},
@@ -77,7 +77,12 @@ export async function submitJob(
   const max =
     limit === undefined ? (requested === "light" ? 300 : HEAVY_DEFAULT_SECONDS) : Number(limit);
   const lane = queueLane(requested, max);
-  const key = jobKey(cwd, argv);
+  const placement = placementOf(argv, cwd, options.remote);
+  // A command run again with another value in a variable is another job, with its own result.
+  const key = jobKey(cwd, argv, {
+    ...placement.env,
+    ...Object.fromEntries((placement.secretEnv ?? []).map((name) => [name, process.env[name]])),
+  });
   const worktree = worktreeOf(cwd);
   const repo = repoOf(worktree);
   const spec: Omit<Job, "owner"> = {
@@ -85,7 +90,7 @@ export async function submitJob(
     id: newId(),
     key,
     lane,
-    ...placementOf(argv, cwd, options.remote),
+    ...placement,
     class: "normal",
     worktree,
     ...(repo === undefined ? {} : { repo }),

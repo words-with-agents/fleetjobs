@@ -51,10 +51,25 @@ export async function ensureStore(): Promise<void> {
 
 export const newId = (): string => randomBytes(5).toString("hex");
 
-/** Equal working directory and argv give the same key, so a second call follows the first. */
-export function jobKey(cwd: string, argv: readonly string[]): string {
+/**
+ * Equal working directory, argv and caller variables give the same key, so a second call follows
+ * the first. Only the hash holds the values, which may be secrets.
+ */
+export function jobKey(
+  cwd: string,
+  argv: readonly string[],
+  env: Readonly<Record<string, string | undefined>>,
+): string {
   return createHash("sha256")
-    .update(JSON.stringify([cwd, argv]))
+    .update(
+      JSON.stringify([
+        cwd,
+        argv,
+        Object.keys(env)
+          .toSorted((a, b) => (a < b ? -1 : 1))
+          .map((name) => [name, env[name]]),
+      ]),
+    )
     .digest("hex")
     .slice(0, 16);
 }

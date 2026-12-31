@@ -402,6 +402,21 @@ describe("queued jobs", () => {
     expect(await following).toBe(0);
   }, 15_000);
 
+  it("follows an equal call, and runs one that sets another value in a variable", async () => {
+    await config({ heavy: 2 });
+    const argv = ["sh", "-c", 'sleep 0.3; echo "$ROWS_N"'];
+    process.env.ROWS_N = "9000";
+    const first = await submit(argv, { cwd: dir });
+    expect(await submit(argv, { cwd: dir })).toBe(first);
+    process.env.ROWS_N = "12000";
+    const second = await submit(argv, { cwd: dir });
+    delete process.env.ROWS_N;
+    expect(second).not.toBe(first);
+    await Promise.all([wait(first), wait(second)]);
+    expect(await readFile(join(jobDir(first), "stdout"), "utf8")).toBe("9000\n");
+    expect(await readFile(join(jobDir(second), "stdout"), "utf8")).toBe("12000\n");
+  });
+
   it("gives a submitted job six times as long as a blocking one", () => {
     const blocking = job({ blocking: true });
     expect(abandoned(blocking, 599, {})).toBe(false);
