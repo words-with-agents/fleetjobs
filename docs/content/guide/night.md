@@ -22,7 +22,7 @@ PATH=/home/me/.local/share/pnpm:/usr/local/bin:/usr/bin:/bin
 30 2 * * * fj night run
 ```
 
-Each run executes `queued` and `accepted` jobs in ID (queue) order in their working directories, calling `fj` with `FLEETJOBS_NIGHT_RUN=1` so another kill is not re-queued. A light job runs with `--light`. A job whose folder is gone becomes `skipped`. The run also deletes entries of the night queue that have not changed for 14 days.
+Each run executes `queued` and `accepted` jobs in ID (queue) order in their working directories, calling `fj` with `FLEETJOBS_NIGHT_RUN=1` so another kill is not re-queued. A light job runs with `--light`. A job whose folder is gone becomes `skipped`. A job whose night run was killed is `queued` again. The run also deletes entries of the night queue that have not changed for 14 days.
 
 ```sh
 fj night run

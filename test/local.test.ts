@@ -942,6 +942,27 @@ describe("the night queue", () => {
     expect((await showNight(night(), id))[0]).toMatch(/\[done 0\]$/);
   });
 
+  it("runs again a job whose night run was killed", async () => {
+    const id = await addNight(night(), job({}), {});
+    const killed = spawn(process.execPath, [
+      "--input-type=module",
+      "-e",
+      `import { runNight } from "${new URL("../src/night.ts", import.meta.url).href}";
+       await runNight(process.argv[1], { env: { HOME: ${JSON.stringify(dir)} }, cli: ["sh", "-c", "sleep 5"] });`,
+      night(),
+    ]);
+    await vi.waitFor(
+      async () => expect((await showNight(night(), id))[0]).toMatch(/\[running\]$/),
+      10_000,
+    );
+    await expect(decideNight(night(), id, "reject")).rejects.toThrow("is running already");
+    killed.kill("SIGKILL");
+    await once(killed, "exit");
+    expect((await showNight(night(), id))[0]).toMatch(/\[queued\]$/);
+    expect(await runNight(night(), base())).toBe(1);
+    expect((await showNight(night(), id))[0]).toMatch(/\[done 0\]$/);
+  });
+
   it("allows overlapping runs to forget the same expired rejection", async () => {
     const id = await addNight(night(), job({}), {});
     await decideNight(night(), id, "reject");
