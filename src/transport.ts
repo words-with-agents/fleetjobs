@@ -206,9 +206,15 @@ function scriptTransport(reach: Reach): Transport {
         "--exclude-standard",
         "--directory",
       ]);
-      const tracked = paths(await output("git", ["-C", m.root, "ls-files", "-z"])).filter(
-        (path) => !/^([.]fleetjobs-|[.]pnpm-store\/)/.test(path) && !path.split("/").some(secret),
-      );
+      const tracked: string[] = [];
+      const submodules = new Set<string>();
+      // Git tracks a submodule's commit, but rsync would descend into its checkout.
+      for (const entry of paths(await output("git", ["-C", m.root, "ls-files", "-z", "--stage"]))) {
+        const path = entry.slice(entry.indexOf("\t") + 1);
+        if (entry.startsWith("160000 ")) submodules.add(path);
+        else if (!/^([.]fleetjobs-|[.]pnpm-store\/)/.test(path) && !path.split("/").some(secret))
+          tracked.push(path);
+      }
       const target = await reach.mirror(h, m.root);
       // --files-from follows intermediate links, including a directory replaced since git add.
       const directories = new Map<string, boolean>();
@@ -246,10 +252,13 @@ function scriptTransport(reach: Reach): Transport {
         throw new Error(`rsync exited ${code}: ${stderr.trim().slice(0, 400)}`);
       };
       const all = ["--delete", `--max-size=${MAX_BYTES}`, "--filter=merge -"];
-      const rules = rsyncRules(
-        tracked,
-        paths(ignored).filter((path) => !/(^|\/)(dist|\.nuxt|\.vitehub)\/$/.test(path)),
-      );
+      const rules = [
+        ...Array.from(submodules, (path) => `H ${anchored(path)}`),
+        ...rsyncRules(
+          tracked,
+          paths(ignored).filter((path) => !/(^|\/)(dist|\.nuxt|\.vitehub)\/$/.test(path)),
+        ),
+      ];
       // A vanished file can protect an old copy from --delete. Refresh the file list
       // once, so temporary files that keep disappearing cannot stall the job.
       if ((await copy(all, rules)) === 24) await copy(all, rules);

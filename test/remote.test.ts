@@ -654,6 +654,18 @@ exit 24
     },
   );
 
+  it("leaves files inside submodules off the host", async () => {
+    const commit = execFileSync("git", ["-C", repo(), "rev-parse", "HEAD"], {
+      encoding: "utf8",
+    }).trim();
+    git("update-index", "--add", "--cacheinfo", `160000,${commit},src/vendor`);
+    await mkdir(join(repo(), "src/vendor"));
+    await writeFile(join(repo(), "src/vendor/file"), "nested");
+    await localTransport(hosts()).sync(host(), mirrorOf(job()));
+    const mirror = join(hosts(), "h1", "overflow", `mirror${repo()}`);
+    expect(existsSync(join(mirror, "src/vendor/file"))).toBe(false);
+  });
+
   it("removes staged deletions beside installed files", async () => {
     await mkdir(join(repo(), "node_modules"));
     await writeFile(join(repo(), "node_modules/fixture"), "tracked");
