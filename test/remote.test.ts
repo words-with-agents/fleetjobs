@@ -639,6 +639,20 @@ exit 24
     expect((await runOn(["cat", path])).stdout).toBe("tracked\n");
   });
 
+  it.each(["src/coverage", "node_modules"])(
+    "copies only tracked files inside %s",
+    async (folder) => {
+      const dir = join(folder, "nested");
+      await mkdir(join(repo(), dir), { recursive: true });
+      await writeFile(join(repo(), dir, "fixture.ts"), "tracked");
+      await writeFile(join(repo(), dir, "generated.json"), "{}");
+      git("add", "-f", join(dir, "fixture.ts"));
+      await localTransport(hosts()).sync(host(), mirrorOf(job()));
+      const mirror = join(hosts(), "h1", "overflow", `mirror${repo()}`);
+      expect(await readdir(join(mirror, dir))).toEqual(["fixture.ts"]);
+    },
+  );
+
   it("sends a large file only when git tracks it and it is no secret", async () => {
     const secret = "a/b/c/d/e/.env.big";
     await mkdir(join(repo(), dirname(secret)), { recursive: true });
