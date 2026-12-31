@@ -41,6 +41,7 @@ import {
   endJob,
   errorCode,
   liveJobs,
+  LockReleaseError,
   type LogCursor,
   parseJob,
   pruneJobs,
@@ -468,6 +469,8 @@ async function queueUp(keys: DirWatch): Promise<boolean> {
     const announce = saidAt === undefined || now() - saidAt >= WAIT_REPEAT_SECONDS;
     const queued = job;
     const reason = await look(announce).catch((error: unknown) => {
+      // Only exiting frees our own lock when neither unlink nor rename works.
+      if (error instanceof LockReleaseError) throw error;
       // A full disk or a damaged file ends no job: the next look can work.
       job = queued;
       unsaved = true;

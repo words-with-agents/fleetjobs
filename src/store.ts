@@ -259,6 +259,8 @@ export async function withLock<T>(
   }
 }
 
+export class LockReleaseError extends Error {}
+
 /** A bounded lock left behind is reclaimable once its supervisor exits. */
 async function release(lock: string, tmp: string, exitDeadline: number): Promise<void> {
   for (let attempt = 0; ; attempt++) {
@@ -270,7 +272,11 @@ async function release(lock: string, tmp: string, exitDeadline: number): Promise
       if (errorCode(error) === "ENOENT" || Date.now() >= exitDeadline) return;
       if (attempt >= 4 && exitDeadline === Infinity) {
         // Move the lock aside for pruneLockFiles if only unlink is failing.
-        await rename(lock, tmp + ".released");
+        try {
+          await rename(lock, tmp + ".released");
+        } catch (cause) {
+          throw new LockReleaseError(`Could not release ${lock}: ${String(cause)}`, { cause });
+        }
         return;
       }
       await sleep(50);

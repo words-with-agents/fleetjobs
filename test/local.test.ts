@@ -914,8 +914,17 @@ describe("the night queue", () => {
     await mkdir(join(night(), first));
     await writeFile(join(night(), first, "entry.json"), JSON.stringify({ ...record, id: first }));
     const ids = [first, id];
+    const blocked = "0101-000000-1";
+    await mkdir(join(night(), blocked));
+    await writeFile(
+      join(night(), blocked, "entry.json"),
+      JSON.stringify({ ...record, id: blocked }),
+    );
+    await mkdir(join(night(), blocked, `entry.json.${process.pid}`));
     await mkdir(join(night(), first, "out"));
     expect(await runNight(night(), base())).toBe(2);
+    expect((await showNight(night(), first))[0]).toContain("[done 127]");
+    expect((await showNight(night(), blocked))[0]).toContain("[queued]");
     for (const [index, id] of ids.entries()) {
       const record = await readFile(join(night(), id, "entry.json"), "utf8");
       expect(JSON.parse(record)).toMatchObject({ state: "done", exit: index === 0 ? 127 : 0 });

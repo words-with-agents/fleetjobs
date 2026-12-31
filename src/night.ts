@@ -205,7 +205,10 @@ async function lastLines(path: string, count: number): Promise<string[]> {
 /** The job's state line and the last 60 lines of its output. */
 export async function showNight(dir: string, id: string): Promise<string[]> {
   const entry = await readEntry(dir, id);
-  const lines = await lastLines(join(dir, id, "out"), 60);
+  const lines = await lastLines(join(dir, id, "out"), 60).catch(() => {
+    // The saved result still matters when output cannot be read.
+    return [];
+  });
   return [
     `${what(entry)} [${entry.state}${entry.exit === undefined ? "" : ` ${entry.exit}`}]`,
     ...lines,
@@ -223,24 +226,32 @@ export async function runNight(
 ): Promise<number> {
   let ran = 0;
   for (const id of await entryIds(dir)) {
+    const warn = (error: unknown): void => base.warn?.(`night job ${id}: ${String(error)}`);
     // A decision or another runner can get here while the previous job runs.
     const entry = await withLock(async () => {
-      // Another runner removed an expired entry, or it is damaged and `fj night list` says so.
-      const current = await findEntry(dir, id).catch(() => undefined);
-      if (!current) return;
-      if (current.state !== "queued" && current.state !== "accepted") {
-        const path = join(dir, id);
-        if (Date.now() - (await stat(path)).mtimeMs > KEEP_SECONDS * 1000)
-          await rm(path, { recursive: true });
+      try {
+        const current = await findEntry(dir, id);
+        if (!current) return;
+        if (current.state !== "queued" && current.state !== "accepted") {
+          const path = join(dir, id);
+          if (Date.now() - (await stat(path)).mtimeMs > KEEP_SECONDS * 1000)
+            await rm(path, { recursive: true });
+          return;
+        }
+        await writeEntry(dir, { ...current, state: "running", owner: self() });
+        return current;
+      } catch (error) {
+        // Leave an unclaimed job for the next run and let the others start.
+        warn(error);
         return;
       }
-      await writeEntry(dir, { ...current, state: "running", owner: self() });
-      return current;
     }, dirname(dir));
     if (!entry) continue;
     const stat_ = await stat(entry.cwd).catch(() => undefined);
     if (!stat_?.isDirectory()) {
-      await writeEntry(dir, { ...entry, state: "skipped", why: `${entry.cwd} is gone` });
+      await writeEntry(dir, { ...entry, state: "skipped", why: `${entry.cwd} is gone` }).catch(
+        warn,
+      );
       continue;
     }
     let out: number | undefined;
