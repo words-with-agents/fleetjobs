@@ -3,7 +3,7 @@
 // on the host side, so a test exercises the same slots, install and copy-back code as a host.
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { lstat, mkdir, open, readlink, writeFile } from "node:fs/promises";
 import { dirname, extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,41 +29,77 @@ const SSH_OPTIONS = [
 // Whole-second comparisons miss same-size edits between runs, in either direction.
 const RSYNC_COPY = ["-a", "--modify-window=-1", "--from0"];
 
+const MAX_BYTES = 50 * 1024 * 1024;
+/** Folders an install or a job makes again. */
+const MADE_FOLDERS = [
+  "node_modules",
+  ".output",
+  ".wrangler",
+  ".data",
+  "coverage",
+  ".turbo",
+  ".cache",
+  ".vercel",
+  ".netlify",
+];
+const LEFT_OUT_FILE = /\.(?:pem|log)$|^\.DS_Store$/;
+export const SECRET = /^(\.env(?:\.|$)|\.dev\.vars)/;
+export const NOT_SECRET = /\.(example|sample|template)$|^\.env\.dist$/;
+const secret = (name: string): boolean => SECRET.test(name) && !NOT_SECRET.test(name);
+
 /**
- * Left out of the mirror: what an install makes, git metadata, secrets, caches and build output
- * the job makes again. dist, .nuxt and .vitehub go along, because a typecheck or test may read them.
+ * The includes that let tracked files through the filters below: a source folder can be called
+ * coverage and a fixture sample.log, and the host's checkout must have what git has.
  */
-const rsyncFilters = (fixtures: string[]) => [
-  "--exclude=node_modules/",
+function trackedIncludes(tracked: readonly string[]): string[] {
+  const included = new Set<string>();
+  for (const path of tracked) {
+    const folders = path.split("/");
+    const name = folders.pop()!;
+    const first = folders.findIndex(
+      (folder) =>
+        MADE_FOLDERS.includes(folder) || LEFT_OUT_FILE.test(folder) || SECRET.test(folder),
+    );
+    if (first >= 0) {
+      for (let i = first; i < folders.length; i++)
+        included.add(`${folders.slice(0, i + 1).join("/")}/`);
+    }
+    if (first >= 0 || LEFT_OUT_FILE.test(name) || SECRET.test(name) || name === "node_modules")
+      included.add(path);
+  }
+  return [...included].map((path) => `+ ${anchored(path)}`);
+}
+
+/**
+ * rsync's rules, first match first. Left out of the mirror unless git tracks it: what an install
+ * makes, git metadata, secrets, caches and build output the job makes again. `H` hides a name on
+ * the sender only, so --delete removes it from a reused mirror; `-` also keeps what the host made.
+ */
+const rsyncRules = (tracked: readonly string[], ignored: readonly string[]): string[] => [
+  ...trackedIncludes(tracked),
+  // What the host installed beside a tracked file must stay.
+  ...MADE_FOLDERS.map((name) => `- ${name}/**`),
+  "- node_modules/",
   // A worktree may link its node_modules to another checkout's. Hidden on the sender only, so
   // --delete removes a link an earlier copy left where the host installs.
-  "--filter=H node_modules",
-  "--exclude=.git",
-  "--exclude=/.fleetjobs-*",
-  "--exclude=/.pnpm-store/",
-  "--exclude=.env",
-  "--exclude=.env.*",
-  "--exclude=.dev.vars*",
-  ...fixtures,
-  // Hide untracked keys on the sender so deleted fixtures disappear from reused mirrors.
-  "--filter=H *.pem",
-  "--include=dist/",
-  "--include=.nuxt/",
-  "--include=.vitehub/",
-  // Git decides what else is ignored, from the list passed on stdin. rsync's own ':- .gitignore'
-  // filter has no '!' negation, which once left a tracked symlink dangling on the mirror.
-  // Hide these paths only on the sender so --delete removes stale copies on a reused mirror.
-  "--filter=merge,-s -",
-  "--exclude=.output/",
-  "--exclude=.wrangler/",
-  "--exclude=.data/",
-  "--exclude=coverage/",
-  "--exclude=.turbo/",
-  "--exclude=.cache/",
-  "--exclude=.vercel/",
-  "--exclude=.netlify/",
-  "--exclude=*.log",
-  "--exclude=.DS_Store",
+  "H node_modules",
+  "- .git",
+  "- /.fleetjobs-*",
+  "- /.pnpm-store/",
+  "H .env",
+  "H .env.*",
+  "H .dev.vars*",
+  "H *.pem",
+  // dist, .nuxt and .vitehub go along, because a typecheck or test may read them.
+  "+ dist/",
+  "+ .nuxt/",
+  "+ .vitehub/",
+  // Git decides what else is ignored. rsync's own ':- .gitignore' filter has no '!' negation, which
+  // once left a tracked symlink dangling on the mirror.
+  ...ignored.map((path) => `H ${anchored(path)}`),
+  ...MADE_FOLDERS.map((name) => `- ${name}/`),
+  "H *.log",
+  "H .DS_Store",
 ];
 
 // host.ts sits next to this module: host.ts beside the source, host.mjs in dist.
@@ -136,9 +172,14 @@ export function localTransport(dir: string): Transport {
 
 function scriptTransport(reach: Reach): Transport {
   /** Runs host.ts to the end and returns its stdout. */
-  const call = async (h: Host, args: string[], timeoutMs?: number): Promise<string> => {
+  const call = async (
+    h: Host,
+    args: string[],
+    timeoutMs?: number,
+    input?: string,
+  ): Promise<string> => {
     const child = piped(reach.start(h, args));
-    child.stdin!.end();
+    child.stdin!.end(input);
     const timer =
       timeoutMs === undefined ? undefined : setTimeout(() => child.kill("SIGKILL"), timeoutMs);
     const { code, stdout, stderr } = await collect(child);
@@ -157,30 +198,71 @@ function scriptTransport(reach: Reach): Transport {
 
     async sync(h, m) {
       const ignored = await output("git", ["-C", m.root, ...ignoredArgs]);
-      const excludes = excludedPaths(ignored).map(anchored).join("\0");
-      // A .pem that git tracks is a fixture the repository already shares, not a key.
-      const fixtures = (await output("git", ["-C", m.root, "ls-files", "-z", "--", "*.pem"]))
-        .split("\0")
-        .filter((path) => path !== "")
-        .map((path) => `--include=${anchored(path)}`);
+      const tracked: string[] = [];
+      const submodules = new Set<string>();
+      // Git tracks a submodule's commit, but rsync would descend into its checkout.
+      for (const entry of paths(await output("git", ["-C", m.root, "ls-files", "-z", "--stage"]))) {
+        const path = entry.slice(entry.indexOf("\t") + 1);
+        if (entry.startsWith("160000 ")) submodules.add(path);
+        else if (!/^([.]fleetjobs-|[.]pnpm-store\/)/.test(path) && !path.split("/").some(secret))
+          tracked.push(path);
+      }
       const target = await reach.mirror(h, m.root);
-      for (let attempt = 0; ; attempt++) {
+      // Avoid inspecting files through a directory replaced by a link since git add.
+      const directories = new Map<string, boolean>();
+      const inside = (dir: string): boolean => {
+        if (dir === ".") return true;
+        if (!directories.has(dir))
+          directories.set(
+            dir,
+            inside(dirname(dir)) &&
+              lstatSync(join(m.root, dir), { throwIfNoEntry: false })?.isDirectory() === true,
+          );
+        return directories.get(dir)!;
+      };
+      const present: string[] = [];
+      const large: string[] = [];
+      const fixtures: string[] = [];
+      for (const path of tracked) {
+        if (!inside(dirname(path))) continue;
+        const file = lstatSync(join(m.root, path), { throwIfNoEntry: false });
+        if (file) present.push(path);
+        if (file?.isFile() && file.size > MAX_BYTES) large.push(path);
+        if (file && path.split("/").some((part) => MADE_FOLDERS.includes(part)))
+          fixtures.push(path);
+      }
+      const list = [...new Set([...fixtures, ...large])].join("\0");
+      await call(h, ["fixtures", m.root, String(Buffer.byteLength(list))], undefined, list);
+      const copy = async (options: string[], list: string[]): Promise<number> => {
         const rsync = startRsync([
           ...RSYNC_COPY,
-          "--delete",
-          "--max-size=50m",
+          ...options,
           ...target.options,
-          ...rsyncFilters(fixtures),
           `${m.root}/`,
           target.path,
         ]);
-        rsync.stdin!.end(excludes);
+        rsync.stdin!.end(list.map((line) => `${line}\0`).join(""));
         const { code, stderr } = await collect(rsync);
-        // A vanished file can protect an old copy from --delete. Refresh the file list
-        // once, so temporary files that keep disappearing cannot stall the job.
-        if (code === 24 && attempt === 0) continue;
-        if (code === 0 || code === 24) return;
+        if (code === 0 || code === 24) return code;
         throw new Error(`rsync exited ${code}: ${stderr.trim().slice(0, 400)}`);
+      };
+      const all = ["--delete", `--max-size=${MAX_BYTES}`, "--filter=merge -"];
+      const rules = [
+        ...Array.from(submodules, (path) => `H ${anchored(path)}`),
+        ...rsyncRules(present, excludedPaths(ignored)),
+      ];
+      // A vanished file can protect an old copy from --delete. Refresh the file list
+      // once, so temporary files that keep disappearing cannot stall the job.
+      if ((await copy(all, rules)) === 24) await copy(all, rules);
+      // Traverse from the root so rsync never follows a parent link swapped in during sync.
+      if (large.length > 0) {
+        const includes = new Set<string>();
+        for (const path of large) {
+          for (let dir = dirname(path); dir !== "."; dir = dirname(dir))
+            includes.add(`+ ${anchored(dir)}/`);
+          includes.add(`+ ${anchored(path)}`);
+        }
+        await copy(["--filter=merge -"], [...includes, "- *"]);
       }
     },
 
@@ -281,6 +363,9 @@ function scriptTransport(reach: Reach): Transport {
     },
   };
 }
+
+/** The paths git printed with -z. */
+const paths = (text: string): string[] => text.split("\0").filter((path) => path !== "");
 
 export const ignoredArgs = ["ls-files", "-z", "-o", "-i", "--exclude-standard", "--directory"];
 

@@ -15,6 +15,8 @@ import {
   excludedPaths,
   ignoredArgs,
   localTransport,
+  NOT_SECRET,
+  SECRET,
   probeAnswer,
   sshTransport,
 } from "./transport.ts";
@@ -268,9 +270,6 @@ function repoSlug(root: string): string | undefined {
 
 const glob = (pattern: string): RegExp =>
   new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", "[^/]*")}$`);
-
-const SECRET = /^(\.env(?:\.|$)|\.dev\.vars)/;
-const NOT_SECRET = /\.(example|sample|template)$|^\.env\.dist$/;
 
 /**
  * The first file within four levels of `root` that holds secrets. A .pem in `fixtures`, the ones
