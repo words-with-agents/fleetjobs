@@ -203,6 +203,9 @@ function scriptTransport(reach: Reach): Transport {
         "--",
         ...argv,
       ]);
+      // SSH can exit before reading the environment. Its close event still ends the run.
+      child.stdin!.on("error", () => {});
+      child.on("error", (error) => out.stderr(Buffer.from(`${error.message}\n`)));
       // The first line on stdin, so values never show on the ssh command line that `ps` lists.
       child.stdin!.write(`${JSON.stringify(env ?? {})}\n`);
       child.stdout!.on("data", (chunk: Buffer) => out.stdout(chunk));

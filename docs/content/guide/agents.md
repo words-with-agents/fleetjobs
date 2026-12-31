@@ -60,7 +60,7 @@ until fj flock -n -E 69 /run/lock/emulator.lock ./measure.sh; code=$?; [ $code -
 
 The second line returns the command's own exit code. `69` stands for a busy lock here: pick a code your command never returns. Each try queues again, and nothing keeps the lock for it, so busier work can win it every time.
 
-- **Same command twice.** A second identical `fj submit` in the same folder prints only the ID. A second `fj <cmd>` follows that job (later edits and variable changes are not in its result) and prints, when the job ends:
+- **Same command twice.** A second identical `fj submit` in the same folder, with the same variables set for it, prints only the ID. A second `fj <cmd>` follows that job (later edits are not in its result) and prints, when the job ends:
 
 ```text [stderr]
 fleetjobs run: ok. 1 info job 8cc19b0140 exited 0.

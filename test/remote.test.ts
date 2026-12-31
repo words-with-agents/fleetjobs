@@ -38,6 +38,14 @@ const host = (name = "h1", fields: Partial<Host> = {}): Host => ({
   ...fields,
 });
 
+/** A slot or lock a dead job left, whose pid the kernel has since given to this process. */
+async function reused(name: string): Promise<void> {
+  const left = join(hosts(), "h1", "overflow", name);
+  await mkdir(left, { recursive: true });
+  await writeFile(join(left, "pid"), String(process.pid));
+  await writeFile(join(left, "start"), "1");
+}
+
 /** A host's home with overflow switched on. */
 async function enable(name = "h1"): Promise<void> {
   await mkdir(join(hosts(), name, "overflow"), { recursive: true });
@@ -536,7 +544,8 @@ exit 24
     const left = join(tmps, "legacy");
     const live = join(tmps, `job-${process.pid}-abcdef`);
     const locked = join(tmps, "blocked");
-    for (const path of [left, live, locked]) {
+    const taken = join(tmps, `job-${process.pid}-1-abcdef`);
+    for (const path of [left, live, locked, taken]) {
       await mkdir(path);
       await writeFile(join(path, "a.txt"), "old\n");
       await utimes(path, 1, 1);
@@ -552,6 +561,44 @@ exit 24
     expect(dirname(tmp)).toBe(tmps);
     expect(existsSync(tmp)).toBe(false);
     expect(existsSync(left)).toBe(false);
+    expect(existsSync(taken)).toBe(false);
+  });
+
+  it("takes a slot and an install lock whose dead holder's pid names another process now", async () => {
+    await reused("fleetjobs-slot-1");
+    await reused("pruning");
+    const bin = join(hosts(), "h1", ".local", "bin");
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, "pnpm"), "#!/bin/sh\n", { mode: 0o755 });
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "");
+    const result = await runOn(["true"], { max: 10 });
+    expect(result.exit).toBe(0);
+  });
+
+  // Running jobs keep the version that started them, so two versions share a host after an update.
+  it("shares slots with jobs of an earlier version, which know a holder by its pid alone", async () => {
+    const slot = join(hosts(), "h1", "overflow", "fleetjobs-slot-1");
+    await mkdir(slot, { recursive: true });
+    await writeFile(join(slot, "pid"), String(process.pid));
+    expect(await localTransport(hosts()).probe(host())).toMatchObject({ free: 0 });
+    await rm(slot, { recursive: true });
+    const { stdout } = await runOn([
+      "sh",
+      "-c",
+      "kill -0 $(cat ~/overflow/fleetjobs-slot-1/pid) && echo alive",
+    ]);
+    expect(stdout).toBe("alive\n");
+  });
+
+  it("ends with the job when a process it left keeps the output open", async () => {
+    const started = Date.now();
+    const result = await runOn([
+      "sh",
+      "-c",
+      "(for i in $(seq 60); do echo tick >&2; sleep 0.25; done) & echo hi; exit 3",
+    ]);
+    expect(result).toMatchObject({ exit: 3, stdout: "hi\n" });
+    expect(Date.now() - started).toBeLessThan(12_000);
   });
 
   it("leaves git metadata and ignored output out of the mirror", async () => {
@@ -1987,6 +2034,15 @@ describe("mirror eviction on a host", () => {
   it("evicts an idle mirror containing a non-UTF-8 directory", async () => {
     const idle = await mirrorAt("idle", 4 * 24 * HOUR);
     execFileSync("bash", ["-c", `mkdir $'\\xff'`], { cwd: idle });
+    evict();
+    expect(existsSync(idle)).toBe(false);
+  });
+
+  it("evicts past a lock whose dead holder's pid names another process now", async () => {
+    // The job must not start an eviction of its own.
+    await writeFile(join(overflow(), ".fleetjobs-evicted"), "");
+    const idle = await mirrorAt("idle", 4 * 24 * HOUR);
+    await reused("evicting");
     evict();
     expect(existsSync(idle)).toBe(false);
   });

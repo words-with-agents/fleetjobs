@@ -467,9 +467,10 @@ async function finish(exit: number, attempts: Job["attempts"]): Promise<void> {
   if (ran !== undefined && (ran >= QUIET_SECONDS || timedOut))
     say(`done in ${elapsedText(ran, job.max)}`);
   job = { ...job, state: "done", endedAt, exit, attempts: [...job.attempts, ...attempts] };
+  // Followers stop reading stderr as soon as the job is done.
+  if (warned) out.end();
   await endJob(job);
   await pruneJobs(endedAt);
-  if (warned) out.end();
 }
 
 /** The record of a job that goes back to the queue after an attempt elsewhere. */

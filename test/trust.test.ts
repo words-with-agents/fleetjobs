@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { cancel, status, submit, wait } from "../src/index.ts";
-import { jobDir, readJob } from "../src/store.ts";
+import { readJob } from "../src/store.ts";
 import {
   localOnly,
   readTrust,
@@ -188,9 +188,11 @@ describe("a job with a host", () => {
   it("keeps the job local when it cannot read the trust table", async () => {
     await mkdir(join(dir, "store", "trust.json"));
     const id = await submit(["sh", "-c", "exit 7"], { cwd: repo(), remote: "any" });
-    expect(await wait(id)).toBe(7);
+    const stderr: Uint8Array[] = [];
+    const output = { stdout: () => {}, stderr: (chunk: Uint8Array) => stderr.push(chunk) };
+    expect(await wait(id, { output })).toBe(7);
     expect((await readJob(id))?.attempts.map((a) => a.where)).toEqual(["local"]);
-    expect(await readFile(join(jobDir(id), "stderr"), "utf8")).toContain("trust.json");
+    expect(Buffer.concat(stderr).toString()).toContain("trust.json");
   }, 30_000);
 
   it("confirms a host failure if the table becomes unreadable during the run", async () => {

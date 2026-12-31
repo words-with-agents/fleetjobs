@@ -33,7 +33,7 @@ With `--json` or `--format jsonl`, read the error from stderr when you omit the 
 Do not:
 
 - Pipe input into `fj`. Stdin is not passed to the job. `fj` warns when stdin is redirected from a non-empty file, but does not check pipes. Pass the command a file path or run it without `fj`.
-- Run the same command twice at once to speed it up. A second identical call from the same directory follows the first job. Files you changed after it started, and variables you set differently for the second call, are not in its result.
+- Run the same command twice at once to speed it up. A second identical call from the same directory, with the same variables set for it, follows the first job. Files you changed after it started are not in its result. A call that sets another value in a variable is its own job.
 - Wrap the command in `flock` to take turns with other agents. `fj` already queues it, and a job that waits for a lock holds a slot without working. A lock file outside the checkout also keeps the job on this machine.
 - Take a lock that other work shares, such as one emulator, before you call `fj`: it stays held while the job queues. Take it inside the job without waiting, and queue again while it is busy:
 
