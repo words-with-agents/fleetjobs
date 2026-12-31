@@ -525,6 +525,9 @@ function fixtures(mirror: string): string[] {
 
 function reconcile(mirror: string, list: string): void {
   mkdirSync(mirror, { recursive: true });
+  // Copying a fixture can recreate node_modules before installed() sees the missing install.
+  if (!lstatSync(join(mirror, "node_modules"), { throwIfNoEntry: false })?.isDirectory())
+    rmSync(join(mirror, ".fleetjobs-lockhash"), { force: true });
   const current = new Set(list.split("\0"));
   for (const path of fixtures(mirror)) {
     if (current.has(path)) continue;

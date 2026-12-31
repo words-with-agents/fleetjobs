@@ -41,7 +41,7 @@ const MADE_FOLDERS = [
   ".vercel",
   ".netlify",
 ];
-const LEFT_OUT_FILE = /\.(?:pem|log)$|^\.(?:env\.|dev\.vars\.|DS_Store$)/;
+const LEFT_OUT_FILE = /\.(?:pem|log)$|^\.DS_Store$/;
 export const SECRET = /^(\.env(?:\.|$)|\.dev\.vars)/;
 export const NOT_SECRET = /\.(example|sample|template)$|^\.env\.dist$/;
 const secret = (name: string): boolean => SECRET.test(name) && !NOT_SECRET.test(name);
@@ -56,13 +56,15 @@ function trackedIncludes(tracked: readonly string[]): string[] {
     const folders = path.split("/");
     const name = folders.pop()!;
     const first = folders.findIndex(
-      (folder) => MADE_FOLDERS.includes(folder) || LEFT_OUT_FILE.test(folder),
+      (folder) =>
+        MADE_FOLDERS.includes(folder) || LEFT_OUT_FILE.test(folder) || SECRET.test(folder),
     );
     if (first >= 0) {
       for (let i = first; i < folders.length; i++)
         included.add(`${folders.slice(0, i + 1).join("/")}/`);
     }
-    if (first >= 0 || LEFT_OUT_FILE.test(name) || name === "node_modules") included.add(path);
+    if (first >= 0 || LEFT_OUT_FILE.test(name) || SECRET.test(name) || name === "node_modules")
+      included.add(path);
   }
   return [...included].map((path) => `+ ${anchored(path)}`);
 }
@@ -208,10 +210,27 @@ function scriptTransport(reach: Reach): Transport {
         (path) => !/^([.]fleetjobs-|[.]pnpm-store\/)/.test(path) && !path.split("/").some(secret),
       );
       const target = await reach.mirror(h, m.root);
+      // --files-from follows intermediate links, including a directory replaced since git add.
+      const directories = new Map<string, boolean>();
+      const inside = (dir: string): boolean => {
+        if (dir === ".") return true;
+        if (!directories.has(dir))
+          directories.set(
+            dir,
+            inside(dirname(dir)) &&
+              lstatSync(join(m.root, dir), { throwIfNoEntry: false })?.isDirectory() === true,
+          );
+        return directories.get(dir)!;
+      };
+      const large = tracked.filter((path) => {
+        if (!inside(dirname(path))) return false;
+        const file = lstatSync(join(m.root, path), { throwIfNoEntry: false });
+        return file?.isFile() && file.size > MAX_BYTES;
+      });
       const fixtures = tracked.filter((path) =>
         path.split("/").some((part) => MADE_FOLDERS.includes(part)),
       );
-      const list = fixtures.join("\0");
+      const list = [...new Set([...fixtures, ...large])].join("\0");
       await call(h, ["fixtures", m.root, String(Buffer.byteLength(list))], undefined, list);
       const copy = async (options: string[], list: string[]): Promise<number> => {
         const rsync = startRsync([
@@ -234,23 +253,6 @@ function scriptTransport(reach: Reach): Transport {
       // A vanished file can protect an old copy from --delete. Refresh the file list
       // once, so temporary files that keep disappearing cannot stall the job.
       if ((await copy(all, rules)) === 24) await copy(all, rules);
-      // --files-from follows intermediate links, including a directory replaced since git add.
-      const directories = new Map<string, boolean>();
-      const inside = (dir: string): boolean => {
-        if (dir === ".") return true;
-        if (!directories.has(dir))
-          directories.set(
-            dir,
-            inside(dirname(dir)) &&
-              lstatSync(join(m.root, dir), { throwIfNoEntry: false })?.isDirectory() === true,
-          );
-        return directories.get(dir)!;
-      };
-      const large = tracked.filter((path) => {
-        if (!inside(dirname(path))) return false;
-        const file = lstatSync(join(m.root, path), { throwIfNoEntry: false });
-        return file?.isFile() && file.size > MAX_BYTES;
-      });
       // rsync treats a leading # or ; as a comment even with --from0.
       if (large.length > 0)
         await copy(

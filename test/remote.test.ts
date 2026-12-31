@@ -630,6 +630,7 @@ exit 24
     ["a log fixture", "src/sample.log"],
     ["a source folder called coverage", "src/coverage/index.ts"],
     ["an env template", ".env.example"],
+    ["a wrangler template with a suffix", ".dev.vars-local.example"],
     ["a wrangler template", "app/.dev.vars.example"],
     ["a fixture in a node_modules folder", "test/app/node_modules/dep/index.js"],
   ])("sends %s that git tracks", async (_what, path) => {
@@ -692,6 +693,10 @@ exit 24
     await writeFile(join(repo(), "node_modules/fixture"), "tracked");
     git("add", "-f", "node_modules/fixture");
     expect((await runOn(["cat", "node_modules/fixture"])).stdout).toBe("tracked");
+    const mirror = join(hosts(), "h1", "overflow", `mirror${repo()}`);
+    await rm(join(mirror, "node_modules"), { recursive: true });
+    await localTransport(hosts()).sync(host(), mirrorOf(job()));
+    expect(existsSync(join(mirror, ".fleetjobs-lockhash"))).toBe(false);
   });
 
   it("sends a large file only when git tracks it and it is no secret", async () => {
@@ -708,6 +713,9 @@ exit 24
       existsSync(join(mirror, path)),
     );
     expect(sent).toEqual([true, false, false]);
+    git("rm", "--cached", "-f", "#tracked.bin");
+    await localTransport(hosts()).sync(host(), mirrorOf(job()));
+    expect(existsSync(join(mirror, "#tracked.bin"))).toBe(false);
   });
 
   it("keeps what a host installed beside a fixture in node_modules", async () => {
