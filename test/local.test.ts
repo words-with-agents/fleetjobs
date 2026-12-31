@@ -645,6 +645,11 @@ describe("the time limit", () => {
 });
 
 describe("a job killed for memory", () => {
+  it("keeps the command's own exit when systemctl cannot start", async () => {
+    const m = { ...(await fakeMachine(dir)), systemctl: join(dir, "missing") };
+    expect((await run(m, { argv: ["sh", "-c", "exit 6"] }).done).exit).toBe(6);
+  });
+
   const counted = 'n=$(cat count 2>/dev/null || echo 0); echo $((n + 1)) > count; [ "$n" -ge 1 ]';
   const state = (m: Machine, file: string, text: string): Promise<void> =>
     writeFile(join(m.env.FAKE_STATE!, file), text);
@@ -712,6 +717,16 @@ describe("a job killed for memory", () => {
     expect(entry).toMatchObject({ state: "queued", lane: "light", argv: ["sh", "-c", "exit 1"] });
     expect(entry.env).toMatchObject({ FLEETJOBS_MAX: "60" });
     expect(entry.env).not.toHaveProperty("SECRET");
+  });
+
+  it("still exits 137 when the night queue cannot be written", async () => {
+    const m = await fakeMachine(dir, {}, { FLEETJOBS_OOM_WAIT: "0" });
+    await state(m, "Result", "oom-kill\n");
+    await state(m, "Result-retry", "oom-kill\n");
+    await writeFile(join(m.storeDir, "night"), "");
+    const lines: string[] = [];
+    expect((await run(m, { argv: ["sh", "-c", "exit 1"] }, lines).done).exit).toBe(137);
+    expect(lines.join("\n")).not.toContain("Queued for tonight");
   });
 
   it("queues it for the night when memory does not free up for a retry", async () => {
@@ -844,6 +859,17 @@ describe("a job killed for memory", () => {
 
 describe("the night queue", () => {
   const night = (): string => join(dir, "night");
+
+  it("lists and runs the others when one entry is damaged", async () => {
+    await mkdir(join(night(), "0101-000000-1"), { recursive: true });
+    await writeFile(join(night(), "0101-000000-1", "entry.json"), "");
+    const id = await addNight(night(), job(), {});
+    expect(await listNight(night())).toEqual([
+      "0101-000000-1  damaged",
+      expect.stringContaining(id),
+    ]);
+    expect(await runNight(night(), { env: {}, cli: ["true"] })).toBe(1);
+  });
   const base = (env: NodeJS.ProcessEnv = {}) => ({
     env: { HOME: dir, ...env },
     // A stand-in for the fj CLI: prints what a night run sees.

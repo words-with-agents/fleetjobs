@@ -112,9 +112,16 @@ export async function readIfPresent(file: string): Promise<string | undefined> {
   }
 }
 
+/** A record that does not parse was cut short when the machine lost power, so its owner is gone too. */
 export async function readJob(id: string): Promise<Job | undefined> {
   const text = await readIfPresent(jobFile(id));
-  return text === undefined ? undefined : parseJob(text);
+  if (text === undefined) return undefined;
+  try {
+    return parseJob(text);
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
 }
 
 export async function writeAtomic(file: string, text: string): Promise<void> {
@@ -212,12 +219,28 @@ export async function withLock<T>(
       }
     }
   } finally {
-    await unlink(tmp);
+    await unlink(tmp).catch(() => {
+      // `pruneLockFiles` removes it once this process ended. Throwing here would keep the lock.
+    });
   }
   try {
     return await fn();
   } finally {
-    await unlink(lock);
+    await release(lock);
+  }
+}
+
+/** Tries until it works: while this process lives, a lock it leaves behind stops every other job. */
+async function release(lock: string): Promise<void> {
+  for (;;) {
+    try {
+      await unlink(lock);
+      return;
+    } catch (error) {
+      // The whole store was removed.
+      if (errorCode(error) === "ENOENT") return;
+      await sleep(50);
+    }
   }
 }
 
@@ -280,7 +303,7 @@ export async function setKey(key: string, id: string): Promise<void> {
 }
 
 /** Removes the key while it still points at `id`. Call it under the lock. */
-async function clearKey(key: string, id: string): Promise<void> {
+export async function clearKey(key: string, id: string): Promise<void> {
   // No key file: liveJobs already dropped it.
   if ((await readFile(keyFile(key), "utf8").catch(() => undefined)) === id)
     await unlink(keyFile(key));
@@ -295,7 +318,9 @@ export async function endJob(job: Job): Promise<void> {
     await rm(waitsFile(), { force: true }).catch(() => {
       // The snapshot also expires after one tick.
     });
-    await appendLog(job);
+    await appendLog(job).catch(() => {
+      // The record holds the result. A line missing here only makes later estimates worse.
+    });
   });
 }
 
@@ -522,11 +547,11 @@ export async function pruneJobs(now: number): Promise<void> {
     const dir = join(root, id);
     try {
       if (now - statSync(dir).mtimeMs / 1000 < JOB_KEEP_SECONDS) continue;
+      const job = await readJob(id);
+      if (job === undefined || !live(job)) await rm(dir, { recursive: true, force: true });
     } catch {
-      // Another supervisor may have removed it. Never prune a folder of unknown age.
-      continue;
+      // Another supervisor may have removed it. Never prune a folder of unknown age or owner, and
+      // let the next job retry one that could not be removed.
     }
-    const job = await readJob(id);
-    if (job === undefined || !live(job)) await rm(dir, { recursive: true, force: true });
   }
 }

@@ -32,8 +32,10 @@ export async function readRemoteConfig(
     const [name, address, slots, speed] = ["name", "address", "slots", "speed"].map((key) =>
       field(h, key),
     );
-    if (typeof name !== "string" || typeof address !== "string")
-      throw new Error(`${file}: every host needs a "name" and an "address".`);
+    if (typeof name !== "string" || typeof address !== "string") {
+      warn?.(`${file}: a host without a "name" and an "address" is left out.`);
+      continue;
+    }
     hosts.push({
       name,
       address,
@@ -509,7 +511,9 @@ async function probeHost(
       (p) => ({ ...p, until: now + PROBE_SECONDS }),
       (error: Error) => ({ until: now + DOWN_SECONDS, free: 0, busy: `down: ${error.message}` }),
     );
-    await writeAtomic(file, JSON.stringify(answer));
+    await writeAtomic(file, JSON.stringify(answer)).catch(() => {
+      // The answer still counts for this look; the next one probes again.
+    });
     return answer;
   } finally {
     await rm(lock, { force: true });
@@ -688,7 +692,9 @@ export function runRemote(run: {
       );
       return { exit: 208, attempt: attempt(208, "copy failed"), rerun: "not started" };
     }
-    await writeAtomic(syncFile(store, h.name), String((Date.now() - started) / 1000));
+    await writeAtomic(syncFile(store, h.name), String((Date.now() - started) / 1000)).catch(() => {
+      // The last copy's time only improves the next estimate.
+    });
     if (stopped) return cancelled();
     const ranAt = Date.now();
     void onRun?.(ranAt / 1000);

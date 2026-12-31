@@ -12,6 +12,7 @@ import { JOB_SCHEMA, type Job, type Sinks } from "./schema.ts";
 import {
   addWaiter,
   alive,
+  clearKey,
   configFile,
   ensureStore,
   jobDir,
@@ -107,9 +108,14 @@ export async function submitJob(
   return withLock(async () => {
     const existing = await keyedJob(key);
     if (existing !== undefined) return { job: existing, followed: true };
-    const job = await startSupervisor(spec);
-    await setKey(key, job.id);
-    return { job, followed: false };
+    // First, because a job without a key takes no part in the queue.
+    await setKey(key, spec.id);
+    try {
+      return { job: await startSupervisor(spec), followed: false };
+    } catch (error) {
+      await clearKey(key, spec.id);
+      throw error;
+    }
   });
 }
 
@@ -215,7 +221,7 @@ export async function follow(id: string, output?: Sinks): Promise<number> {
         // The owner may have written the final record just before it exited.
         if ((await readJob(id))?.state === "done") continue;
         throw new Error(
-          `Job ${id} lost its supervisor (pid ${job.owner.pid}) before it ended, so it has no exit code.`,
+          `Job ${id} lost its supervisor (pid ${job.owner.pid}) before it saved a result, so it has no exit code.`,
         );
       }
       // A dead supervisor sends no event, so the wait is still bounded.

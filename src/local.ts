@@ -411,6 +411,16 @@ const runtimeEnv = (machine: Machine): NodeJS.ProcessEnv => ({
   XDG_RUNTIME_DIR: machine.env.XDG_RUNTIME_DIR ?? `/run/user/${machine.uid}`,
 });
 
+/** A unit's property, or "" when systemctl gives none or cannot start. */
+const shown = (machine: Machine, property: string, unit: string): string =>
+  // Node types stdout as a string, but it is null when the program does not start.
+  (
+    spawnSync(machine.systemctl, ["--user", "show", "-P", property, unit], {
+      encoding: "utf8",
+      env: runtimeEnv(machine),
+    }).stdout ?? ""
+  ).trim();
+
 const oomMarker = (machine: Machine, unit: string): string => join(machine.storeDir, "oom", unit);
 
 /**
@@ -421,13 +431,8 @@ async function oomKilled(
   machine: Machine,
   unit: string,
 ): Promise<{ by: string; peakKb: number } | undefined> {
-  const show = (property: string): string =>
-    spawnSync(machine.systemctl, ["--user", "show", "-P", property, unit], {
-      encoding: "utf8",
-      env: runtimeEnv(machine),
-    }).stdout.trim();
-  const result = show("Result");
-  const peak = show("MemoryPeak");
+  const result = shown(machine, "Result", unit);
+  const peak = shown(machine, "MemoryPeak", unit);
   let peakKb = /^\d+$/.test(peak) ? Number(peak) / 1024 : 0;
   spawnSync(machine.systemctl, ["--user", "reset-failed", unit], { env: runtimeEnv(machine) });
   // No marker: the guard did not kill this job.
@@ -505,12 +510,9 @@ function memoryShort(machine: Machine, parent: string): boolean {
  * running.
  */
 function sliceHasRoom(machine: Machine, slice: string, kb: number, maxStall: number): boolean {
-  const shown = spawnSync(machine.systemctl, ["--user", "show", "-P", "ControlGroup", slice], {
-    encoding: "utf8",
-    env: runtimeEnv(machine),
-  }).stdout.trim();
-  if (shown === "") return true;
-  const dir = join(machine.cgroup, shown);
+  const group = shown(machine, "ControlGroup", slice);
+  if (group === "") return true;
+  const dir = join(machine.cgroup, group);
   const full = Math.floor(
     Number(/^full .*avg10=([\d.]+)/m.exec(cgroupFile(dir, "memory.pressure") ?? "")?.[1]),
   );
@@ -530,11 +532,7 @@ function sliceHasRoom(machine: Machine, slice: string, kb: number, maxStall: num
  * killed within seconds.
  */
 function oomdWouldKill(machine: Machine, slice: string): boolean {
-  const show = (property: string): string =>
-    spawnSync(machine.systemctl, ["--user", "show", "-P", property, slice], {
-      encoding: "utf8",
-      env: runtimeEnv(machine),
-    }).stdout.trim();
+  const show = (property: string): string => shown(machine, property, slice);
   if (show("ManagedOOMMemoryPressure") !== "kill") return false;
   const group = show("ControlGroup");
   const own = show("ManagedOOMMemoryPressureLimit");
@@ -731,11 +729,19 @@ export function runLocal(
         continue;
       }
       if (stopped) break;
-      const id = await addNight(join(machine.storeDir, "night"), job, machine.env);
       const why =
         attempt === 1
           ? "was killed for memory, and memory did not free up for a retry"
           : "was killed for memory twice";
+      let id: string;
+      try {
+        id = await addNight(join(machine.storeDir, "night"), job, machine.env);
+      } catch (error) {
+        say(
+          `not retrying again: it ${why}, and it could not be queued for tonight (${error instanceof Error ? error.message : String(error)}).`,
+        );
+        break;
+      }
       say(`not retrying again. Queued for tonight as ${id}: it runs at 02:30 unless rejected.`);
       say(
         `tell Maxi that \`${job.argv.join(" ")}\` in ${job.cwd} ${why}, and that it runs tonight unless he rejects it.`,

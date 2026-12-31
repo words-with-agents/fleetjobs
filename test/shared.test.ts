@@ -30,6 +30,7 @@ import {
   readIfPresent,
   readJob,
   self,
+  setKey,
   watched,
   withLock,
   writeJob,
@@ -168,6 +169,19 @@ describe("the log", () => {
       `${good}\n${torn}\n${JSON.stringify(job({ id: "c", endedAt: 60 }))}\n`,
     );
     expect((await loggedSince(0)).map((j) => j.id)).toEqual(["a", "c"]);
+  });
+});
+
+describe("a job record cut short by a power loss", () => {
+  it("hides no other job and leaves with the old ones", async () => {
+    await ensureStore();
+    await mkdir(jobDir("cut"), { recursive: true });
+    await writeFile(join(jobDir("cut"), "job.json"), "");
+    await setKey("cut", "cut");
+    expect(await status()).toEqual([]);
+    await utimes(jobDir("cut"), 1, 1);
+    await pruneJobs(Date.now() / 1000);
+    expect(await readdir(join(dir, "store/jobs"))).toEqual([]);
   });
 });
 
@@ -334,6 +348,15 @@ describe("queued jobs", () => {
   it("resolves a relative working directory once, before starting the supervisor", async () => {
     const id = await submit(["test", "-f", "settle.ts"], { cwd: "test", lane: "light" });
     expect(await wait(id)).toBe(0);
+  }, 10_000);
+
+  it("keeps a waiting job when a host in the config has no name yet", async () => {
+    const id = await submit(["sh", "-c", "exit 3"], { cwd: dir });
+    const file = join(home(), ".config/fleetjobs/config.json");
+    await writeFile(file, JSON.stringify({ local: { heavy: 0 }, hosts: [{ address: "x" }] }));
+    await sleep(1500);
+    await config({});
+    expect(await wait(id)).toBe(3);
   }, 10_000);
 
   it("names the job in the line it prints while it waits", async () => {

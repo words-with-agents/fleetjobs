@@ -177,19 +177,15 @@ function scriptTransport(reach: Reach): Transport {
         .map((path) => `--include=${anchored(path)}`);
       const target = await reach.mirror(h, m.root);
       for (let attempt = 0; ; attempt++) {
-        const rsync = spawn(
-          "rsync",
-          [
-            ...RSYNC_COPY,
-            "--delete",
-            "--max-size=50m",
-            ...target.options,
-            ...rsyncFilters(fixtures),
-            `${m.root}/`,
-            target.path,
-          ],
-          { stdio: ["pipe", "pipe", "pipe"] },
-        );
+        const rsync = startRsync([
+          ...RSYNC_COPY,
+          "--delete",
+          "--max-size=50m",
+          ...target.options,
+          ...rsyncFilters(fixtures),
+          `${m.root}/`,
+          target.path,
+        ]);
         rsync.stdin!.end(excludes);
         const { code, stderr } = await collect(rsync);
         // A vanished file can protect an old copy from --delete. Refresh the file list
@@ -203,7 +199,7 @@ function scriptTransport(reach: Reach): Transport {
     async run(h, m, argv, out: Sinks & { onClose?: () => void }, signal, env) {
       const id = randomUUID();
       const rel = relative(m.root, m.cwd) || ".";
-      const child = reach.start(h, [
+      const args = [
         "run",
         String(h.slots),
         m.root,
@@ -215,7 +211,22 @@ function scriptTransport(reach: Reach): Transport {
         id,
         "--",
         ...argv,
-      ]);
+      ];
+      const unreachable = (error: unknown): number => {
+        out.stderr(
+          Buffer.from(
+            `fleetjobs: cannot start a job on ${h.name}: ${error instanceof Error ? error.message : String(error)}\n`,
+          ),
+        );
+        return 255;
+      };
+      let child: ChildProcess;
+      try {
+        child = piped(reach.start(h, args));
+      } catch (error) {
+        // spawn throws when the command line is longer than the kernel takes.
+        return { started: false, exit: unreachable(error) };
+      }
       // The first line on stdin, so values never show on the ssh command line that `ps` lists.
       child.stdin!.write(`${JSON.stringify(env ?? {})}\n`);
       child.stdout!.on("data", (chunk: Buffer) => out.stdout(chunk));
@@ -229,7 +240,9 @@ function scriptTransport(reach: Reach): Transport {
       if (signal.aborted) stop();
       else signal.addEventListener("abort", stop, { once: true });
       const code = await new Promise<number>((resolve) =>
-        child.on("close", (status, sig) => resolve(status ?? (sig === "SIGKILL" ? 137 : 143))),
+        child
+          .on("error", (error) => resolve(unreachable(error)))
+          .on("close", (status, sig) => resolve(status ?? (sig === "SIGKILL" ? 137 : 143))),
       );
       signal.removeEventListener("abort", stop);
       out.onClose?.();
@@ -254,18 +267,14 @@ function scriptTransport(reach: Reach): Transport {
         .map((line) => ({ sum: line.slice(0, 64), path: line.slice(66) }));
       if (list.length === 0) return { ok: true, files: 0 };
       const source = await reach.mirror(h, m.root);
-      const rsync = spawn(
-        "rsync",
-        [
-          ...RSYNC_COPY,
-          ...(retry ? ["--checksum"] : []),
-          "--files-from=-",
-          ...source.options,
-          source.path,
-          `${m.root}/`,
-        ],
-        { stdio: ["pipe", "pipe", "pipe"] },
-      );
+      const rsync = startRsync([
+        ...RSYNC_COPY,
+        ...(retry ? ["--checksum"] : []),
+        "--files-from=-",
+        ...source.options,
+        source.path,
+        `${m.root}/`,
+      ]);
       // rsync treats a leading # or ; as a comment even with --from0.
       rsync.stdin!.end(list.map(({ path }) => `./${path}\0`).join(""));
       const { code, stderr } = await collect(rsync);
@@ -315,6 +324,18 @@ export function probeAnswer(value: unknown): { free: number; busy?: string } | u
   if (typeof free !== "number") return undefined;
   return { free, ...(typeof busy === "string" ? { busy } : {}) };
 }
+
+/**
+ * A child whose stdin may close before it read everything, as when a connection drops. Its exit
+ * says what went wrong; without a listener the write error would end the supervisor.
+ */
+function piped(child: ChildProcess): ChildProcess {
+  child.stdin!.on("error", () => {});
+  return child;
+}
+
+const startRsync = (args: string[]): ChildProcess =>
+  piped(spawn("rsync", args, { stdio: ["pipe", "pipe", "pipe"] }));
 
 function collect(child: ChildProcess): Promise<{ code: number; stdout: string; stderr: string }> {
   let stdout = "";

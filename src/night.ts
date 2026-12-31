@@ -105,10 +105,18 @@ async function entryIds(dir: string): Promise<string[]> {
 
 /** One line per queued job: id, state, when, command. */
 export async function listNight(dir: string): Promise<string[]> {
-  const entries = await Promise.all((await entryIds(dir)).map((id) => findEntry(dir, id)));
-  return entries
-    .filter((e) => e !== undefined)
-    .map((e) => `${e.id}  ${e.state.padEnd(10)} ${what(e)}`);
+  const lines = await Promise.all(
+    (await entryIds(dir)).map(async (id) => {
+      try {
+        const e = await findEntry(dir, id);
+        return e && `${e.id}  ${e.state.padEnd(10)} ${what(e)}`;
+      } catch {
+        // One damaged entry must not hide the others.
+        return `${id}  damaged`;
+      }
+    }),
+  );
+  return lines.filter((line) => line !== undefined);
 }
 
 /** Accepting or rejecting a job that already ran, or runs now, changes nothing. */
@@ -182,8 +190,9 @@ export async function runNight(
   for (const id of await entryIds(dir)) {
     // A decision or another runner can get here while the previous job runs.
     const entry = await withLock(async () => {
-      const current = await findEntry(dir, id);
-      if (!current) return; // another runner removed an expired entry
+      // Another runner removed an expired entry, or it is damaged and `fj night list` says so.
+      const current = await findEntry(dir, id).catch(() => undefined);
+      if (!current) return;
       if (current.state !== "queued" && current.state !== "accepted") {
         const path = join(dir, id);
         if (Date.now() - (await stat(path)).mtimeMs > KEEP_SECONDS * 1000)

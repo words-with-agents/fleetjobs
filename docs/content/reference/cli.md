@@ -62,7 +62,7 @@ fj wait <id>
 | Error | Exit | Message |
 | --- | --- | --- |
 | Unknown ID | `1` | `No job <id>; fj status lists the jobs.` |
-| Dead supervisor | `1` | `Job <id> lost its supervisor (pid <pid>) before it ended, so it has no exit code.` |
+| Dead supervisor | `1` | `Job <id> lost its supervisor (pid <pid>) before it saved a result, so it has no exit code.` |
 
 ## `fj cancel`
 
