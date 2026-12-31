@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { mkdir, open, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { allHosts } from "whohosts/adapters";
 import type { Job } from "./schema.ts";
@@ -76,11 +77,21 @@ function isEntry(value: unknown): value is NightEntry {
 }
 
 async function findEntry(dir: string, id: string): Promise<NightEntry | undefined> {
-  const text = await readIfPresent(entryFile(dir, id));
-  if (text === undefined) return;
+  let text = await readIfPresent(entryFile(dir, id));
+  let savedExit: string | undefined;
+  if (text === undefined) {
+    const files = await readdir(join(dir, id)).catch(() => []);
+    const saved = files.find((name) => /^done-\d+\.json$/.test(name));
+    if (!saved) return;
+    savedExit = saved.slice(5, -5);
+    text = await readIfPresent(join(dir, id, saved));
+    if (text === undefined) return;
+  }
   const value: unknown = JSON.parse(text);
   if (!isEntry(value) || value.id !== id)
     throw new Error(`Night job ${id} has a damaged entry.json.`);
+  if (savedExit !== undefined)
+    return { ...value, state: "done", owner: undefined, exit: Number(savedExit) };
   // A night run that was killed left it unfinished, so the next one takes it.
   if (value.state === "running" && value.owner && !alive(value.owner))
     return { ...value, state: "queued", owner: undefined };
@@ -208,7 +219,7 @@ export async function showNight(dir: string, id: string): Promise<string[]> {
  */
 export async function runNight(
   dir: string,
-  base: { env: NodeJS.ProcessEnv; cli?: string[] },
+  base: { env: NodeJS.ProcessEnv; cli?: string[]; warn?: (message: string) => void },
 ): Promise<number> {
   let ran = 0;
   for (const id of await entryIds(dir)) {
@@ -262,7 +273,24 @@ export async function runNight(
     } finally {
       if (out !== undefined) closeSync(out);
     }
-    await writeEntry(dir, { ...entry, state: "done", exit });
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await writeEntry(dir, { ...entry, state: "done", exit });
+        break;
+      } catch {
+        // Retry only the record. A full disk may still allow renaming the running record.
+        if (attempt < 2) {
+          await sleep(50);
+          continue;
+        }
+        try {
+          await rename(entryFile(dir, id), join(dir, id, `done-${exit}.json`));
+        } catch (error) {
+          base.warn?.(`night job ${id} exited ${exit} but may run again: ${String(error)}`);
+        }
+        break;
+      }
+    }
     ran++;
   }
   return ran;

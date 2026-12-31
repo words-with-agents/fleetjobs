@@ -898,6 +898,15 @@ describe("the night queue", () => {
     cli: ["sh", "-c", 'echo "ran $FLEETJOBS_NIGHT_RUN $FOO $FLEETJOBS_MAX $PWD $@"', "fj"],
   });
 
+  it("keeps a night exit when the temporary record cannot be written", async () => {
+    const id = await addNight(night(), job(), {});
+    const tmp = join(night(), id, `entry.json.${process.pid}`);
+    const cli = ["sh", "-c", 'mkdir "$1" && exit 3', "fj", tmp];
+    expect(await runNight(night(), { env: {}, cli })).toBe(1);
+    expect((await showNight(night(), id))[0]).toContain("[done 3]");
+    expect(await runNight(night(), base())).toBe(0);
+  });
+
   it("continues after a night job cannot open its output", async () => {
     const id = await addNight(night(), job(), {});
     const first = "0101-000000-0";

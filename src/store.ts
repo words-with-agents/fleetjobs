@@ -212,7 +212,7 @@ function named(text: string): boolean {
 }
 
 /**
- * Runs `fn` while holding queue.lock. The lock file is linked into place whole, so it always
+ * Runs `fn` while holding the requested lock. The lock file is linked into place whole, so it always
  * names its holder, and a holder that died is cleared by the next caller.
  */
 export async function withLock<T>(
@@ -220,8 +220,9 @@ export async function withLock<T>(
   dir = storeDir(),
   whileWaiting?: () => Promise<T | undefined>,
   exitDeadline = Infinity,
+  name: "queue" | "trust" = "queue",
 ): Promise<T> {
-  const lock = join(dir, "queue.lock");
+  const lock = join(dir, `${name}.lock`);
   const me = self();
   const tmp = `${lock}.${me.pid}.${randomBytes(3).toString("hex")}`;
   await writeFile(tmp, `${me.pid} ${me.start}`);
@@ -233,7 +234,7 @@ export async function withLock<T>(
       } catch (error) {
         if (errorCode(error) !== "EEXIST") throw error;
       }
-      if (Date.now() >= exitDeadline) throw new Error("Timed out waiting for the queue lock.");
+      if (Date.now() >= exitDeadline) throw new Error(`Timed out waiting for the ${name} lock.`);
       // The holder may release the lock between the link and this read.
       const held = await readIfPresent(lock);
       if (held !== undefined && !named(held)) {
@@ -258,7 +259,7 @@ export async function withLock<T>(
   }
 }
 
-/** Only a supervisor about to exit can leave a lock for the next holder to reclaim. */
+/** A bounded lock left behind is reclaimable once its supervisor exits. */
 async function release(lock: string, exitDeadline: number): Promise<void> {
   for (;;) {
     try {
@@ -305,7 +306,7 @@ async function clearDead(lock: string, tmp: string, held: string): Promise<void>
 async function pruneLockFiles(now: number): Promise<void> {
   const dir = storeDir();
   for (const name of await readdir(dir)) {
-    if (!/^queue\.lock\.\d+\.[0-9a-f]{6}$/.test(name)) continue;
+    if (!/^(?:queue|trust)\.lock\.\d+\.[0-9a-f]{6}$/.test(name)) continue;
     const file = join(dir, name);
     try {
       if (now - statSync(file).mtimeMs / 1000 < 60) continue;

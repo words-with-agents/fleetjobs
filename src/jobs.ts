@@ -256,7 +256,8 @@ export async function follow(id: string, output?: Sinks): Promise<number> {
     }
   } finally {
     folder.close();
-    await Promise.all([unwatch(), ...streams.map(({ file }) => file.close())]);
+    // A dead waiter is ignored, and cleanup must not replace the command's exit.
+    await Promise.allSettled([unwatch(), ...streams.map(({ file }) => file.close())]);
   }
 }
 

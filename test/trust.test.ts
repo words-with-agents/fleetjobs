@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { cancel, status, submit, wait } from "../src/index.ts";
-import { readJob } from "../src/store.ts";
+import { readJob, withLock } from "../src/store.ts";
 import {
   localOnly,
   readTrust,
@@ -68,6 +68,11 @@ describe("which remote results run here again", () => {
 });
 
 describe("the table", () => {
+  it("counts results while the queue lock is held", async () => {
+    await withLock(() => recordRemote("test", 0));
+    expect((await readTrust()).test?.remotePass).toBe(1);
+  });
+
   it.skipIf(process.getuid?.() === 0)("never replaces a table it cannot read", async () => {
     const file = join(dir, "store", "trust.json");
     await recordConfirmation("old", ["old"], { exit: 1, environment: false }, 0, 1000);
