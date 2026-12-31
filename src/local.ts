@@ -14,6 +14,7 @@ import type { Job, QueueState } from "./schema.ts";
 import { commandArgs, words } from "./remote.ts";
 import { addNight } from "./night.ts";
 import { configFile, readConfig } from "./store.ts";
+import { runtimeEnv, scopeActive, signalScope } from "./scope.ts";
 import { readPressure } from "./pressure.ts";
 import { HALF_LIFE, needGb } from "./policy.ts";
 
@@ -406,11 +407,6 @@ function scopeFor(machine: Machine, unit: string): Scope | undefined {
   return { prefix: [...base, `--unit=${unit}`, ...post], unit };
 }
 
-const runtimeEnv = (machine: Machine): NodeJS.ProcessEnv => ({
-  ...machine.env,
-  XDG_RUNTIME_DIR: machine.env.XDG_RUNTIME_DIR ?? `/run/user/${machine.uid}`,
-});
-
 /** A unit's property, or "" when systemctl gives none or cannot start. */
 const shown = (machine: Machine, property: string, unit: string): string =>
   // Node types stdout as a string, but it is null when the program does not start.
@@ -585,7 +581,7 @@ export function runLocal(
   job: Job,
   machine: Machine,
   say: (line: string) => void,
-  onRun?: (startedAt: number | undefined) => Promise<void>,
+  onRun?: (startedAt: number | undefined, pid?: number, scope?: string) => Promise<void>,
 ): LocalRun {
   let stopped = false;
   let child: ChildProcess | undefined;
@@ -597,19 +593,11 @@ export function runLocal(
       // The whole group already ended.
     }
   };
-  const systemctl = (timeout: number, ...args: string[]) =>
-    spawnSync(machine.systemctl, ["--user", ...args], {
-      env: runtimeEnv(machine),
-      encoding: "utf8",
-      timeout,
-    });
   // A failed bus query cannot tell us whether descendants still hold a lock or port.
   const emptied = async (unit: string, deadline: number): Promise<void> => {
     let remaining = deadline - Date.now();
     while (remaining > 0) {
-      const { status, stdout } = systemctl(Math.min(1000, remaining), "is-active", unit);
-      if (status === 4 || (status === 3 && /^(inactive|failed|unknown)$/.test(stdout.trim())))
-        return;
+      if (scopeActive(machine, unit, Math.min(1000, remaining)) === false) return;
       await sleep(Math.min(100, Math.max(0, deadline - Date.now())));
       remaining = deadline - Date.now();
     }
@@ -628,10 +616,7 @@ export function runLocal(
       let escalation: ReturnType<typeof setTimeout> | undefined;
       // A timeout, setsid or browser can leave the process group but stays in the scope.
       const signalJob = (signal: NodeJS.Signals): void => {
-        if (
-          scope === undefined ||
-          systemctl(machine.killAfterMs, "kill", `--signal=${signal}`, scope.unit).status !== 0
-        )
+        if (scope === undefined || !signalScope(machine, scope.unit, signal, machine.killAfterMs))
           signalGroup(signal);
       };
       terminate = () => {
@@ -649,7 +634,8 @@ export function runLocal(
           : undefined;
       child = spawn(command!, args, {
         cwd: job.cwd,
-        env: scope === undefined ? machine.env : runtimeEnv(machine),
+        env:
+          scope === undefined ? { ...machine.env, FLEETJOBS_JOB_ID: job.id } : runtimeEnv(machine),
         stdio: ["ignore", "inherit", "inherit"],
         detached: true,
       });
@@ -679,8 +665,9 @@ export function runLocal(
     for (const attempt of [1, 2]) {
       if (stopped) break;
       const started = Date.now();
-      void onRun?.(started / 1000);
-      const result = await once(scope);
+      const running = once(scope);
+      void onRun?.(started / 1000, child?.pid, scope?.unit);
+      const result = await running;
       exit = stopped ? CANCELLED : result.exit;
       const seconds = (Date.now() - started) / 1000;
       timedOut = result.timedOut;
