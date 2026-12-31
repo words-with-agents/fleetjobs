@@ -50,8 +50,12 @@ const RECENT_SECONDS = 600;
 const here = fileURLToPath(import.meta.url);
 const supervisor = join(dirname(here), `supervisor${extname(here)}`);
 
-function placementOf(argv: string[], cwd: string, override?: Job["remote"]) {
-  const env = process.env;
+function placementOf(
+  argv: string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  override?: Job["remote"],
+) {
   const remote: Job["remote"] =
     override ??
     (env.FLEETJOBS_LOCAL === "1" ? "never" : env.FLEETJOBS_REMOTE === "1" ? "any" : "auto");
@@ -59,7 +63,7 @@ function placementOf(argv: string[], cwd: string, override?: Job["remote"]) {
 }
 
 export async function canOffload(argv: string[], cwd: string): Promise<boolean> {
-  const placement = placementOf(argv, cwd);
+  const placement = placementOf(argv, cwd, process.env);
   if (placement.remote === "never") return false;
   return !("local" in eligibility(placement, await readRemoteConfig(configFile())));
 }
@@ -73,15 +77,17 @@ export async function submitJob(
   // Let the filesystem follow symlinks before stepping up to a parent.
   const cwd = input.split(sep).includes("..") ? realpathSync.native(input) : resolve(input);
   const requested = options.lane ?? "heavy";
-  const limit = process.env.FLEETJOBS_MAX;
+  // The caller may change its environment while we wait for the queue lock.
+  const env = { ...process.env };
+  const limit = env.FLEETJOBS_MAX;
   const max =
     limit === undefined ? (requested === "light" ? 300 : HEAVY_DEFAULT_SECONDS) : Number(limit);
   const lane = queueLane(requested, max);
-  const placement = placementOf(argv, cwd, options.remote);
+  const placement = placementOf(argv, cwd, env, options.remote);
   // A command run again with another value in a variable is another job, with its own result.
   const key = jobKey(cwd, argv, {
     ...placement.env,
-    ...Object.fromEntries((placement.secretEnv ?? []).map((name) => [name, process.env[name]])),
+    ...Object.fromEntries((placement.secretEnv ?? []).map((name) => [name, env[name]])),
   });
   const worktree = worktreeOf(cwd);
   const repo = repoOf(worktree);
@@ -105,13 +111,13 @@ export async function submitJob(
   return withLock(async () => {
     const existing = await keyedJob(key);
     if (existing !== undefined) return { job: existing, followed: true };
-    const job = await startSupervisor(spec);
+    const job = await startSupervisor(spec, env);
     await setKey(key, job.id);
     return { job, followed: false };
   });
 }
 
-async function startSupervisor(spec: Omit<Job, "owner">): Promise<Job> {
+async function startSupervisor(spec: Omit<Job, "owner">, env: NodeJS.ProcessEnv): Promise<Job> {
   const dir = jobDir(spec.id);
   await mkdir(dir);
   const stdout = openSync(join(dir, "stdout"), "w");
@@ -126,6 +132,7 @@ async function startSupervisor(spec: Omit<Job, "owner">): Promise<Job> {
       ["-c", '"$@" &', "sh", process.execPath, supervisor, JSON.stringify(spec)],
       {
         cwd: spec.cwd,
+        env,
         detached: true,
         stdio: ["ignore", stdout, stderr, "pipe"],
       },

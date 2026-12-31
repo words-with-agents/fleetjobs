@@ -406,11 +406,13 @@ describe("queued jobs", () => {
     await config({ heavy: 2 });
     const argv = ["sh", "-c", 'sleep 0.3; echo "$ROWS_N"'];
     process.env.ROWS_N = "9000";
-    const first = await submit(argv, { cwd: dir });
-    expect(await submit(argv, { cwd: dir })).toBe(first);
+    const firstCall = submit(argv, { cwd: dir });
+    const equalCall = submit(argv, { cwd: dir });
     process.env.ROWS_N = "12000";
-    const second = await submit(argv, { cwd: dir });
+    const secondCall = submit(argv, { cwd: dir });
     delete process.env.ROWS_N;
+    const [first, equal, second] = await Promise.all([firstCall, equalCall, secondCall]);
+    expect(equal).toBe(first);
     expect(second).not.toBe(first);
     await Promise.all([wait(first), wait(second)]);
     expect(await readFile(join(jobDir(first), "stdout"), "utf8")).toBe("9000\n");
