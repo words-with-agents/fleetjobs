@@ -5,6 +5,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { accessSync, constants as fsConstants, readFileSync, statSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
+import { constants } from "node:os";
 import { basename, delimiter, dirname, join, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { detectHost } from "whohosts";
@@ -664,7 +665,7 @@ export function runLocal(
           await emptied(scope.unit, deadline);
           clearTimeout(escalation);
         }
-        const exit = code ?? 128 + (signal === "SIGKILL" ? 9 : 15);
+        const exit = code ?? 128 + constants.signals[signal!];
         resolve({ exit: timedOut ? (signal === "SIGKILL" ? 137 : TIMEOUT_EXIT) : exit, timedOut });
       });
     });

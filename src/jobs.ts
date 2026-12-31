@@ -64,6 +64,9 @@ export async function canOffload(argv: string[], cwd: string): Promise<boolean> 
   return !("local" in eligibility(placement, await readRemoteConfig(configFile())));
 }
 
+/** A longer setTimeout fires at once, which would stop the job as it starts. About 24 days. */
+const LONGEST_TIMER_SECONDS = 2_147_483;
+
 /** Starts a job, or returns the live job with the same working directory and argv. */
 export async function submitJob(
   argv: string[],
@@ -75,7 +78,11 @@ export async function submitJob(
   const requested = options.lane ?? "heavy";
   const limit = process.env.FLEETJOBS_MAX;
   const max =
-    limit === undefined ? (requested === "light" ? 300 : HEAVY_DEFAULT_SECONDS) : Number(limit);
+    limit === undefined
+      ? requested === "light"
+        ? 300
+        : HEAVY_DEFAULT_SECONDS
+      : Math.min(Number(limit), LONGEST_TIMER_SECONDS);
   const lane = queueLane(requested, max);
   const key = jobKey(cwd, argv);
   const worktree = worktreeOf(cwd);

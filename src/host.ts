@@ -8,6 +8,8 @@
 //   evict                                                 deletes old mirrors, started by busy()
 // The mirror of a checkout at <root> is ~/overflow/mirror<root>. Exit codes 200-205 mean the job
 // did not start; 206 means it failed for something the mirror or this host lacks, not for the code.
+// `run` ends its stderr with `\0<id> <exit>\n`. Without that line the caller has no result, so whatever
+// breaks here before it, such as a full disk, never passes for the job's own failure.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -29,7 +31,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { availableParallelism, homedir, hostname } from "node:os";
+import { availableParallelism, constants, homedir, hostname } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -634,11 +636,8 @@ async function run(a: RunArgs): Promise<number | undefined> {
   };
   process.stdin.on("end", stop).on("error", stop).resume();
   const code = await new Promise<number>((resolve) => {
-    child.on("error", (error) => {
-      process.stderr.write(`fleetjobs: ${a.argv[0]}: ${error.message}\n`);
-      resolve(127);
-    });
-    child.on("close", (status, signal) => resolve(status ?? 128 + (signal === "SIGKILL" ? 9 : 15)));
+    child.on("error", (error) => exit(204, `cannot start a job on ${name}: ${error.message}`));
+    child.on("close", (status, signal) => resolve(status ?? 128 + constants.signals[signal!]));
   });
   // The caller keeps stdin open until we exit. Let the output pipes drain before then.
   process.stdin.off("end", stop).destroy();
@@ -758,7 +757,10 @@ function outputs(mirror: string, since: bigint, before?: Outputs): Outputs {
         (entry.isFile() || entry.isSymbolicLink()) &&
         !entry.name.startsWith(".fleetjobs-")
       ) {
-        const stat = lstatSync(path, { bigint: true });
+        // The job may have left a process that still removes files. Node also cannot open a name
+        // that is not UTF-8.
+        const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+        if (stat === undefined) continue;
         if (!written || stat.ctimeNs >= since) entries.set(relPath, fingerprint(stat));
       }
     }
@@ -812,6 +814,7 @@ if (mode === "probe") {
   });
   if (code === undefined) exit(255, "connection lost during the job");
   process.exitCode = code;
+  process.stderr.write(`\0${id} ${code}\n`);
   // Replace a link the job left in the mirror rather than writing through it.
   const result = join(base, `mirror${root}`, ".fleetjobs-result");
   const pending = `${result}.${process.pid}`;

@@ -7,10 +7,9 @@ import { readFileSync } from "node:fs";
 import { lstat, mkdir, open, readlink, writeFile } from "node:fs/promises";
 import { dirname, extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { resultFilter } from "./report.ts";
 import type { Host, Sinks, Transport } from "./schema.ts";
 
-/** Exit codes host.ts uses when the job did not start; ssh uses 255 when it can't connect. */
-const NOT_STARTED = new Set([200, 201, 202, 203, 204, 205, 255]);
 const PROBE_TIMEOUT_MS = 10_000;
 /** After the caller lets go of a run, how long the host gets to stop the job and exit. */
 const STOP_GRACE_MS = 40_000;
@@ -220,7 +219,8 @@ function scriptTransport(reach: Reach): Transport {
       // The first line on stdin, so values never show on the ssh command line that `ps` lists.
       child.stdin!.write(`${JSON.stringify(env ?? {})}\n`);
       child.stdout!.on("data", (chunk: Buffer) => out.stdout(chunk));
-      child.stderr!.on("data", (chunk: Buffer) => out.stderr(chunk));
+      const stderr = resultFilter(id, out.stderr);
+      child.stderr!.on("data", (chunk: Buffer) => stderr.push(chunk));
       // stdin stays open while this run wants the job; closing it tells the host to stop it.
       const stop = (): void => {
         child.stdin!.end();
@@ -233,14 +233,18 @@ function scriptTransport(reach: Reach): Transport {
       );
       signal.removeEventListener("abort", stop);
       out.onClose?.();
-      // ssh also exits 255 when the connection drops after the job finished. A reused
-      // mirror can still hold the previous job's result if this one never started.
-      if (code === 255 && !signal.aborted) {
+      // The exit code alone proves nothing: a host without Node, a full disk, a killed ssh or
+      // host.ts itself also end with one. Only the host's own report is the job's result.
+      const reported = stderr.end();
+      if (reported !== undefined) return { started: true, exit: reported };
+      // The connection can drop after the job finished. A reused mirror can still hold the
+      // previous job's result if this one never started. Host.ts refused the job with 200 to 205.
+      if (!signal.aborted && !(code >= 200 && code <= 205)) {
         const result = await call(h, ["result", m.root], PROBE_TIMEOUT_MS).catch(() => "");
         const [status, run] = result.split(" ");
         if (run === id && /^\d+$/.test(status!)) return { started: true, exit: Number(status) };
       }
-      return { started: !NOT_STARTED.has(code), exit: code };
+      return { started: false, exit: code };
     },
 
     async fetch(h, m, retry) {

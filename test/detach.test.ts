@@ -128,6 +128,16 @@ it("queues a light job whose limit is longer than 20 minutes, or none, in the he
   expect((await lane("0", ["true", "c"])).lane).toBe("heavy");
 });
 
+it("runs a job whose limit is longer than a timer can wait", async () => {
+  process.env.FLEETJOBS_MAX = "9999999";
+  try {
+    const id = await submit(["sh", "-c", "sleep 0.3"], { cwd: dir });
+    expect(await wait(id)).toBe(0);
+  } finally {
+    delete process.env.FLEETJOBS_MAX;
+  }
+});
+
 it("runs a command and returns its exit code, stdout and stderr apart", async () => {
   const { code, stdout, stderr } = await fj(["sh", "-c", "echo out; echo err >&2; exit 3"]).done;
   expect({ code, stdout, stderr }).toEqual({ code: 3, stdout: "out\n", stderr: "err\n" });

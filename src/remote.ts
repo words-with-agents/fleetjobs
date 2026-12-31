@@ -2,7 +2,7 @@
 // and one run on a host from copying the checkout to copying back what the job wrote.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -346,6 +346,24 @@ function lockHash(root: string): string {
 }
 
 /**
+ * A file the command names that the copy leaves out because git ignores it. A test runner does not
+ * complain about a missing one: it passes with the tests it did find.
+ */
+function withheldFile(root: string, cwd: string, args: string[]): string | undefined {
+  const files = args
+    .flatMap((arg) => arg.split(/\s+/))
+    .map((word) => relative(root, resolve(cwd, word)))
+    .filter(
+      (path) =>
+        !path.startsWith("..") &&
+        !/(^|\/)(node_modules|dist|\.nuxt|\.vitehub)\//.test(path) &&
+        statSync(join(root, path), { throwIfNoEntry: false })?.isFile() === true,
+    );
+  if (files.length === 0) return undefined;
+  return git(root, ["check-ignore", "--", ...files])?.split("\n")[0];
+}
+
+/**
  * The mirror a job would run in, or why it stays here. `remote: "any"` (FLEETJOBS_REMOTE=1) lets any
  * command go; `auto` only builds, tests, typechecks and lint in a checkout with a lockfile.
  */
@@ -388,6 +406,8 @@ export function eligibility(
   const args = [...job.argv, ...scripts.flat()];
   if (args.some((arg) => (arg.includes(home) && !arg.includes(root)) || arg.includes("/tmp/")))
     return { local: "it names files outside the checkout" };
+  const absent = withheldFile(root, cwd, args);
+  if (absent !== undefined) return { local: `it names ${absent}, which git ignores` };
   // A database or server the caller started listens on this machine only.
   const service = [...args, ...Object.values(job.env ?? {})]
     .map((word) => LOOPBACK.exec(word))
@@ -585,14 +605,18 @@ function rerunFor(started: boolean, exit: number): RemoteResult["rerun"] {
   return exit === ENVIRONMENT_EXIT ? "environment" : undefined;
 }
 
+/** How Node and a compiler name a package they did not find, and Node the file that imports it. */
+const MISSING_PACKAGE =
+  /Cannot find (?:package|module) '((?:@[\w.-]+\/)?[\w-][\w.-]*)[^'\n]*'(?: imported from ([^\r\n]+))?/g;
+
 /** How Node, a shell or a command line tool, and Playwright name a path they did not find. */
 const MISSING_PATH =
   /ENOENT: no such file or directory, \w+ '([^'\n]+)'|: (?:cannot open )?([^\r\n:]+): No such file|Executable doesn't exist at ([^\r\n]+)/g;
 const TAIL_LENGTH = 100_000;
 
 /**
- * A path the failed job could not find on the host although this checkout has it. The mirror gets
- * every file of the checkout except the withheld ones, so the job missed a withheld file. A job
+ * A path or package the failed job could not find on the host although this checkout has it. The
+ * mirror gets every file except the withheld ones, so the job missed a withheld file. A job
  * that writes a new file names a path neither side has: then it missed the file's git-ignored
  * folder, which only this checkout has.
  */
@@ -606,6 +630,22 @@ function withheld(mirror: Mirror, tail: string): string | undefined {
     if (existsSync(folder) && git(mirror.root, ["check-ignore", "-q", folder]) !== undefined)
       return dirname(path);
   }
+  // An install on the host does not make a package this checkout built or links from another one.
+  for (const [, name, importer] of tail.matchAll(MISSING_PACKAGE)) {
+    const from = importer === undefined ? mirror.cwd : dirname(importer);
+    for (let dir = from; !relative(mirror.root, dir).startsWith(".."); dir = dirname(dir))
+      if (existsSync(join(dir, "node_modules", name!))) return `the package ${name}`;
+  }
+  return undefined;
+}
+
+/** What made a job fail on the host that says nothing about the code. */
+function hostLacked(h: Host, mirror: Mirror, exit: number, tail: string): string | undefined {
+  const missing = withheld(mirror, tail);
+  if (missing !== undefined)
+    return `the job did not find ${missing} on ${h.name}: this checkout has it, but git-ignored files and caches are not copied to a host`;
+  // How env and every shell say that a program is missing.
+  if (exit === 127) return `the job did not find a program on ${h.name} (exit 127)`;
   return undefined;
 }
 
@@ -692,11 +732,9 @@ export function runRemote(run: {
     const rerun = rerunFor(result.started, result.exit);
     if (rerun !== undefined)
       return { exit: result.exit, attempt: attempt(result.exit, rerun), rerun, ran };
-    const missing = result.exit === 0 ? undefined : withheld(mirror, tail);
-    if (missing !== undefined) {
-      say(
-        `the job did not find ${missing} on ${h.name}: this checkout has it, but git-ignored files and caches are not copied to a host; running it locally instead`,
-      );
+    const lacked = result.exit === 0 ? undefined : hostLacked(h, mirror, result.exit, tail);
+    if (lacked !== undefined) {
+      say(`${lacked}; running it locally instead`);
       return {
         exit: result.exit,
         attempt: attempt(result.exit, "environment"),
