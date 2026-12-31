@@ -432,6 +432,7 @@ it("keeps a group whose leader exited until the last child stops", async () => {
     signalOrphan(job, "SIGTERM");
     await until(async () => !alive(job.command!));
     expect(alive(job.command!)).toBe(false);
+    expect(live({ ...job, id: "another" })).toBe(false);
     expect(live(job)).toBe(true);
     signalOrphan(job, "SIGKILL");
     await until(async () => !live(job));

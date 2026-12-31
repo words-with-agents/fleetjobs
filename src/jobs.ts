@@ -229,8 +229,9 @@ export async function follow(id: string, output?: Sinks): Promise<number> {
       await pump();
       if (job.state === "done") return job.exit!;
       if (!live(job)) {
-        // The owner may have written the final record just before it exited.
-        if ((await readJob(id))?.state === "done") continue;
+        // The owner may have published the command or its result while we pumped output.
+        const latest = await readJob(id);
+        if (latest !== undefined && (latest.state === "done" || live(latest))) continue;
         throw new Error(
           `Job ${id} lost its supervisor (pid ${job.owner.pid}) before it ended, so it has no exit code.`,
         );

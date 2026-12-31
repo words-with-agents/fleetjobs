@@ -633,7 +633,8 @@ export function runLocal(
           : undefined;
       child = spawn(command!, args, {
         cwd: job.cwd,
-        env: scope === undefined ? machine.env : runtimeEnv(machine),
+        env:
+          scope === undefined ? { ...machine.env, FLEETJOBS_JOB_ID: job.id } : runtimeEnv(machine),
         stdio: ["ignore", "inherit", "inherit"],
         detached: true,
       });

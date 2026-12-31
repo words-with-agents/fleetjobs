@@ -202,8 +202,20 @@ export async function checkSlot(
 
 const manager = () => ({ env: process.env, uid: process.getuid!(), systemctl: "systemctl" });
 
+/** Once the leader exits, a recycled session ID alone cannot identify its children. */
+function belongsToJob(pid: string, id: string): boolean {
+  try {
+    return readFileSync(`/proc/${pid}/environ`, "utf8")
+      .split("\0")
+      .includes(`FLEETJOBS_JOB_ID=${id}`);
+  } catch {
+    // An exited or inaccessible process cannot prove ownership of the group.
+    return false;
+  }
+}
+
 /** A group can outlive its leader. Signal zero alone also counts zombies. */
-function groupAlive(command: Owner): boolean {
+function groupAlive(command: Owner, id: string): boolean {
   const leader = processFields(command.pid);
   if (leader !== undefined && Number(leader[19]) !== command.start) return false;
   try {
@@ -220,7 +232,8 @@ function groupAlive(command: Owner): boolean {
       fields[0] !== "Z" &&
       Number(fields[2]) === command.pid &&
       Number(fields[3]) === command.pid &&
-      Number(fields[19]) >= command.start
+      Number(fields[19]) >= command.start &&
+      belongsToJob(name, id)
     );
   });
 }
@@ -237,9 +250,9 @@ function* scopeMembers(unit: string): Generator<number> {
   }
 }
 
-function commandAlive(command: NonNullable<Job["command"]>): boolean {
+function commandAlive(command: NonNullable<Job["command"]>, id: string): boolean {
   if (alive(command)) return true;
-  if (command.scope === undefined) return groupAlive(command);
+  if (command.scope === undefined) return groupAlive(command, id);
   return scopeActive(manager(), command.scope, 1000) ?? !scopeMembers(command.scope).next().done;
 }
 
@@ -248,7 +261,7 @@ export const orphaned = (job: Job): boolean =>
   job.state !== "done" &&
   job.command !== undefined &&
   !alive(job.owner) &&
-  commandAlive(job.command);
+  commandAlive(job.command, job.id);
 
 /**
  * A job holds its slot while it is not done and its owner lives, or the command its owner left
@@ -272,7 +285,7 @@ export function signalOrphan(job: Job, signal: NodeJS.Signals): void {
     }
     if (!alive(command)) return;
   }
-  if (!alive(command) && !groupAlive(command)) return;
+  if (!alive(command) && !groupAlive(command, job.id)) return;
   try {
     process.kill(-command.pid, signal);
   } catch {
