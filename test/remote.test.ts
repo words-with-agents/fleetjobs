@@ -1507,6 +1507,9 @@ describe("which jobs may leave", () => {
       ["sh", "-c", 'vitest --config="out/two words.test.ts"'],
     ])
       expect(why(job({ argv }))).toBe("it names out/two words.test.ts, which git ignores");
+    const scripts = { test: "vitest run src/a.txt out/b.test.ts" };
+    await writeFile(join(repo(), "package.json"), JSON.stringify({ scripts }));
+    expect(why(job({ argv: ["npm", "test"] }))).toContain("out/b.test.ts");
     // The copy takes dist along.
     expect(why(job({ argv: ["node", "dist/cli.js"] }))).toBeUndefined();
   });
@@ -1972,6 +1975,13 @@ describe("mirror eviction on a host", () => {
     expect(left()).toBeLessThan(10_000);
     expect(existsSync(join(overflow(), "pruning"))).toBe(false);
   }, 30_000);
+
+  it("evicts an idle mirror containing a non-UTF-8 directory", async () => {
+    const idle = await mirrorAt("idle", 4 * 24 * HOUR);
+    execFileSync("bash", ["-c", `mkdir $'\\xff'`], { cwd: idle });
+    evict();
+    expect(existsSync(idle)).toBe(false);
+  });
 
   it("keeps the mirror a slot runs in", async () => {
     const running = await mirrorAt("running", 5 * 24 * HOUR);

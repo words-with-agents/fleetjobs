@@ -154,7 +154,7 @@ function shellCommands(script: string): string[][] {
 function scriptNames(
   args: readonly string[],
   commands: string[][],
-  nested = false,
+  includeKnown = false,
 ): string[] | undefined {
   let i = 0;
   while (i < args.length) {
@@ -202,18 +202,18 @@ function scriptNames(
         return [];
     }
   }
-  if (!name || (!nested && (LOCAL_WORDS.test(name) || REMOTE_WORDS.test(name)))) return [];
+  if (!name || (!includeKnown && (LOCAL_WORDS.test(name) || REMOTE_WORDS.test(name)))) return [];
   return manager === "npm" || manager === "pnpm" ? [name, "pre" + name, "post" + name] : [name];
 }
 
 // Follow script calls once each so cycles cannot stall the scheduler.
-function packageScripts(argv: readonly string[], cwd: string) {
+function packageScripts(argv: readonly string[], cwd: string, includeKnown = false) {
   const commands = [[...argv]];
   const names = new Set<string>();
   const commandsFound: string[][] = [];
   const result = { scripts: commandsFound, selectsPackage: false };
   for (const command of commands) {
-    const calls = scriptNames(command, commands);
+    const calls = scriptNames(command, commands, includeKnown);
     if (!calls) result.selectsPackage = true;
     for (const name of calls ?? []) names.add(name);
   }
@@ -437,7 +437,9 @@ export function eligibility(
   const args = [...job.argv, ...scripts.flat()];
   if (args.some((arg) => (arg.includes(home) && !arg.includes(root)) || arg.includes("/tmp/")))
     return { local: "it names files outside the checkout" };
-  const absent = withheldFile(root, cwd, args);
+  // A name like npm test determines placement but its script can still name ignored inputs.
+  const inputs = packageScripts(job.argv, cwd, true).scripts.flat();
+  const absent = withheldFile(root, cwd, [...job.argv, ...inputs]);
   if (absent !== undefined) return { local: `it names ${absent}, which git ignores` };
   // A database or server the caller started listens on this machine only.
   const service = [...args, ...Object.values(job.env ?? {})]

@@ -189,12 +189,12 @@ function listMirrors(): { path: string; used: number }[] {
 /** Only walk inside a candidate before deletion: it may contain another checkout's marker. */
 function latestMirrorUse(path: string): number {
   let latest = 0;
-  const dirs = [path];
+  const dirs: Buffer[] = [Buffer.from(path)];
   for (let dir = dirs.pop(); dir !== undefined; dir = dirs.pop()) {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const child = join(dir, entry.name);
+    for (const entry of readdirSync(dir, { withFileTypes: true, encoding: "buffer" })) {
+      const child = Buffer.concat([dir, Buffer.from(sep), entry.name]);
       if (entry.isDirectory()) dirs.push(child);
-      else if (entry.name === USED && dir !== path && entry.isFile())
+      else if (entry.name.toString() === USED && entry.isFile())
         latest = Math.max(latest, statSync(child, { throwIfNoEntry: false })?.mtimeMs ?? 0);
     }
   }
