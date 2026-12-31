@@ -169,6 +169,7 @@ function scriptNames(
       }
     } else break;
   }
+  if (basename(args[i] ?? "") === "corepack") i++;
   const manager = basename(args[i++] ?? "");
   if (/^(?:ba|da|z|k)?sh$/.test(manager) && /^-\w*c$/.test(args[i] ?? "")) {
     for (const command of shellCommands(args[i + 1] ?? "")) commands.push(command);
@@ -369,16 +370,19 @@ function withheldFile(root: string, cwd: string, args: string[]): string | null 
       return value ? [word, value.replace(/^(['"])(.*)\1$/, "$2")] : [word];
     })
     .map((word) => relative(root, resolve(cwd, word)))
-    .filter((path) => {
-      if (path === ".." || path.startsWith("../") || /(^|\/)node_modules\//.test(path))
-        return false;
+    .flatMap((path) => {
+      if (path === ".." || path.startsWith("../") || /(^|\/)node_modules\//.test(path)) return [];
       try {
-        return statSync(join(root, path), { throwIfNoEntry: false })?.isFile() === true;
+        const file = join(root, path);
+        if (!statSync(file, { throwIfNoEntry: false })?.isFile()) return [];
+        const target = relative(root, realpathSync.native(file));
+        return target === path ? [path] : [path, target];
       } catch {
         // An argument such as inline code can exceed the filesystem's name limit.
-        return false;
+        return [];
       }
     });
+  if (files.some((path) => path === ".." || path.startsWith("../"))) return "..";
   if (files.length === 0) return undefined;
   // Git can exclude a whole parent before rsync reaches a nested dist directory.
   const ignored = git(root, ignoredArgs);
@@ -439,6 +443,7 @@ export function eligibility(
     return { local: "it names files outside the checkout" };
   // A name like npm test determines placement but its script can still name ignored inputs.
   const absent = withheldFile(root, cwd, [...job.argv, ...expanded.scripts.flat()]);
+  if (absent === "..") return { local: "it names files outside the checkout" };
   if (absent === null) return { local: "git could not list ignored files" };
   if (absent !== undefined) return { local: `it names ${absent}, which git ignores` };
   // A database or server the caller started listens on this machine only.

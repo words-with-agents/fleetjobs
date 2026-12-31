@@ -129,6 +129,15 @@ async function runOn(
 describe("a run on a host", () => {
   beforeEach(() => mkdir(join(dir, "store", "hosts"), { recursive: true }));
 
+  it("refuses to sync an ignored name that cannot be decoded", async () => {
+    await writeFile(join(repo(), ".gitignore"), "*.ignored\n");
+    await writeFile(
+      Buffer.concat([Buffer.from(repo() + "/"), Buffer.from([255]), Buffer.from(".ignored")]),
+      "",
+    );
+    await expect(localTransport(hosts()).sync(host(), mirrorOf(job()))).rejects.toThrow(/utf-8/i);
+  });
+
   it("sends a same-size edit made half a second after the previous sync", async () => {
     const file = join(repo(), "src", "a.txt");
     const stamp = 1_700_000_000;
@@ -1565,6 +1574,16 @@ describe("which jobs may leave", () => {
     const scripts = { test: "vitest run src/a.txt out/b.test.ts" };
     await writeFile(join(repo(), "package.json"), JSON.stringify({ scripts }));
     expect(why(job({ argv: ["npm", "test"] }))).toContain("out/b.test.ts");
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "");
+    expect(why(job({ remote: "auto", argv: ["corepack", "pnpm", "test"] }))).toContain(
+      "out/b.test.ts",
+    );
+    await symlink("out", join(repo(), "fixtures"));
+    git("add", "fixtures");
+    expect(why(job({ argv: ["vitest", "run", "fixtures/b.test.ts"] }))).toContain("out/b.test.ts");
+    await symlink("../outside", join(repo(), "link"));
+    await writeFile(join(dir, "outside"), "");
+    expect(why(job({ argv: ["vitest", "run", "link"] }))).toContain("outside the checkout");
     // The copy takes dist along.
     expect(why(job({ argv: ["node", "dist/cli.js"] }))).toBeUndefined();
   });
