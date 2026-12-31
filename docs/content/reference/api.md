@@ -28,7 +28,7 @@ export interface SubmitOptions {
   cwd?: string; // default: process.cwd()
   lane?: "heavy" | "light"; // default: "heavy"
   remote?: "auto" | "any" | "never"; // default: FLEETJOBS_LOCAL=1 -> "never", FLEETJOBS_REMOTE=1 -> "any", else "auto"
-  blocking?: boolean; // default: false (true abandons after 10 min without a waiter instead of 60)
+  blocking?: boolean; // default: false (true abandons after 10 min without a waiter instead of a day)
 }
 
 export interface WaitOptions {

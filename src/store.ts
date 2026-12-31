@@ -2,7 +2,7 @@
 // change to shared state (keys, the log) happens while one process holds queue.lock.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import {
   appendFile,
   link,
@@ -452,8 +452,7 @@ export async function setKey(key: string, id: string): Promise<void> {
 /** Removes the key while it still points at `id`. Call it under the lock. */
 export async function clearKey(key: string, id: string): Promise<void> {
   // No key file: liveJobs already dropped it.
-  if ((await readFile(keyFile(key), "utf8").catch(() => undefined)) === id)
-    await unlink(keyFile(key));
+  if ((await readIfPresent(keyFile(key))) === id) await unlink(keyFile(key));
 }
 
 /** Only the owner can move a live job to the log. */
@@ -667,12 +666,37 @@ export async function watched(id: string): Promise<boolean> {
 
 /**
  * Whether a queued job nobody has waited for in `idle` seconds is given up. A job from a blocking
- * `fj <cmd>` loses its client when the shell times out; one from `fj submit` is meant to be
- * picked up later, so it keeps its place six times as long. FLEETJOBS_ABANDON replaces the 10 minutes.
+ * `fj <cmd>` loses its client when the shell times out, and FLEETJOBS_ABANDON replaces its 10
+ * minutes. One from `fj submit` needs no client, so it stays until it runs. The day only ends a job
+ * no slot will ever take, as when the config closes them all.
  */
-export function abandoned(job: Job, idle: number, env: NodeJS.ProcessEnv): boolean {
-  const base = Number(env.FLEETJOBS_ABANDON ?? 600);
-  return idle >= (job.blocking === true ? base : base * 6);
+function abandoned(job: Job, idle: number, env: NodeJS.ProcessEnv): boolean {
+  return idle >= (job.blocking === true ? Number(env.FLEETJOBS_ABANDON ?? 600) : JOB_KEEP_SECONDS);
+}
+
+const submittedFile = (id: string): string => join(jobDir(id), "submitted");
+
+/** Only the supervisor writes the record, so `fj submit` tells it this way that it was given the id of a blocking job. */
+export const markSubmitted = (id: string): Promise<void> => writeFile(submittedFile(id), "");
+
+export async function abandonIfIdle(
+  job: Job,
+  idle: number,
+  env: NodeJS.ProcessEnv,
+): Promise<boolean | "watched"> {
+  const submittedExpired = idle >= JOB_KEEP_SECONDS;
+  const originalExpired = abandoned(job, idle, env);
+  if (!submittedExpired && (!originalExpired || existsSync(submittedFile(job.id)))) return false;
+
+  // A concurrent submit either marks this job before we decide or finds the key free.
+  return withLock<boolean | "watched">(async () => {
+    const promoted =
+      job.blocking === true && (await readIfPresent(submittedFile(job.id))) !== undefined;
+    if (!(promoted ? submittedExpired : originalExpired)) return false;
+    if (await watched(job.id)) return "watched";
+    await clearKey(job.key, job.id);
+    return true;
+  });
 }
 
 const lastGood = new Map<string, unknown>();

@@ -36,9 +36,9 @@ A job outlives the fleetjobs that started it: Ctrl-C cancels it, a killed fleetj
 running, and fj wait <id> picks it up again. Stdin is not passed to the job. A non-empty file
 redirected to stdin gets a warning; pipes are not checked.
 
-A queued job that nobody waits for leaves the queue with exit 75: after 10 minutes for fj <cmd>,
-after 60 for fj submit. Start fj wait <id> soon after fj submit and keep it running; a job that
-already runs is never dropped. FLEETJOBS_ABANDON sets the 10 minutes, in seconds.
+A job from fj submit stays in the queue until it runs, with or without fj wait <id>. One that no
+slot takes in a day leaves with exit 75. A queued fj <cmd> whose caller was killed leaves with exit
+75 after 10 minutes, or the seconds in FLEETJOBS_ABANDON. A job that already runs is never dropped.
 
 A job killed for memory on this machine is retried once if memory frees up in time. If it does
 not, or the retry is killed too, the job is queued for the night (fj night). A dev server or

@@ -36,7 +36,7 @@ import {
 import { scheduleWithBorrow, SLOTS } from "./policy.ts";
 import type { Host, Job, Mirror, QueueState } from "./schema.ts";
 import {
-  abandoned,
+  abandonIfIdle,
   checkSlot,
   endJob,
   errorCode,
@@ -495,8 +495,18 @@ async function queueUp(keys: DirWatch): Promise<boolean> {
       }
       return true;
     });
-    if (waiting) watchedAt = now();
-    else if (abandoned(job, now() - watchedAt, process.env)) {
+    const expiration = waiting
+      ? "watched"
+      : await abandonIfIdle(job, now() - watchedAt, process.env).catch((error: unknown) => {
+          if (error instanceof LockReleaseError) throw error;
+          // Keep the job until we can confirm that no submission claimed it.
+          say(
+            `cannot check whether to leave the queue (${errorText(error)}), keeping this job queued.`,
+          );
+          return false;
+        });
+    if (expiration === "watched") watchedAt = now();
+    else if (expiration) {
       say(
         `nobody waited for this job in ${Math.round((now() - watchedAt) / 60)} minutes, so it left the queue (exit ${ABANDONED}). Run it again if you still need it.`,
       );
