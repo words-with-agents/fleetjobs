@@ -822,6 +822,24 @@ exit 24
     expect(result.rerun).toBeUndefined();
   });
 
+  it("reports a copy failure for a new output with a non-UTF-8 name", async () => {
+    const result = await runOn(["bash", "-c", `echo x > $'\\xff.txt'`]);
+    expect(result.exit).toBe(74);
+    expect(result.stderr).toContain("not UTF-8");
+  });
+
+  it("reports changes inside a directory with a non-UTF-8 name", async () => {
+    execFileSync("bash", ["-c", `cd "${repo()}" && mkdir $'\\xff' && echo a > $'\\xff/a'`]);
+    const result = await runOn(["bash", "-c", `echo changed > $'\\xff/a'`]);
+    expect(result.exit).toBe(74);
+  });
+
+  it("keeps a kill final when the host cannot save the output list", async () => {
+    const result = await runOn(["sh", "-c", "mkdir .fleetjobs-changed; kill -KILL $$"]);
+    expect(result.exit).toBe(137);
+    expect(result.rerun).toBeUndefined();
+  });
+
   // A job the host killed for memory must not run again on this computer, which others share.
   it.each([
     ["crashed", "SEGV", 139],
@@ -994,7 +1012,9 @@ exit 24
     await mkdir(join(repo(), "out"));
     await writeFile(join(repo(), "out", "my check"), "exit 0\n");
     for (const shell of ["bash", "sh"]) {
-      const result = await runOn([shell, "out/my check"]);
+      const result = await runOn(["sh", "-c", `exec ${shell} "$SCRIPT"`], {
+        env: { SCRIPT: "out/my check" },
+      });
       expect(result.rerun).toBe("environment");
       expect(result.stderr).toContain("did not find out/my check on h1");
     }
@@ -1477,16 +1497,28 @@ describe("which jobs may leave", () => {
     ).toBeUndefined();
   });
 
+  it("accepts inline code longer than a filename", () => {
+    expect(why(job({ argv: ["node", "-e", "x".repeat(300)] }))).toBeUndefined();
+  });
+
   it("keeps a command that names a git-ignored file here", async () => {
     await mkdir(join(repo(), "out"));
     await mkdir(join(repo(), "dist"));
     await writeFile(join(repo(), "out", "b.test.ts"), "");
+    await writeFile(join(repo(), "out", "two words.test.ts"), "");
     await writeFile(join(repo(), "dist", "cli.js"), "");
     await writeFile(join(repo(), ".gitignore"), "out/\ndist/\n");
     expect(why(job({ argv: ["vitest", "run", "src/a.txt", "out/b.test.ts"] }))).toBe(
       "it names out/b.test.ts, which git ignores",
     );
+    expect(why(job({ argv: ["vitest", "run", "src/a.txt", "out/two words.test.ts"] }))).toBe(
+      "it names out/two words.test.ts, which git ignores",
+    );
     expect(why(job({ argv: ["vitest", "run", "src/a.txt", "out"] }))).toBeUndefined();
+    const shell = ["sh", "-c", 'vitest run src/a.txt "out/two words.test.ts"'];
+    expect(why(job({ argv: shell }))).toBe("it names out/two words.test.ts, which git ignores");
+    const escaped = ["sh", "-c", "vitest run src/a.txt out/two\\ words.test.ts"];
+    expect(why(job({ argv: escaped }))).toBe("it names out/two words.test.ts, which git ignores");
     // The copy takes dist along.
     expect(why(job({ argv: ["node", "dist/cli.js"] }))).toBeUndefined();
   });

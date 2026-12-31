@@ -140,6 +140,7 @@ function shellCommands(script: string): string[][] {
   for (const token of script.match(/(?:[^\s'"\\;&|]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+|[;&|\n]+/g) ??
     []) {
     if (/^[;&|\n]/.test(token)) commands.push([]);
+    else if (!/['"]/.test(token)) commands.at(-1)!.push(token.replace(/\\(\s)/g, "$1"));
     else commands.at(-1)!.push(token.replace(/^(['"])(.*)\1$/, "$2"));
   }
   return commands;
@@ -211,8 +212,8 @@ function packageScripts(argv: readonly string[], cwd: string) {
     if (!calls) result.selectsPackage = true;
     for (const name of calls ?? []) names.add(name);
   }
-  if (!names.size) return result;
   for (const command of commands.slice(1)) result.scripts.push(command);
+  if (!names.size) return result;
   let scripts: unknown;
   try {
     scripts = Reflect.get(JSON.parse(read(join(cwd, "package.json")) || "{}"), "scripts");
@@ -353,14 +354,19 @@ function lockHash(root: string): string {
  */
 function withheldFile(root: string, cwd: string, args: string[]): string | undefined {
   const files = args
-    .flatMap((arg) => arg.split(/\s+/))
+    // An argv entry can be a single path with spaces or a shell command.
+    .flatMap((arg) => (/\s/.test(arg) ? [arg, ...arg.split(/\s+/)] : [arg]))
     .map((word) => relative(root, resolve(cwd, word)))
-    .filter(
-      (path) =>
-        !path.startsWith("..") &&
-        !/(^|\/)(node_modules|dist|\.nuxt|\.vitehub)\//.test(path) &&
-        statSync(join(root, path), { throwIfNoEntry: false })?.isFile() === true,
-    );
+    .filter((path) => {
+      if (path.startsWith("..") || /(^|\/)(node_modules|dist|\.nuxt|\.vitehub)\//.test(path))
+        return false;
+      try {
+        return statSync(join(root, path), { throwIfNoEntry: false })?.isFile() === true;
+      } catch {
+        // An argument such as inline code can exceed the filesystem's name limit.
+        return false;
+      }
+    });
   if (files.length === 0) return undefined;
   return git(root, ["check-ignore", "--", ...files])?.split("\n")[0];
 }
@@ -738,7 +744,10 @@ export function runRemote(run: {
     const rerun = rerunFor(result.started, result.exit);
     if (rerun !== undefined)
       return { exit: result.exit, attempt: attempt(result.exit, rerun), rerun, ran };
-    const lacked = result.exit === 0 ? undefined : hostLacked(h, mirror, result.exit, tail);
+    const lacked =
+      result.exit === 0 || result.exit === 137
+        ? undefined
+        : hostLacked(h, mirror, result.exit, tail);
     if (lacked !== undefined) {
       say(`${lacked}; running it locally instead`);
       return {
