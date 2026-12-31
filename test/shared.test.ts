@@ -481,6 +481,20 @@ describe("queued jobs", () => {
     expect(await Promise.all([wait(submitted), wait(killed)])).toEqual([3, 4]);
   }, 15_000);
 
+  it("keeps a job when a waiter arrives while expiration waits for the lock", async () => {
+    const queued = job({ blocking: true, state: "queued" });
+    await ensureStore();
+    const { expired, stop } = await withLock(async () => {
+      const expired = abandonIfIdle(queued, 600, {});
+      return { expired, stop: await addWaiter(queued.id) };
+    });
+    try {
+      expect(await expired).toBe(false);
+    } finally {
+      await stop();
+    }
+  });
+
   it("honors a submission holding the queue lock when a blocking job expires", async () => {
     const queued = job({ blocking: true, state: "queued" });
     await ensureStore();

@@ -693,6 +693,7 @@ export async function abandonIfIdle(
     const promoted =
       job.blocking === true && (await readIfPresent(submittedFile(job.id))) !== undefined;
     if (!(promoted ? submittedExpired : originalExpired)) return false;
+    if (await watched(job.id)) return false;
     await clearKey(job.key, job.id);
     return true;
   });
