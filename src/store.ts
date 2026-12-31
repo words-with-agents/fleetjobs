@@ -1,5 +1,6 @@
 // The job store on disk. A job's supervisor is the only writer of its job.json; every other
 // change to shared state (keys, the log) happens while one process holds queue.lock.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import {
@@ -29,9 +30,19 @@ const LOG_KEEP_SECONDS = 30 * 24 * 3600;
 const JOB_KEEP_SECONDS = 24 * 3600;
 const KEY_BATCH = 8;
 
-/** `$FLEETJOBS_DIR`, read on every call so each test and each supervisor sees its own. */
+// Submissions can overlap while the caller switches stores.
+const submissionStore = new AsyncLocalStorage<string>();
+
+export function inStore<T>(dir: string, run: () => T): T {
+  return submissionStore.run(dir, run);
+}
+
 export function storeDir(): string {
-  return process.env.FLEETJOBS_DIR ?? join(homedir(), ".local/state/fleetjobs");
+  return (
+    submissionStore.getStore() ??
+    process.env.FLEETJOBS_DIR ??
+    join(homedir(), ".local/state/fleetjobs")
+  );
 }
 
 export function configFile(): string {
@@ -51,10 +62,25 @@ export async function ensureStore(): Promise<void> {
 
 export const newId = (): string => randomBytes(5).toString("hex");
 
-/** Equal working directory and argv give the same key, so a second call follows the first. */
-export function jobKey(cwd: string, argv: readonly string[]): string {
+/**
+ * Equal working directory, argv and caller variables give the same key, so a second call follows
+ * the first. Only the hash holds the values, which may be secrets.
+ */
+export function jobKey(
+  cwd: string,
+  argv: readonly string[],
+  env: Readonly<Record<string, string | undefined>>,
+): string {
   return createHash("sha256")
-    .update(JSON.stringify([cwd, argv]))
+    .update(
+      JSON.stringify([
+        cwd,
+        argv,
+        Object.keys(env)
+          .toSorted((a, b) => (a < b ? -1 : 1))
+          .map((name) => [name, env[name]]),
+      ]),
+    )
     .digest("hex")
     .slice(0, 16);
 }

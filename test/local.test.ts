@@ -372,19 +372,25 @@ describe("the scheduler's inputs", () => {
 
   it("calls a job short after runs of 30 seconds or less and long after 15 minutes", () => {
     const logged = [
-      done({ key: "k1" }, 5),
-      done({ key: "k1" }, 30),
-      done({ key: "k1" }, 10),
-      done({ key: "k2" }, 1200),
+      done({ argv: ["quick"] }, 5),
+      done({ argv: ["quick"] }, 30),
+      done({ argv: ["quick"] }, 10),
+      done({ argv: ["slow"] }, 1200),
     ];
-    expect(classify(job({ key: "k1" }), logged)).toEqual({ class: "short", estimate: 10 });
-    expect(classify(job({ key: "k2" }), logged)).toEqual({ class: "long", estimate: 1200 });
+    expect(classify(job({ argv: ["quick"] }), logged)).toEqual({ class: "short", estimate: 10 });
+    expect(classify(job({ argv: ["slow"] }), logged)).toEqual({ class: "long", estimate: 1200 });
+  });
+
+  it("keeps command history when caller variables change outside a repository", () => {
+    const logged = [done({ key: "first", env: { ROWS_N: "9000" } }, 10)];
+    const next = job({ key: "second", env: { ROWS_N: "12000" } });
+    expect(classify(next, logged)).toEqual({ class: "short", estimate: 10 });
   });
 
   it("estimates from the last five matching runs that actually started", () => {
     const logged = [
       ...[900, 900, 900, 1, 2, 3, 4, 5].map((s) => done({}, s)),
-      done({ key: "another" }, 1000),
+      done({ cwd: "/another" }, 1000),
       done({ attempts: [] }, 0),
     ];
     expect(classify(job(), logged)).toEqual({ class: "short", estimate: 3 });
@@ -394,7 +400,7 @@ describe("the scheduler's inputs", () => {
     const next = job({ key: "new", repo: "/r/.git", worktree: "/w/b", cwd: "/w/b/pkg", max: 1200 });
     const sibling = { key: "old", repo: "/r/.git", worktree: "/w/a", cwd: "/w/a/pkg" };
     expect(classify(next, [done(sibling, 12)])).toEqual({ class: "short", estimate: 12 });
-    expect(classify(next, [done(sibling, 12), done({ key: "new" }, 60)])).toEqual({
+    expect(classify(next, [done(sibling, 12), done({ cwd: next.cwd }, 60)])).toEqual({
       class: "normal",
       estimate: 60,
     });
@@ -995,6 +1001,27 @@ describe("the night queue", () => {
     const id = await addNight(night(), job({}), {});
     const counts = await Promise.all([runNight(night(), base()), runNight(night(), base())]);
     expect(counts.toSorted((a, b) => a - b)).toEqual([0, 1]);
+    expect((await showNight(night(), id))[0]).toMatch(/\[done 0\]$/);
+  });
+
+  it("runs again a job whose night run was killed", async () => {
+    const id = await addNight(night(), job({}), {});
+    const killed = spawn(process.execPath, [
+      "--input-type=module",
+      "-e",
+      `import { runNight } from "${new URL("../src/night.ts", import.meta.url).href}";
+       await runNight(process.argv[1], { env: { HOME: ${JSON.stringify(dir)} }, cli: ["sh", "-c", "sleep 5"] });`,
+      night(),
+    ]);
+    await vi.waitFor(
+      async () => expect((await showNight(night(), id))[0]).toMatch(/\[running\]$/),
+      10_000,
+    );
+    await expect(decideNight(night(), id, "reject")).rejects.toThrow("is running already");
+    killed.kill("SIGKILL");
+    await once(killed, "exit");
+    expect((await showNight(night(), id))[0]).toMatch(/\[queued\]$/);
+    expect(await runNight(night(), base())).toBe(1);
     expect((await showNight(night(), id))[0]).toMatch(/\[done 0\]$/);
   });
 

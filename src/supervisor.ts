@@ -502,6 +502,8 @@ async function finish(exit: number, attempts: Job["attempts"]): Promise<void> {
   if (ran !== undefined && (ran >= QUIET_SECONDS || timedOut))
     say(`done in ${elapsedText(ran, job.max)}`);
   job = { ...job, state: "done", endedAt, exit, attempts: [...job.attempts, ...attempts] };
+  // Followers stop reading stderr as soon as the job is done.
+  if (warned.size > 0) out.end();
   // Without the final record the caller has no result for work that is already done.
   for (let told = false; ; told = true) {
     try {
@@ -524,7 +526,6 @@ async function finish(exit: number, attempts: Job["attempts"]): Promise<void> {
   await pruneJobs(endedAt).catch(() => {
     // The next job that ends cleans up.
   });
-  if (warned.size > 0) out.end();
 }
 
 /** The record of a job that goes back to the queue after an attempt elsewhere. */

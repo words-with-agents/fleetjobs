@@ -15,6 +15,7 @@ import {
   clearKey,
   configFile,
   ensureStore,
+  inStore,
   jobDir,
   jobKey,
   keyedJob,
@@ -24,6 +25,7 @@ import {
   newId,
   readJob,
   setKey,
+  storeDir,
   withLock,
 } from "./store.ts";
 import { watchDir } from "./watch.ts";
@@ -51,8 +53,12 @@ const RECENT_SECONDS = 600;
 const here = fileURLToPath(import.meta.url);
 const supervisor = join(dirname(here), `supervisor${extname(here)}`);
 
-function placementOf(argv: string[], cwd: string, override?: Job["remote"]) {
-  const env = process.env;
+function placementOf(
+  argv: string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  override?: Job["remote"],
+) {
   const remote: Job["remote"] =
     override ??
     (env.FLEETJOBS_LOCAL === "1" ? "never" : env.FLEETJOBS_REMOTE === "1" ? "any" : "auto");
@@ -60,7 +66,7 @@ function placementOf(argv: string[], cwd: string, override?: Job["remote"]) {
 }
 
 export async function canOffload(argv: string[], cwd: string): Promise<boolean> {
-  const placement = placementOf(argv, cwd);
+  const placement = placementOf(argv, cwd, process.env);
   if (placement.remote === "never") return false;
   return !("local" in eligibility(placement, await readRemoteConfig(configFile())));
 }
@@ -68,7 +74,7 @@ export async function canOffload(argv: string[], cwd: string): Promise<boolean> 
 /** A longer setTimeout fires at once, which would stop the job as it starts. About 24 days. */
 const LONGEST_TIMER_SECONDS = 2_147_483;
 
-/** Starts a job, or returns the live job with the same working directory and argv. */
+/** Starts a job, or returns the live job with the same working directory, argv and variables. */
 export async function submitJob(
   argv: string[],
   options: SubmitOptions = {},
@@ -77,7 +83,9 @@ export async function submitJob(
   // Let the filesystem follow symlinks before stepping up to a parent.
   const cwd = input.split(sep).includes("..") ? realpathSync.native(input) : resolve(input);
   const requested = options.lane ?? "heavy";
-  const limit = process.env.FLEETJOBS_MAX;
+  // The caller may change its environment while we wait for the queue lock.
+  const env = { ...process.env };
+  const limit = env.FLEETJOBS_MAX;
   const max =
     limit === undefined
       ? requested === "light"
@@ -85,7 +93,13 @@ export async function submitJob(
         : HEAVY_DEFAULT_SECONDS
       : Math.min(Number(limit), LONGEST_TIMER_SECONDS);
   const lane = queueLane(requested, max);
-  const key = jobKey(cwd, argv);
+  const placement = placementOf(argv, cwd, env, options.remote);
+  const secret = new Set(placement.secretEnv);
+  // A command run again with another value in a variable is another job, with its own result.
+  const key = jobKey(cwd, argv, {
+    ...placement.env,
+    ...Object.fromEntries(Object.entries(env).filter(([name]) => secret.has(name))),
+  });
   const worktree = worktreeOf(cwd);
   const repo = repoOf(worktree);
   const spec: Omit<Job, "owner"> = {
@@ -93,7 +107,7 @@ export async function submitJob(
     id: newId(),
     key,
     lane,
-    ...placementOf(argv, cwd, options.remote),
+    ...placement,
     class: "normal",
     worktree,
     ...(repo === undefined ? {} : { repo }),
@@ -103,33 +117,37 @@ export async function submitJob(
     submittedAt: Date.now() / 1000,
     attempts: [],
   };
-  await ensureStore();
-  // The lock stays held until the key is written, so an equal call that comes meanwhile follows.
-  return withLock(async () => {
-    const existing = await keyedJob(key);
-    if (existing !== undefined) return { job: existing, followed: true };
-    // First, because a job without a key takes no part in the queue.
-    await setKey(key, spec.id);
-    try {
-      await startSupervisor(spec);
-    } catch (error) {
-      await clearKey(key, spec.id);
-      throw error;
-    }
-    // Once ready, the supervisor needs its key even if the client cannot read the record.
-    for (let attempt = 0; ; attempt++) {
+  const store = resolve(storeDir());
+  if (env.FLEETJOBS_DIR !== undefined) env.FLEETJOBS_DIR = store;
+  return inStore(store, async () => {
+    await ensureStore();
+    // The lock stays held until the key is written, so an equal call that comes meanwhile follows.
+    return withLock(async () => {
+      const existing = await keyedJob(key);
+      if (existing !== undefined) return { job: existing, followed: true };
+      // First, because a job without a key takes no part in the queue.
+      await setKey(key, spec.id);
       try {
-        const job = await readJob(spec.id);
-        if (!job) throw new Error(`Missing record for job ${spec.id}.`);
-        return { job, followed: false };
+        await startSupervisor(spec, env);
       } catch (error) {
-        if (attempt === 2) throw error;
+        await clearKey(key, spec.id);
+        throw error;
       }
-    }
+      // Once ready, the supervisor needs its key even if the client cannot read the record.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const job = await readJob(spec.id);
+          if (!job) throw new Error(`Missing record for job ${spec.id}.`);
+          return { job, followed: false };
+        } catch (error) {
+          if (attempt === 2) throw error;
+        }
+      }
+    });
   });
 }
 
-async function startSupervisor(spec: Omit<Job, "owner">): Promise<void> {
+async function startSupervisor(spec: Omit<Job, "owner">, env: NodeJS.ProcessEnv): Promise<void> {
   const dir = jobDir(spec.id);
   await mkdir(dir);
   const stdout = openSync(join(dir, "stdout"), "w");
@@ -144,6 +162,7 @@ async function startSupervisor(spec: Omit<Job, "owner">): Promise<void> {
       ["-c", '"$@" &', "sh", process.execPath, supervisor, JSON.stringify(spec)],
       {
         cwd: spec.cwd,
+        env,
         detached: true,
         stdio: ["ignore", stdout, stderr, "pipe"],
       },

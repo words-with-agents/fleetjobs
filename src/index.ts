@@ -11,8 +11,8 @@ import type { Job } from "./schema.ts";
 export type { SubmitOptions, WaitOptions };
 
 /**
- * Queues a command and returns the job id. While a job with the same working directory and argv
- * is queued or running, returns that job's id instead of starting a second one.
+ * Queues a command and returns the job id. While a job with the same working directory, argv
+ * and variables is queued or running, returns that job's id instead of starting a second one.
  */
 export async function submit(argv: string[], options?: SubmitOptions): Promise<string> {
   return (await submitJob(argv, options)).job.id;

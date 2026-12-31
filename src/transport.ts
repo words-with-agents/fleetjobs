@@ -1,12 +1,13 @@
 // How the local machine reaches a host: `sshTransport()` over ssh and rsync, `localTransport(dir)`
 // on this machine with `<dir>/<host name>` as the host's home, for tests. Both run src/host.ts
 // on the host side, so a test exercises the same slots, install and copy-back code as a host.
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { lstat, mkdir, open, readlink, writeFile } from "node:fs/promises";
 import { dirname, extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { resultFilter } from "./report.ts";
 import type { Host, Sinks, Transport } from "./schema.ts";
 
@@ -155,21 +156,8 @@ function scriptTransport(reach: Reach): Transport {
     },
 
     async sync(h, m) {
-      const ignored = await output("git", [
-        "-C",
-        m.root,
-        "ls-files",
-        "-z",
-        "-o",
-        "-i",
-        "--exclude-standard",
-        "--directory",
-      ]);
-      const excludes = ignored
-        .split("\0")
-        .filter((path) => path !== "" && !/(^|\/)(dist|\.nuxt|\.vitehub)\/$/.test(path))
-        .map(anchored)
-        .join("\0");
+      const ignored = await output("git", ["-C", m.root, ...ignoredArgs]);
+      const excludes = excludedPaths(ignored).map(anchored).join("\0");
       // A .pem that git tracks is a fixture the repository already shares, not a key.
       const fixtures = (await output("git", ["-C", m.root, "ls-files", "-z", "--", "*.pem"]))
         .split("\0")
@@ -294,6 +282,14 @@ function scriptTransport(reach: Reach): Transport {
   };
 }
 
+export const ignoredArgs = ["ls-files", "-z", "-o", "-i", "--exclude-standard", "--directory"];
+
+export function excludedPaths(ignored: string): string[] {
+  return ignored
+    .split("\0")
+    .filter((path) => path !== "" && !/(^|\/)(dist|\.nuxt|\.vitehub)\/$/.test(path));
+}
+
 /** A path from the checkout's root as an rsync pattern that matches only that path. */
 function anchored(path: string): string {
   // rsync reads backslashes literally unless the pattern contains a wildcard.
@@ -354,9 +350,10 @@ function collect(child: ChildProcess): Promise<{ code: number; stdout: string; s
 }
 
 async function output(command: string, args: string[]): Promise<string> {
-  const { code, stdout, stderr } = await collect(
-    spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] }),
-  );
-  if (code !== 0) throw new Error(`${command} exited ${code}: ${stderr.trim()}`);
-  return stdout;
+  const { stdout } = await promisify(execFile)(command, args, {
+    encoding: "buffer",
+    maxBuffer: Infinity,
+  });
+  // A replacement character in an rsync exclusion would send the ignored file.
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stdout);
 }
