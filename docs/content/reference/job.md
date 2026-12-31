@@ -52,7 +52,7 @@ Only a job's supervisor writes its `job.json`; a record whose owner died frees i
 | --- | --- | --- |
 | `schema` | `"fleetjobs/job@1"` | Record version |
 | `id` | `string` | Ten lowercase hex characters |
-| `key` | `string` | First 16 hex chars of SHA-256 of `cwd` and `argv`; live matches are followed |
+| `key` | `string` | First 16 hex chars of SHA-256 of `cwd`, `argv` and the variables the caller set, outside the [session variables](/reference/host-runs); live matches are followed |
 | `cwd` | `string` | Working directory |
 | `argv` | `string[]` | Command and arguments |
 | `lane` | `"heavy"` \| `"light"` | Requested lane |
