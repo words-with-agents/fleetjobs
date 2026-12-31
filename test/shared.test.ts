@@ -21,12 +21,14 @@ import { readRemoteConfig } from "../src/remote.ts";
 import type { Job } from "../src/schema.ts";
 import {
   abandoned,
+  abandonIfIdle,
   addWaiter,
   checkSlot,
   endJob,
   ensureStore,
   jobDir,
   loggedSince,
+  markSubmitted,
   pruneJobs,
   readIfPresent,
   readJob,
@@ -478,6 +480,23 @@ describe("queued jobs", () => {
     await config({ heavy: 2 });
     expect(await Promise.all([wait(submitted), wait(killed)])).toEqual([3, 4]);
   }, 15_000);
+
+  it("honors a submission holding the queue lock when a blocking job expires", async () => {
+    const queued = job({ blocking: true, state: "queued" });
+    await ensureStore();
+    await mkdir(jobDir(queued.id));
+    await setKey(queued.key, queued.id);
+    let expired: Promise<boolean>;
+    await withLock(async () => {
+      expired = abandonIfIdle(queued, 600, {});
+      await markSubmitted(queued.id);
+    });
+    expect(await expired!).toBe(false);
+    const day = 24 * 3600;
+    const env = { FLEETJOBS_ABANDON: String(2 * day) };
+    expect(await abandonIfIdle(queued, day - 1, env)).toBe(false);
+    expect(await abandonIfIdle(queued, day, env)).toBe(true);
+  });
 
   it("gives up a blocking job after 10 minutes and a submitted one after a day", () => {
     const blocking = job({ blocking: true });

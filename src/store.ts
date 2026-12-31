@@ -452,8 +452,7 @@ export async function setKey(key: string, id: string): Promise<void> {
 /** Removes the key while it still points at `id`. Call it under the lock. */
 export async function clearKey(key: string, id: string): Promise<void> {
   // No key file: liveJobs already dropped it.
-  if ((await readFile(keyFile(key), "utf8").catch(() => undefined)) === id)
-    await unlink(keyFile(key));
+  if ((await readIfPresent(keyFile(key))) === id) await unlink(keyFile(key));
 }
 
 /** Only the owner can move a live job to the log. */
@@ -680,7 +679,24 @@ const submittedFile = (id: string): string => join(jobDir(id), "submitted");
 /** Only the supervisor writes the record, so `fj submit` tells it this way that it was given the id of a blocking job. */
 export const markSubmitted = (id: string): Promise<void> => writeFile(submittedFile(id), "");
 
-export const markedSubmitted = (id: string): boolean => existsSync(submittedFile(id));
+export async function abandonIfIdle(
+  job: Job,
+  idle: number,
+  env: NodeJS.ProcessEnv,
+): Promise<boolean> {
+  const submittedExpired = idle >= JOB_KEEP_SECONDS;
+  const originalExpired = abandoned(job, idle, env);
+  if (!submittedExpired && (!originalExpired || existsSync(submittedFile(job.id)))) return false;
+
+  // A concurrent submit either marks this job before we decide or finds the key free.
+  return withLock(async () => {
+    const promoted =
+      job.blocking === true && (await readIfPresent(submittedFile(job.id))) !== undefined;
+    if (!(promoted ? submittedExpired : originalExpired)) return false;
+    await clearKey(job.key, job.id);
+    return true;
+  });
+}
 
 const lastGood = new Map<string, unknown>();
 const reported = new Map<string, string>();
