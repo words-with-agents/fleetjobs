@@ -227,7 +227,7 @@ function pruneStore(): boolean {
   rmSync(PRUNING, { recursive: true, force: true });
   mkdirSync(PRUNING);
   try {
-    writeFileSync(join(PRUNING, "pid"), String(process.pid));
+    hold(PRUNING);
     const installing = (): boolean =>
       liveSlots().some((slot) => existsSync(join(slot, INSTALLING)));
     const pending = [store];
@@ -276,7 +276,7 @@ function evict(): void {
       flag: "a",
     });
   try {
-    writeFileSync(join(lock, "pid"), String(process.pid));
+    hold(lock);
     const candidates = listMirrors();
     let unpruned = freeDisk() < KEEP_FREE_GB * GB ? 10 : 0;
     for (let candidate = candidates.pop(); candidate !== undefined; candidate = candidates.pop()) {
@@ -323,31 +323,40 @@ function evict(): void {
   }
 }
 
-// --- slots: ~/overflow/fleetjobs-slot-<i>/pid ---
+// --- slots: ~/overflow/fleetjobs-slot-<i>/{pid,start} ---
 
 const slotDir = (i: number): string => join(base, `fleetjobs-slot-${i}`);
 
-function holder(dir: string): number | undefined {
-  try {
-    return Number(readFileSync(join(dir, "pid"), "utf8"));
-  } catch {
-    return undefined; // no slot, or one whose holder has not written its pid yet
-  }
+/**
+ * The start time of a running process, and undefined once it ended. It is field 22 of
+ * /proc/<pid>/stat: without it, a process that gets a dead holder's pid passes for the holder.
+ */
+function startOf(pid: string | number): string | undefined {
+  const stat = read(`/proc/${pid}/stat`);
+  // The command name in field 2 may hold spaces, so fields are counted after its ")".
+  const fields = stat?.slice(stat.lastIndexOf(")") + 2).split(" ");
+  return fields && fields[0] !== "Z" ? fields[19] : undefined;
 }
 
-function running(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
+/** Marks a slot or lock as this process's, the start time first, because the pid makes it held. */
+function hold(dir: string): void {
+  writeFileSync(join(dir, "start"), startOf(process.pid)!);
+  writeFileSync(join(dir, "pid"), String(process.pid));
 }
+
+/** What the holder of a slot or lock wrote: empty before it did, and undefined without a slot. */
+const holder = (dir: string): string | undefined => read(join(dir, "pid"));
+
+/** Without a start time, as in the slots of a job that an earlier version started, the pid decides. */
+const running = (pid: string, start: string | undefined): boolean => {
+  const now = startOf(pid);
+  return now !== undefined && (start === undefined || start === now);
+};
 
 /** A slot whose holder died, or that has had no pid for a minute, is free. */
 function stale(dir: string): boolean {
-  const pid = holder(dir);
-  if (pid !== undefined) return !running(pid);
+  const held = holder(dir);
+  if (held) return !running(held, read(join(dir, "start")));
   const stat = statSync(dir, { throwIfNoEntry: false });
   return stat === undefined || Date.now() - stat.mtimeMs > 60_000;
 }
@@ -361,10 +370,7 @@ function liveSlots(): string[] {
 
 function slotPids(): number[] {
   if (!existsSync(base)) return [];
-  return readdirSync(base)
-    .filter((entry) => /^fleetjobs-slot-\d+$/.test(entry))
-    .map((entry) => holder(join(base, entry)))
-    .filter((pid): pid is number => pid !== undefined && running(pid));
+  return liveSlots().map((slot) => Number(holder(slot)));
 }
 
 /** The mirrors live slots run in. */
@@ -389,7 +395,7 @@ function claim(slots: number, mirror: string): string | undefined {
     } catch {
       continue; // another job holds it
     }
-    writeFileSync(join(dir, "pid"), String(process.pid));
+    hold(dir);
     writeFileSync(join(dir, "mirror"), mirror);
     return dir;
   }
@@ -522,15 +528,15 @@ async function run(a: RunArgs): Promise<number | undefined> {
     try {
       const left = lstatSync(path);
       if (left.mtimeMs >= cutoff) continue;
-      // Nested writes do not update the folder's mtime. Legacy entries have no owner pid.
-      const owner = /^job-(\d+)-/.exec(entry);
-      if (owner && running(Number(owner[1]))) continue;
+      // Nested writes do not update the folder's mtime. Legacy entries have no owner.
+      const held = /^job-(\d+)-(?:(\d+)-)?/.exec(entry);
+      if (held && running(held[1]!, held[2])) continue;
       rmSync(path, { recursive: true, force: true });
     } catch {
       // Another slot may have removed it, or a job may have left read-only files.
     }
   }
-  const tmp = mkdtempSync(join(tmps, `job-${process.pid}-`));
+  const tmp = mkdtempSync(join(tmps, `job-${process.pid}-${startOf(process.pid)}-`));
   process.on("exit", () => {
     try {
       rmSync(tmp, { recursive: true, force: true });
@@ -618,7 +624,9 @@ async function run(a: RunArgs): Promise<number | undefined> {
     detached: true,
   });
   let tail = "";
+  let quiet = 0;
   const keep = (chunk: Buffer): void => {
+    quiet = 0;
     // Trimming every chunk would copy the whole window for each write.
     tail += chunk.toString();
     if (tail.length >= 2 * TAIL_LENGTH) tail = tail.slice(-TAIL_LENGTH);
@@ -633,6 +641,18 @@ async function run(a: RunArgs): Promise<number | undefined> {
     setTimeout(() => signalGroup(child.pid!, "SIGKILL"), KILL_AFTER_MS).unref();
   };
   process.stdin.on("end", stop).on("error", stop).resume();
+  // A process the job leaves behind can hold its output open, and the slot with it, for as long as
+  // it runs. Once the job ended, a second without output or a reader to wait for ends the reading.
+  // A stopped job waits for the whole group, so that the SIGKILL still comes.
+  child.on("exit", () => {
+    setInterval(() => {
+      const waiting = process.stdout.writableNeedDrain || process.stderr.writableNeedDrain;
+      quiet = waiting || interrupted ? 0 : quiet + 1;
+      if (quiet < 3) return;
+      child.stdout.destroy();
+      child.stderr.destroy();
+    }, 500).unref();
+  });
   const code = await new Promise<number>((resolve) => {
     child.on("error", (error) => {
       process.stderr.write(`fleetjobs: ${a.argv[0]}: ${error.message}\n`);

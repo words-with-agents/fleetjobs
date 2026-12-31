@@ -8,7 +8,7 @@ import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { allHosts } from "whohosts/adapters";
 import type { Job } from "./schema.ts";
-import { readIfPresent, withLock } from "./store.ts";
+import { alive, readIfPresent, self, withLock, type Owner } from "./store.ts";
 
 interface NightEntry {
   id: string;
@@ -22,6 +22,8 @@ interface NightEntry {
   state: "queued" | "accepted" | "rejected" | "running" | "done" | "skipped";
   exit?: number;
   why?: string;
+  /** The night run a running entry belongs to. */
+  owner?: Owner;
 }
 
 const KEEP_SECONDS = 14 * 24 * 3600;
@@ -60,6 +62,9 @@ async function findEntry(dir: string, id: string): Promise<NightEntry | undefine
   if (text === undefined) return;
   const value: unknown = JSON.parse(text);
   if (!isEntry(value)) throw new Error(`Night job ${id} has a damaged entry.json.`);
+  // A night run that was killed left it unfinished, so the next one takes it.
+  if (value.state === "running" && !(value.owner && alive(value.owner)))
+    return { ...value, state: "queued", owner: undefined };
   return value;
 }
 
@@ -190,7 +195,7 @@ export async function runNight(
           await rm(path, { recursive: true });
         return;
       }
-      await writeEntry(dir, { ...current, state: "running" });
+      await writeEntry(dir, { ...current, state: "running", owner: self() });
       return current;
     }, dirname(dir));
     if (!entry) continue;
