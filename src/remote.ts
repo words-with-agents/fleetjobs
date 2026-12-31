@@ -10,7 +10,7 @@ import type { Host, Job, Mirror, QueueState, Sinks, Transport } from "./schema.t
 import { allHosts } from "whohosts/adapters";
 import { uniqueHosts } from "./policy.ts";
 import { readConfig, writeAtomic } from "./store.ts";
-import { localTransport, probeAnswer, sshTransport } from "./transport.ts";
+import { localTransport, NOT_SECRET, probeAnswer, SECRET, sshTransport } from "./transport.ts";
 
 export interface RemoteConfig {
   hosts: Host[];
@@ -259,9 +259,6 @@ function repoSlug(root: string): string | undefined {
 
 const glob = (pattern: string): RegExp =>
   new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", "[^/]*")}$`);
-
-const SECRET = /^(\.env(?:\.|$)|\.dev\.vars)/;
-const NOT_SECRET = /\.(example|sample|template)$|^\.env\.dist$/;
 
 /**
  * The first file within four levels of `root` that holds secrets. A .pem in `fixtures`, the ones

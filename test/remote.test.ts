@@ -10,6 +10,7 @@ import {
   readlink,
   rm,
   symlink,
+  truncate,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -623,6 +624,92 @@ exit 24
     await localTransport(hosts()).sync(host(), mirrorOf(job()));
     const mirrored = join(hosts(), "h1", "overflow", `mirror${fixtures}`);
     expect(await readdir(mirrored)).toEqual(["key[1].pem"]);
+  });
+
+  it.each([
+    ["a log fixture", "src/sample.log"],
+    ["a source folder called coverage", "src/coverage/index.ts"],
+    ["an env template", ".env.example"],
+    ["a wrangler template", "app/.dev.vars.example"],
+    ["a fixture in a node_modules folder", "test/app/node_modules/dep/index.js"],
+  ])("sends %s that git tracks", async (_what, path) => {
+    await mkdir(dirname(join(repo(), path)), { recursive: true });
+    await writeFile(join(repo(), path), "tracked\n");
+    git("add", "-f", path);
+    expect((await runOn(["cat", path])).stdout).toBe("tracked\n");
+  });
+
+  it("sends a large file only when git tracks it and it is no secret", async () => {
+    const secret = "a/b/c/d/e/.env.big";
+    await mkdir(join(repo(), dirname(secret)), { recursive: true });
+    for (const name of ["#tracked.bin", "other.bin", secret]) {
+      await writeFile(join(repo(), name), "");
+      await truncate(join(repo(), name), 51 * 1024 ** 2);
+    }
+    git("add", "#tracked.bin", secret);
+    await localTransport(hosts()).sync(host(), mirrorOf(job()));
+    const mirror = join(hosts(), "h1", "overflow", `mirror${repo()}`);
+    const sent = ["#tracked.bin", "other.bin", secret].map((path) =>
+      existsSync(join(mirror, path)),
+    );
+    expect(sent).toEqual([true, false, false]);
+  });
+
+  it("keeps what a host installed beside a fixture in node_modules", async () => {
+    await mkdir(join(repo(), "node_modules"));
+    await writeFile(join(repo(), "node_modules", "fixture.js"), "");
+    git("add", "-f", "node_modules/fixture.js");
+    const installed = join(hosts(), "h1", "overflow", `mirror${repo()}`, "node_modules", "dep");
+    await mkdir(installed, { recursive: true });
+    await writeFile(join(installed, "index.js"), "");
+    await localTransport(hosts()).sync(host(), mirrorOf(job()));
+    expect(await readdir(join(installed, ".."))).toEqual(["dep", "fixture.js"]);
+    expect(await readdir(installed)).toEqual(["index.js"]);
+  });
+
+  // Random trees of names the copy treats in a special way, copied, edited and copied again.
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])("mirrors what git tracks, seed %i", async (seed) => {
+    let state = seed;
+    const roll = (n: number): number => {
+      state = (state * 48271) % 2147483647;
+      return state % n;
+    };
+    const pick = <T>(list: readonly T[]): T => list[roll(list.length)]!;
+    const folders = ["src", "coverage", ".cache", "node_modules", "dist", "out", "a b", "[x]"];
+    const names = ["a.ts", "a.log", "#b.log", " c.log", ".env.example", "k.pem", ".DS_Store", "*"];
+    const sync = () =>
+      localTransport(hosts()).sync(host(), {
+        root: repo(),
+        cwd: repo(),
+        rootCommit: "",
+        lockHash: "",
+      });
+    const list = (args: string[]): string[] =>
+      execFileSync("git", ["-C", repo(), "ls-files", "-z", ...args], { encoding: "utf8" })
+        .split("\0")
+        .filter((path) => path !== "");
+    const mirror = join(hosts(), "h1", "overflow", `mirror${repo()}`);
+    for (let round = 0; round < 3; round++) {
+      for (let i = 0; i < 6; i++) {
+        const path = join(...Array.from({ length: roll(4) }, () => pick(folders)), pick(names));
+        await mkdir(dirname(join(repo(), path)), { recursive: true });
+        await writeFile(join(repo(), path), `${round} ${i}`);
+        if (roll(3) > 0) git("add", "-f", "--", `:(literal)${path}`);
+      }
+      const tracked = list([]);
+      if (round > 0) await rm(join(repo(), pick(tracked)), { force: true });
+      await sync();
+      const here = tracked.filter((path) => existsSync(join(repo(), path)));
+      const read = (root: string) =>
+        Promise.all(
+          here.map((path) => readFile(join(root, path), "utf8").catch(() => `${path} is missing`)),
+        );
+      expect(await read(mirror)).toEqual(await read(repo()));
+      const keys = list(["-o"]).filter((path) => path.endsWith(".pem"));
+      expect(keys.filter((path) => existsSync(join(mirror, path)))).toEqual([]);
+      const gone = tracked.filter((path) => !here.includes(path));
+      expect(gone.filter((path) => existsSync(join(mirror, path)))).toEqual([]);
+    }
   });
 
   it("removes a deleted .pem from a reused mirror", async () => {
