@@ -220,11 +220,13 @@ function scriptTransport(reach: Reach): Transport {
           );
         return directories.get(dir)!;
       };
+      const present: string[] = [];
       const large: string[] = [];
       const fixtures: string[] = [];
       for (const path of tracked) {
         if (!inside(dirname(path))) continue;
         const file = lstatSync(join(m.root, path), { throwIfNoEntry: false });
+        if (file) present.push(path);
         if (file?.isFile() && file.size > MAX_BYTES) large.push(path);
         if (file && path.split("/").some((part) => MADE_FOLDERS.includes(part)))
           fixtures.push(path);
@@ -247,7 +249,7 @@ function scriptTransport(reach: Reach): Transport {
       const all = ["--delete", `--max-size=${MAX_BYTES}`, "--filter=merge -"];
       const rules = [
         ...Array.from(submodules, (path) => `H ${anchored(path)}`),
-        ...rsyncRules(tracked, excludedPaths(ignored)),
+        ...rsyncRules(present, excludedPaths(ignored)),
       ];
       // A vanished file can protect an old copy from --delete. Refresh the file list
       // once, so temporary files that keep disappearing cannot stall the job.

@@ -722,7 +722,7 @@ exit 24
     expect(existsSync(join(mirror, "src/vendor/file"))).toBe(false);
   });
 
-  it("removes staged deletions beside installed files", async () => {
+  it.each([true, false])("removes deleted fixtures (staged: %s)", async (staged) => {
     await mkdir(join(repo(), "node_modules"));
     await writeFile(join(repo(), "node_modules/fixture"), "tracked");
     git("add", "-f", "node_modules/fixture");
@@ -733,10 +733,16 @@ exit 24
     await writeFile(join(dir, "installed"), "");
     const hash = join(dirname(dir), ".fleetjobs-lockhash");
     await writeFile(hash, "cached");
-    git("rm", "-f", "node_modules/fixture");
+    if (staged) git("rm", "-f", "node_modules/fixture");
+    else await rm(join(repo(), "node_modules/fixture"));
     await sync();
     expect(await readdir(dir)).toEqual(["installed"]);
     expect(existsSync(hash)).toBe(false);
+    await writeFile(join(dir, "fixture"), "reinstalled");
+    await writeFile(hash, "cached");
+    await sync();
+    expect(await readFile(join(dir, "fixture"), "utf8")).toBe("reinstalled");
+    expect(existsSync(hash)).toBe(true);
   });
 
   it("keeps a replaced directory as a link during the large file copy", async () => {
