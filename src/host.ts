@@ -445,12 +445,14 @@ function command(
 }
 
 // With separate workspace lockfiles each project records its own pending scripts.
-function hasProjectModules(dir: string): boolean {
-  return readdirSync(dir, { withFileTypes: true }).some((entry) => {
-    if (!entry.isDirectory() || [".git", ".pnpm-store", "node_modules"].includes(entry.name))
+function hasProjectModules(dir: Buffer): boolean {
+  return readdirSync(dir, { withFileTypes: true, encoding: "buffer" }).some((entry) => {
+    const name = entry.name.toString();
+    if (!entry.isDirectory() || [".git", ".pnpm-store", "node_modules"].includes(name))
       return false;
-    const project = join(dir, entry.name);
-    return existsSync(join(project, "node_modules", ".modules.yaml")) || hasProjectModules(project);
+    const project = Buffer.concat([dir, Buffer.from(sep), entry.name]);
+    const metadata = Buffer.concat([project, Buffer.from("/node_modules/.modules.yaml")]);
+    return existsSync(metadata) || hasProjectModules(project);
   });
 }
 
@@ -491,7 +493,7 @@ function* installs(a: RunArgs, mirror: string): Generator<ReturnType<typeof comm
         "pendingBuilds" in data &&
         Array.isArray(data.pendingBuilds) &&
         data.pendingBuilds.length === 0 &&
-        !(existsSync(join(mirror, "pnpm-workspace.yaml")) && hasProjectModules(mirror))
+        !(existsSync(join(mirror, "pnpm-workspace.yaml")) && hasProjectModules(Buffer.from(mirror)))
       )
         return;
     } catch {

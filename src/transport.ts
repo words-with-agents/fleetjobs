@@ -155,21 +155,8 @@ function scriptTransport(reach: Reach): Transport {
     },
 
     async sync(h, m) {
-      const ignored = await output("git", [
-        "-C",
-        m.root,
-        "ls-files",
-        "-z",
-        "-o",
-        "-i",
-        "--exclude-standard",
-        "--directory",
-      ]);
-      const excludes = ignored
-        .split("\0")
-        .filter((path) => path !== "" && !/(^|\/)(dist|\.nuxt|\.vitehub)\/$/.test(path))
-        .map(anchored)
-        .join("\0");
+      const ignored = await output("git", ["-C", m.root, ...ignoredArgs]);
+      const excludes = excludedPaths(ignored).map(anchored).join("\0");
       // A .pem that git tracks is a fixture the repository already shares, not a key.
       const fixtures = (await output("git", ["-C", m.root, "ls-files", "-z", "--", "*.pem"]))
         .split("\0")
@@ -283,6 +270,14 @@ function scriptTransport(reach: Reach): Transport {
       return { ok: true, files };
     },
   };
+}
+
+export const ignoredArgs = ["ls-files", "-z", "-o", "-i", "--exclude-standard", "--directory"];
+
+export function excludedPaths(ignored: string): string[] {
+  return ignored
+    .split("\0")
+    .filter((path) => path !== "" && !/(^|\/)(dist|\.nuxt|\.vitehub)\/$/.test(path));
 }
 
 /** A path from the checkout's root as an rsync pattern that matches only that path. */

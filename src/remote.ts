@@ -11,7 +11,13 @@ import type { Host, Job, Mirror, QueueState, Sinks, Transport } from "./schema.t
 import { allHosts } from "whohosts/adapters";
 import { uniqueHosts } from "./policy.ts";
 import { readConfig, writeAtomic } from "./store.ts";
-import { localTransport, probeAnswer, sshTransport } from "./transport.ts";
+import {
+  excludedPaths,
+  ignoredArgs,
+  localTransport,
+  probeAnswer,
+  sshTransport,
+} from "./transport.ts";
 
 export interface RemoteConfig {
   hosts: Host[];
@@ -358,9 +364,13 @@ function withheldFile(root: string, cwd: string, args: string[]): string | undef
   const files = args
     // An argv entry can be a single path with spaces or a shell command.
     .flatMap((arg) => (/\s/.test(arg) ? [arg, ...arg.split(/\s+/)] : [arg]))
+    .flatMap((word) => {
+      const value = /^--?[^=\s]+=(.+)$/s.exec(word)?.[1];
+      return value ? [word, value.replace(/^(['"])(.*)\1$/, "$2")] : [word];
+    })
     .map((word) => relative(root, resolve(cwd, word)))
     .filter((path) => {
-      if (path.startsWith("..") || /(^|\/)(node_modules|dist|\.nuxt|\.vitehub)\//.test(path))
+      if (path === ".." || path.startsWith("../") || /(^|\/)node_modules\//.test(path))
         return false;
       try {
         return statSync(join(root, path), { throwIfNoEntry: false })?.isFile() === true;
@@ -370,7 +380,18 @@ function withheldFile(root: string, cwd: string, args: string[]): string | undef
       }
     });
   if (files.length === 0) return undefined;
-  return git(root, ["check-ignore", "--", ...files])?.split("\n")[0];
+  // Git can exclude a whole parent before rsync reaches a nested dist directory.
+  const ignored = git(root, ignoredArgs);
+  // A large exclusion list can exceed spawnSync's output limit.
+  if (ignored === undefined)
+    return git(root, ["check-ignore", "-z", "--", ...files])?.split("\0")[0];
+  const excluded = new Set(excludedPaths(ignored));
+  return files.find((path) => {
+    if (excluded.has(path)) return true;
+    for (let dir = dirname(path); dir !== "."; dir = dirname(dir))
+      if (excluded.has(dir + "/")) return true;
+    return false;
+  });
 }
 
 /**

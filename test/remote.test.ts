@@ -1202,6 +1202,19 @@ exit 24
     expect(calls.includes("rebuild --pending")).toBe(rebuild);
   });
 
+  it("skips a workspace rebuild with no pending scripts and a non-UTF-8 directory", async () => {
+    const home = await wrappedInstall(
+      recordInstall +
+        `if [ "$SANDBOX" = checkout ]; then
+  touch pnpm-workspace.yaml
+  mkdir "$(printf '\\377')"
+  echo '{"pendingBuilds":[]}' > node_modules/.modules.yaml
+fi
+`,
+    );
+    expect(await readFile(join(home, "installs"), "utf8")).not.toContain("rebuild --pending");
+  });
+
   it("rebuilds pending workspace scripts with separate lockfiles", async () => {
     const home = await wrappedInstall(
       recordInstall +
@@ -1486,6 +1499,14 @@ describe("which jobs may leave", () => {
     expect(why(job({ argv: shell }))).toBe("it names out/two words.test.ts, which git ignores");
     const escaped = ["sh", "-c", "vitest run src/a.txt out/two\\ words.test.ts"];
     expect(why(job({ argv: escaped }))).toBe("it names out/two words.test.ts, which git ignores");
+    await mkdir(join(repo(), "out", "dist"));
+    await writeFile(join(repo(), "out", "dist", "nested.js"), "");
+    expect(why(job({ argv: ["node", "out/dist/nested.js"] }))).toContain("out/dist/nested.js");
+    for (const argv of [
+      ["vitest", "--config=out/two words.test.ts"],
+      ["sh", "-c", 'vitest --config="out/two words.test.ts"'],
+    ])
+      expect(why(job({ argv }))).toBe("it names out/two words.test.ts, which git ignores");
     // The copy takes dist along.
     expect(why(job({ argv: ["node", "dist/cli.js"] }))).toBeUndefined();
   });
