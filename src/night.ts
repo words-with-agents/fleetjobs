@@ -8,7 +8,7 @@ import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { allHosts } from "whohosts/adapters";
 import type { Job } from "./schema.ts";
-import { readIfPresent, withLock } from "./store.ts";
+import { alive, readIfPresent, self, withLock, type Owner } from "./store.ts";
 
 interface NightEntry {
   id: string;
@@ -22,6 +22,8 @@ interface NightEntry {
   state: "queued" | "accepted" | "rejected" | "running" | "done" | "skipped";
   exit?: number;
   why?: string;
+  /** The night run a running entry belongs to. */
+  owner?: Owner;
 }
 
 const KEEP_SECONDS = 14 * 24 * 3600;
@@ -60,6 +62,9 @@ async function findEntry(dir: string, id: string): Promise<NightEntry | undefine
   if (text === undefined) return;
   const value: unknown = JSON.parse(text);
   if (!isEntry(value)) throw new Error(`Night job ${id} has a damaged entry.json.`);
+  // A night run that was killed left it unfinished, so the next one takes it.
+  if (value.state === "running" && value.owner && !alive(value.owner))
+    return { ...value, state: "queued", owner: undefined };
   return value;
 }
 
@@ -190,7 +195,7 @@ export async function runNight(
           await rm(path, { recursive: true });
         return;
       }
-      await writeEntry(dir, { ...current, state: "running" });
+      await writeEntry(dir, { ...current, state: "running", owner: self() });
       return current;
     }, dirname(dir));
     if (!entry) continue;
@@ -199,7 +204,10 @@ export async function runNight(
       await writeEntry(dir, { ...entry, state: "skipped", why: `${entry.cwd} is gone` });
       continue;
     }
-    const out = openSync(join(dir, entry.id, "out"), "w");
+    // A surviving child may still have the previous attempt's output open.
+    const output = join(dir, entry.id, "out");
+    await rm(output, { force: true });
+    const out = openSync(output, "wx");
     const argv = entry.lane === "light" ? ["--light", ...entry.argv] : entry.argv;
     const [command, ...args] = [...(base.cli ?? [process.execPath, cli]), ...argv];
     const exit = await new Promise<number>((resolve) => {
