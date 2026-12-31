@@ -330,7 +330,12 @@ export function probeAnswer(value: unknown): { free: number; busy?: string } | u
  * says what went wrong; without a listener the write error would end the supervisor.
  */
 function piped(child: ChildProcess): ChildProcess {
-  child.stdin!.on("error", () => {});
+  if (!child.stdin || !child.stdout || !child.stderr) {
+    // When descriptors run out, Node returns no pipes and emits the spawn error next tick.
+    child.once("error", () => {});
+    throw new Error("Cannot open child process pipes.");
+  }
+  child.stdin.on("error", () => {});
   return child;
 }
 
@@ -340,8 +345,8 @@ const startRsync = (args: string[]): ChildProcess =>
 function collect(child: ChildProcess): Promise<{ code: number; stdout: string; stderr: string }> {
   let stdout = "";
   let stderr = "";
-  child.stdout!.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
-  child.stderr!.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+  child.stdout?.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+  child.stderr?.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
   return new Promise((resolve) => {
     child.on("error", (error) => resolve({ code: 127, stdout, stderr: error.message }));
     child.on("close", (code) => resolve({ code: code ?? 137, stdout, stderr }));

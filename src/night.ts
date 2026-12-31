@@ -230,22 +230,29 @@ export async function runNight(
     const out = openSync(join(dir, entry.id, "out"), "w");
     const argv = entry.lane === "light" ? ["--light", ...entry.argv] : entry.argv;
     const [command, ...args] = [...(base.cli ?? [process.execPath, cli]), ...argv];
-    const exit = await new Promise<number>((resolve) => {
-      const child = spawn(command!, args, {
-        cwd: entry.cwd,
-        env: {
-          HOME: base.env.HOME,
-          USER: base.env.USER,
-          XDG_RUNTIME_DIR: base.env.XDG_RUNTIME_DIR,
-          ...entry.env,
-          FLEETJOBS_NIGHT_RUN: "1",
-        },
-        stdio: ["ignore", out, out],
+    let exit: number;
+    try {
+      exit = await new Promise<number>((resolve) => {
+        const child = spawn(command!, args, {
+          cwd: entry.cwd,
+          env: {
+            HOME: base.env.HOME,
+            USER: base.env.USER,
+            XDG_RUNTIME_DIR: base.env.XDG_RUNTIME_DIR,
+            ...entry.env,
+            FLEETJOBS_NIGHT_RUN: "1",
+          },
+          stdio: ["ignore", out, out],
+        });
+        child.on("error", () => resolve(127));
+        child.on("close", (code) => resolve(code ?? 143));
       });
-      child.on("error", () => resolve(127));
-      child.on("close", (code) => resolve(code ?? 143));
-    });
-    closeSync(out);
+    } catch {
+      // An oversized argument can make spawn throw before it returns a child.
+      exit = 127;
+    } finally {
+      closeSync(out);
+    }
     await writeEntry(dir, { ...entry, state: "done", exit });
     ran++;
   }
