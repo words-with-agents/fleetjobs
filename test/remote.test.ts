@@ -591,7 +591,11 @@ exit 24
 
   it("ends with the job when a process it left keeps the output open", async () => {
     const started = Date.now();
-    const result = await runOn(["sh", "-c", "sleep 15 & echo hi; exit 3"]);
+    const result = await runOn([
+      "sh",
+      "-c",
+      "(for i in $(seq 60); do echo tick >&2; sleep 0.25; done) & echo hi; exit 3",
+    ]);
     expect(result).toMatchObject({ exit: 3, stdout: "hi\n" });
     expect(Date.now() - started).toBeLessThan(12_000);
   });

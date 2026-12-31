@@ -624,9 +624,7 @@ async function run(a: RunArgs): Promise<number | undefined> {
     detached: true,
   });
   let tail = "";
-  let quiet = 0;
   const keep = (chunk: Buffer): void => {
-    quiet = 0;
     // Trimming every chunk would copy the whole window for each write.
     tail += chunk.toString();
     if (tail.length >= 2 * TAIL_LENGTH) tail = tail.slice(-TAIL_LENGTH);
@@ -641,17 +639,14 @@ async function run(a: RunArgs): Promise<number | undefined> {
     setTimeout(() => signalGroup(child.pid!, "SIGKILL"), KILL_AFTER_MS).unref();
   };
   process.stdin.on("end", stop).on("error", stop).resume();
-  // A process the job leaves behind can hold its output open, and the slot with it, for as long as
-  // it runs. Once the job ended, a second without output or a reader to wait for ends the reading.
-  // A stopped job waits for the whole group, so that the SIGKILL still comes.
+  // Allow buffered output to drain, but descendants can keep writing indefinitely.
+  // An interrupted group still needs its SIGKILL timer.
   child.on("exit", () => {
-    setInterval(() => {
-      const waiting = process.stdout.writableNeedDrain || process.stderr.writableNeedDrain;
-      quiet = waiting || interrupted ? 0 : quiet + 1;
-      if (quiet < 3) return;
+    setTimeout(() => {
+      if (interrupted) return;
       child.stdout.destroy();
       child.stderr.destroy();
-    }, 500).unref();
+    }, 2_000).unref();
   });
   const code = await new Promise<number>((resolve) => {
     child.on("error", (error) => {

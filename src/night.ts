@@ -63,7 +63,7 @@ async function findEntry(dir: string, id: string): Promise<NightEntry | undefine
   const value: unknown = JSON.parse(text);
   if (!isEntry(value)) throw new Error(`Night job ${id} has a damaged entry.json.`);
   // A night run that was killed left it unfinished, so the next one takes it.
-  if (value.state === "running" && !(value.owner && alive(value.owner)))
+  if (value.state === "running" && value.owner && !alive(value.owner))
     return { ...value, state: "queued", owner: undefined };
   return value;
 }
