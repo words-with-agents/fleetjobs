@@ -89,7 +89,7 @@ export function jobKey(
  * Field 22 of /proc/<pid>/stat, in clock ticks since boot. With the pid it names one process,
  * so a pid the kernel hands to a new process does not pass for the old owner.
  */
-function startTime(pid: number): number | undefined {
+export function startTime(pid: number): number | undefined {
   let stat: string;
   try {
     stat = readFileSync(`/proc/${pid}/stat`, "utf8");
@@ -195,8 +195,36 @@ export async function checkSlot(
   return (await read()) ?? withLock(async () => (await read()) ?? check(), storeDir(), read);
 }
 
-/** A job still holds its slot while it is not done and its owner lives. */
-export const live = (job: Job): boolean => job.state !== "done" && alive(job.owner);
+/** A command that goes on after its supervisor was killed: nobody saves its result. */
+export const orphaned = (job: Job): boolean =>
+  job.state !== "done" && job.command !== undefined && !alive(job.owner) && alive(job.command);
+
+/**
+ * A job holds its slot while it is not done and its owner lives, or the command its owner left
+ * behind: until that ends, the same command must not start beside it.
+ */
+export const live = (job: Job): boolean =>
+  job.state !== "done" && (alive(job.owner) || orphaned(job));
+
+/** Signals the process group of the command that `job` left behind. */
+export function signalOrphan(job: Job, signal: NodeJS.Signals): void {
+  if (!orphaned(job)) return;
+  try {
+    process.kill(-job.command!.pid, signal);
+  } catch {
+    // It ended just now.
+  }
+}
+
+/** How long a command that got TERM without a supervisor may take to stop before KILL. */
+export const ORPHAN_KILL_SECONDS = 30;
+
+/** Without a supervisor nobody else ends the command at its time limit, so whoever reads the job does. */
+export function stopOverdue(job: Job): void {
+  if (job.max <= 0 || !orphaned(job)) return;
+  const over = Date.now() / 1000 - job.commandStartedAt! - job.max;
+  if (over > 0) signalOrphan(job, over > ORPHAN_KILL_SECONDS ? "SIGKILL" : "SIGTERM");
+}
 
 /** Whether the process that a lock or marker file names ("pid start") still runs. */
 function named(text: string): boolean {
@@ -327,7 +355,8 @@ export async function endJob(job: Job): Promise<void> {
 
 /**
  * The live jobs. Every live job has a key, so keys/ is the index; a key whose job ended or
- * whose owner died is removed here, which frees that job's slot. Call it under the lock.
+ * whose owner died is removed here, which frees that job's slot. A command left without a
+ * supervisor is stopped here at its time limit. Call it under the lock.
  */
 export async function liveJobs(): Promise<Job[]> {
   const keys = await readdir(join(storeDir(), "keys"));
@@ -339,7 +368,10 @@ export async function liveJobs(): Promise<Job[]> {
     for (const [index, result] of results.entries()) {
       if (result.status === "rejected") throw result.reason;
       if (result.value === undefined) await unlink(keyFile(batch[index]!));
-      else jobs.push(result.value);
+      else {
+        stopOverdue(result.value);
+        jobs.push(result.value);
+      }
     }
   }
   return jobs;

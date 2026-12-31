@@ -38,6 +38,8 @@ export interface Job {
   slot?: string;
   exit?: number;
   owner: { pid: number; start: number };
+  /** The command's own process while it runs here. It goes on when its supervisor is killed. */
+  command?: { pid: number; start: number };
   attempts: { where: string; exit: number; seconds: number; why?: string }[];
   /** The seconds this job stood in the queue, by what the scheduler or this machine said held it. */
   waits?: Record<string, number>;

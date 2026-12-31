@@ -189,9 +189,11 @@ export async function main(argv: readonly string[]): Promise<number> {
       }
       case "wait":
         return await follow(onlyId(positionals, "wait"), output);
-      case "cancel":
-        await cancelJob(onlyId(positionals, "cancel"));
+      case "cancel": {
+        const said = await cancelJob(onlyId(positionals, "cancel"));
+        if (said !== undefined) process.stderr.write(`fleetjobs: ${said}\n`);
         return 0;
+      }
       case "status":
         if (positionals.length > 0) throw usageError("fleetjobs status takes no arguments.");
         return showStatus(out, await listJobs());

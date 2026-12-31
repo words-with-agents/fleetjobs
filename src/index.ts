@@ -29,6 +29,6 @@ export function status(): Promise<Job[]> {
 }
 
 /** Stops a job and frees its slot. */
-export function cancel(id: string): Promise<void> {
-  return cancelJob(id);
+export async function cancel(id: string): Promise<void> {
+  await cancelJob(id);
 }

@@ -584,7 +584,7 @@ export function runLocal(
   job: Job,
   machine: Machine,
   say: (line: string) => void,
-  onRun?: (startedAt: number | undefined) => Promise<void>,
+  onRun?: (startedAt: number | undefined, pid?: number) => Promise<void>,
 ): LocalRun {
   let stopped = false;
   let child: ChildProcess | undefined;
@@ -678,8 +678,9 @@ export function runLocal(
     for (const attempt of [1, 2]) {
       if (stopped) break;
       const started = Date.now();
-      void onRun?.(started / 1000);
-      const result = await once(scope);
+      const running = once(scope);
+      void onRun?.(started / 1000, child?.pid);
+      const result = await running;
       exit = stopped ? CANCELLED : result.exit;
       const seconds = (Date.now() - started) / 1000;
       timedOut = result.timedOut;

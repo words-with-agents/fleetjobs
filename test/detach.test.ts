@@ -9,7 +9,7 @@ import { testJob } from "./job.ts";
 import { settle } from "./settle.ts";
 import { cancel, status, submit, wait } from "../src/index.ts";
 import type { Job } from "../src/schema.ts";
-import { ensureStore, jobDir, readJob, self } from "../src/store.ts";
+import { alive, ensureStore, jobDir, readJob, self } from "../src/store.ts";
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 let dir: string;
@@ -382,5 +382,44 @@ it("records in the job log how long the job waited for each reason", async () =>
     if (previousHome === undefined) delete process.env.HOME;
     else process.env.HOME = previousHome;
     delete process.env.FLEETJOBS_NO_SCOPE;
+  }
+}, 20_000);
+
+/** Submits `script` and kills its supervisor once the command runs. */
+async function orphan(script: string): Promise<{ argv: string[]; job: Job }> {
+  const argv = ["sh", "-c", `echo x >> ran; ${script}`];
+  const id = await submit(argv, { cwd: dir, remote: "never" });
+  await until(async () => (await ran()) !== "" && (await readJob(id))?.command !== undefined);
+  const job = (await readJob(id))!;
+  process.kill(job.owner.pid, "SIGKILL");
+  await until(async () => !alive(job.owner));
+  return { argv, job };
+}
+const ran = (): Promise<string> => readFile(join(dir, "ran"), "utf8").catch(() => "");
+
+it("follows a command whose supervisor was killed instead of starting it again", async () => {
+  const { argv, job } = await orphan("exec sleep 30");
+  expect(await submit(argv, { cwd: dir, remote: "never" })).toBe(job.id);
+  const waiter = fj(["wait", job.id]);
+  await sleep(500);
+
+  const cancelled = await fj(["cancel", job.id]).done;
+  expect(cancelled).toMatchObject({ code: 0, stderr: expect.stringContaining("is stopped now") });
+  expect(alive(job.command!)).toBe(false);
+  const { code, stderr } = await waiter.done;
+  expect(code).toBe(1);
+  expect(stderr).toContain("its result will be lost");
+  expect(await ran()).toBe("x\n");
+}, 20_000);
+
+it("stops a command without a supervisor at its time limit", async () => {
+  process.env.FLEETJOBS_MAX = "3";
+  try {
+    const { job } = await orphan("exec sleep 30");
+    await until(async () => (await status()).length === 0);
+    expect(alive(job.command!)).toBe(false);
+    expect(Date.now() / 1000 - job.commandStartedAt!).toBeGreaterThan(3);
+  } finally {
+    delete process.env.FLEETJOBS_MAX;
   }
 }, 20_000);
