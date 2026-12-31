@@ -45,6 +45,10 @@ not, or the retry is killed too, the job is queued for the night (fj night). A d
 watcher is neither retried nor queued. Start a job that must not run later with
 FLEETJOBS_NIGHT_RUN=1: a memory kill then ends it with exit 137, with no retry and no night run.
 
+A build, test, typecheck or lint may run on another machine, in a copy of the checkout without
+node_modules, .git, .env files and what git ignores. Start a job that needs those files with
+FLEETJOBS_LOCAL=1 to keep it here.
+
 Options:
   --light          use the light lane
   --format <fmt>   choose text, agent, json or jsonl
