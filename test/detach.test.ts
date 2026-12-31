@@ -9,7 +9,7 @@ import { testJob } from "./job.ts";
 import { settle } from "./settle.ts";
 import { cancel, status, submit, wait } from "../src/index.ts";
 import type { Job } from "../src/schema.ts";
-import { alive, ensureStore, jobDir, readJob, self } from "../src/store.ts";
+import { alive, ensureStore, jobDir, readJob, self, live, signalOrphan } from "../src/store.ts";
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 let dir: string;
@@ -423,3 +423,63 @@ it("stops a command without a supervisor at its time limit", async () => {
     delete process.env.FLEETJOBS_MAX;
   }
 }, 20_000);
+
+it("keeps a group whose leader exited until the last child stops", async () => {
+  process.env.FLEETJOBS_NO_SCOPE = "1";
+  try {
+    const { job } = await orphan('(trap "" TERM; touch ready; exec sleep 30) & wait');
+    await until(async () => (await readdir(dir)).includes("ready"));
+    signalOrphan(job, "SIGTERM");
+    await until(async () => !alive(job.command!));
+    expect(alive(job.command!)).toBe(false);
+    expect(live(job)).toBe(true);
+    signalOrphan(job, "SIGKILL");
+    await until(async () => !live(job));
+    expect(live(job)).toBe(false);
+  } finally {
+    delete process.env.FLEETJOBS_NO_SCOPE;
+  }
+}, 20_000);
+
+it("stops an overdue command when the same job is submitted", async () => {
+  process.env.FLEETJOBS_MAX = "2";
+  try {
+    const { argv, job } = await orphan("exec sleep 30");
+    await sleep(2100);
+    expect(await submit(argv, { cwd: dir, remote: "never" })).toBe(job.id);
+    await until(async () => !alive(job.command!));
+    expect(alive(job.command!)).toBe(false);
+  } finally {
+    delete process.env.FLEETJOBS_MAX;
+  }
+}, 20_000);
+
+it("keeps a scope after its leader exits and escalates the whole scope", async () => {
+  const path = process.env.PATH;
+  const unit = "fleetjobs-test.scope";
+  const job = { ...testJob(dir), command: { pid: 99999999, start: 1, scope: unit } };
+  await writeFile(
+    join(dir, "systemctl"),
+    `#!/bin/sh
+if [ "$2" = is-active ]; then
+  [ -f "${dir}/killed" ] && exit 4
+  exit 0
+fi
+echo "$@" >> "${dir}/signals"
+if [ "$3" = --signal=SIGKILL ]; then touch "${dir}/killed"; fi
+`,
+    { mode: 0o755 },
+  );
+  process.env.PATH = `${dir}:${path}`;
+  try {
+    signalOrphan(job, "SIGTERM");
+    expect(live(job)).toBe(true);
+    signalOrphan(job, "SIGKILL");
+    expect(live(job)).toBe(false);
+    expect(await readFile(join(dir, "signals"), "utf8")).toBe(
+      `--user kill --signal=SIGTERM ${unit}\n--user kill --signal=SIGKILL ${unit}\n`,
+    );
+  } finally {
+    process.env.PATH = path;
+  }
+});

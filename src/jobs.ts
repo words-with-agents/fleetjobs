@@ -275,6 +275,8 @@ export async function cancelJob(id: string): Promise<string | undefined> {
     signalOrphan(job, "SIGTERM");
     const killAt = Date.now() + ORPHAN_KILL_SECONDS * 1000;
     while (orphaned(job)) {
+      if (Date.now() > killAt + ORPHAN_KILL_SECONDS * 1000)
+        throw new Error(`Could not confirm that job ${id} stopped after its supervisor died.`);
       if (Date.now() > killAt) signalOrphan(job, "SIGKILL");
       await sleep(100);
     }

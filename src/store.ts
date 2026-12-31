@@ -2,7 +2,7 @@
 // change to shared state (keys, the log) happens while one process holds queue.lock.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import {
   appendFile,
   link,
@@ -19,6 +19,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { scopeActive, signalScope } from "./scope.ts";
 import { JOB_SCHEMA, type Decision, type Job } from "./schema.ts";
 
 /** The process that owns a record or the lock. */
@@ -85,11 +86,7 @@ export function jobKey(
     .slice(0, 16);
 }
 
-/**
- * Field 22 of /proc/<pid>/stat, in clock ticks since boot. With the pid it names one process,
- * so a pid the kernel hands to a new process does not pass for the old owner.
- */
-export function startTime(pid: number): number | undefined {
+function processFields(pid: number): string[] | undefined {
   let stat: string;
   try {
     stat = readFileSync(`/proc/${pid}/stat`, "utf8");
@@ -99,8 +96,16 @@ export function startTime(pid: number): number | undefined {
     throw error;
   }
   // The command name in field 2 may hold spaces, so the fields are counted after its ")".
-  const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-  return fields[0] === "Z" ? undefined : Number(fields[19]);
+  return stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+}
+
+/**
+ * Field 22 of /proc/<pid>/stat, in clock ticks since boot. With the pid it names one process,
+ * so a pid the kernel hands to a new process does not pass for the old owner.
+ */
+export function startTime(pid: number): number | undefined {
+  const fields = processFields(pid);
+  return fields === undefined || fields[0] === "Z" ? undefined : Number(fields[19]);
 }
 
 export function self(): Owner {
@@ -195,9 +200,55 @@ export async function checkSlot(
   return (await read()) ?? withLock(async () => (await read()) ?? check(), storeDir(), read);
 }
 
+const manager = () => ({ env: process.env, uid: process.getuid!(), systemctl: "systemctl" });
+
+/** A group can outlive its leader. Signal zero alone also counts zombies. */
+function groupAlive(command: Owner): boolean {
+  const leader = processFields(command.pid);
+  if (leader !== undefined && Number(leader[19]) !== command.start) return false;
+  try {
+    process.kill(-command.pid, 0);
+  } catch {
+    // No such group remains.
+    return false;
+  }
+  return readdirSync("/proc").some((name) => {
+    if (!/^\d+$/.test(name)) return false;
+    const fields = processFields(Number(name));
+    return (
+      fields !== undefined &&
+      fields[0] !== "Z" &&
+      Number(fields[2]) === command.pid &&
+      Number(fields[3]) === command.pid &&
+      Number(fields[19]) >= command.start
+    );
+  });
+}
+
+/** The user bus can be unreachable from another login. */
+function* scopeMembers(unit: string): Generator<number> {
+  for (const name of readdirSync("/proc")) {
+    if (!/^\d+$/.test(name)) continue;
+    try {
+      if (readFileSync(`/proc/${name}/cgroup`, "utf8").includes(`/${unit}\n`)) yield Number(name);
+    } catch {
+      // Other users' processes may be hidden, and processes can exit during the scan.
+    }
+  }
+}
+
+function commandAlive(command: NonNullable<Job["command"]>): boolean {
+  if (alive(command)) return true;
+  if (command.scope === undefined) return groupAlive(command);
+  return scopeActive(manager(), command.scope, 1000) ?? !scopeMembers(command.scope).next().done;
+}
+
 /** A command that goes on after its supervisor was killed: nobody saves its result. */
 export const orphaned = (job: Job): boolean =>
-  job.state !== "done" && job.command !== undefined && !alive(job.owner) && alive(job.command);
+  job.state !== "done" &&
+  job.command !== undefined &&
+  !alive(job.owner) &&
+  commandAlive(job.command);
 
 /**
  * A job holds its slot while it is not done and its owner lives, or the command its owner left
@@ -209,8 +260,21 @@ export const live = (job: Job): boolean =>
 /** Signals the process group of the command that `job` left behind. */
 export function signalOrphan(job: Job, signal: NodeJS.Signals): void {
   if (!orphaned(job)) return;
+  const command = job.command!;
+  if (command.scope !== undefined) {
+    if (signalScope(manager(), command.scope, signal, 1000)) return;
+    for (const pid of scopeMembers(command.scope)) {
+      try {
+        process.kill(pid, signal);
+      } catch {
+        // A scope member may exit during the scan.
+      }
+    }
+    if (!alive(command)) return;
+  }
+  if (!alive(command) && !groupAlive(command)) return;
   try {
-    process.kill(-job.command!.pid, signal);
+    process.kill(-command.pid, signal);
   } catch {
     // It ended just now.
   }
@@ -326,7 +390,9 @@ export async function keyedJob(key: string): Promise<Job | undefined> {
   const id = await readIfPresent(keyFile(key));
   if (id === undefined) return undefined;
   const job = await readJob(id);
-  return job !== undefined && live(job) ? job : undefined;
+  if (job === undefined || !live(job)) return undefined;
+  stopOverdue(job);
+  return job;
 }
 
 export async function setKey(key: string, id: string): Promise<void> {
@@ -368,10 +434,7 @@ export async function liveJobs(): Promise<Job[]> {
     for (const [index, result] of results.entries()) {
       if (result.status === "rejected") throw result.reason;
       if (result.value === undefined) await unlink(keyFile(batch[index]!));
-      else {
-        stopOverdue(result.value);
-        jobs.push(result.value);
-      }
+      else jobs.push(result.value);
     }
   }
   return jobs;

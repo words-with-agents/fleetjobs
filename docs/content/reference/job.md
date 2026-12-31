@@ -74,7 +74,7 @@ Only a job's supervisor writes its `job.json`; a record whose owner died frees i
 | `slot` | `string?` | Local slot (`heavy-1`..`light-2`); absent on hosts and dev servers |
 | `exit` | `number?` | Final exit code when done |
 | `owner` | `{ pid, start }` | Supervisor PID and start time in clock ticks since boot |
-| `command` | `{ pid, start }?` | The command's own process while it runs here |
+| `command` | `{ pid, start, scope? }?` | Local command process and its systemd scope when present |
 | `attempts` | `array` | `{ where, exit, seconds, why? }`; `why` is `"environment"`, `"timeout"`, `"copy-back failed"`, `"copy failed"`, `"not started"`, `"cancelled"`, or `"oom"` |
 | `waits` | `Record<string, number>?` | Seconds in the queue by reason, such as `heavy-1 frees first` or `the local slots are full`; detail in brackets is left out. Absent when the job never waited |
 
