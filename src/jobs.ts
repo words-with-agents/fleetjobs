@@ -84,10 +84,11 @@ export async function submitJob(
     limit === undefined ? (requested === "light" ? 300 : HEAVY_DEFAULT_SECONDS) : Number(limit);
   const lane = queueLane(requested, max);
   const placement = placementOf(argv, cwd, env, options.remote);
+  const secret = new Set(placement.secretEnv);
   // A command run again with another value in a variable is another job, with its own result.
   const key = jobKey(cwd, argv, {
     ...placement.env,
-    ...Object.fromEntries((placement.secretEnv ?? []).map((name) => [name, env[name]])),
+    ...Object.fromEntries(Object.entries(env).filter(([name]) => secret.has(name))),
   });
   const worktree = worktreeOf(cwd);
   const repo = repoOf(worktree);
