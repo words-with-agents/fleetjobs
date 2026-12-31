@@ -789,6 +789,12 @@ exit 24
     expect(result.rerun).toBeUndefined();
   });
 
+  it("reports a copy failure for a new output with a non-UTF-8 name", async () => {
+    const result = await runOn(["bash", "-c", `echo x > $'\\xff.txt'`]);
+    expect(result.exit).toBe(74);
+    expect(result.stderr).toContain("not UTF-8");
+  });
+
   // A job the host killed for memory must not run again on this computer, which others share.
   it.each([
     ["crashed", "SEGV", 139],
@@ -1462,6 +1468,8 @@ describe("which jobs may leave", () => {
       "it names out/two words.test.ts, which git ignores",
     );
     expect(why(job({ argv: ["vitest", "run", "src/a.txt", "out"] }))).toBeUndefined();
+    const shell = ["sh", "-c", 'vitest run src/a.txt "out/two words.test.ts"'];
+    expect(why(job({ argv: shell }))).toBe("it names out/two words.test.ts, which git ignores");
     // The copy takes dist along.
     expect(why(job({ argv: ["node", "dist/cli.js"] }))).toBeUndefined();
   });

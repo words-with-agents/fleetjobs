@@ -275,6 +275,8 @@ while (await takeSlot()) {
     job = { ...requeued(job), remote: "never" };
   } else {
     const table = await recordRemote(trustId, result.exit).then(readTrust).catch(trustFailure);
+    // A job killed for memory on a host must not put this machine under the same pressure.
+    if (result.exit === 137) break;
     const again = rerunClass(table?.[trustId], {
       exit: result.exit,
       environment: result.rerun === "environment" || table === undefined,

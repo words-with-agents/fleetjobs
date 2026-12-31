@@ -209,8 +209,8 @@ function packageScripts(argv: readonly string[], cwd: string) {
     if (!calls) result.selectsPackage = true;
     for (const name of calls ?? []) names.add(name);
   }
-  if (!names.size) return result;
   for (const command of commands.slice(1)) result.scripts.push(command);
+  if (!names.size) return result;
   let scripts: unknown;
   try {
     scripts = Reflect.get(JSON.parse(read(join(cwd, "package.json")) || "{}"), "scripts");
@@ -737,7 +737,10 @@ export function runRemote(run: {
     const rerun = rerunFor(result.started, result.exit);
     if (rerun !== undefined)
       return { exit: result.exit, attempt: attempt(result.exit, rerun), rerun, ran };
-    const lacked = result.exit === 0 ? undefined : hostLacked(h, mirror, result.exit, tail);
+    const lacked =
+      result.exit === 0 || result.exit === 137
+        ? undefined
+        : hostLacked(h, mirror, result.exit, tail);
     if (lacked !== undefined) {
       say(`${lacked}; running it locally instead`);
       return {
