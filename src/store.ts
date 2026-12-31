@@ -2,7 +2,7 @@
 // change to shared state (keys, the log) happens while one process holds queue.lock.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import {
   appendFile,
   link,
@@ -667,13 +667,20 @@ export async function watched(id: string): Promise<boolean> {
 
 /**
  * Whether a queued job nobody has waited for in `idle` seconds is given up. A job from a blocking
- * `fj <cmd>` loses its client when the shell times out; one from `fj submit` is meant to be
- * picked up later, so it keeps its place six times as long. FLEETJOBS_ABANDON replaces the 10 minutes.
+ * `fj <cmd>` loses its client when the shell times out, and FLEETJOBS_ABANDON replaces its 10
+ * minutes. One from `fj submit` needs no client, so it stays until it runs. The day only ends a job
+ * no slot will ever take, as when the config closes them all.
  */
 export function abandoned(job: Job, idle: number, env: NodeJS.ProcessEnv): boolean {
-  const base = Number(env.FLEETJOBS_ABANDON ?? 600);
-  return idle >= (job.blocking === true ? base : base * 6);
+  return idle >= (job.blocking === true ? Number(env.FLEETJOBS_ABANDON ?? 600) : JOB_KEEP_SECONDS);
 }
+
+const submittedFile = (id: string): string => join(jobDir(id), "submitted");
+
+/** Only the supervisor writes the record, so `fj submit` tells it this way that it was given the id of a blocking job. */
+export const markSubmitted = (id: string): Promise<void> => writeFile(submittedFile(id), "");
+
+export const markedSubmitted = (id: string): boolean => existsSync(submittedFile(id));
 
 const lastGood = new Map<string, unknown>();
 const reported = new Map<string, string>();

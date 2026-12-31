@@ -44,6 +44,7 @@ import {
   liveJobs,
   LockReleaseError,
   type LogCursor,
+  markedSubmitted,
   parseJob,
   pruneJobs,
   readCurrentLogDelta,
@@ -497,6 +498,10 @@ async function queueUp(keys: DirWatch): Promise<boolean> {
     });
     if (waiting) watchedAt = now();
     else if (abandoned(job, now() - watchedAt, process.env)) {
+      if (job.blocking === true && markedSubmitted(job.id)) {
+        job = { ...job, blocking: false };
+        continue;
+      }
       say(
         `nobody waited for this job in ${Math.round((now() - watchedAt) / 60)} minutes, so it left the queue (exit ${ABANDONED}). Run it again if you still need it.`,
       );

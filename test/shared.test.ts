@@ -464,12 +464,28 @@ describe("queued jobs", () => {
     expect(await readFile(join(jobDir(second), "stdout"), "utf8")).toBe("12000\n");
   });
 
-  it("gives a submitted job six times as long as a blocking one", () => {
+  it("keeps a submitted job that nobody waits for until it runs", async () => {
+    process.env.FLEETJOBS_ABANDON = "0.2";
+    const submitted = await submit(["sh", "-c", "exit 3"], { cwd: dir });
+    // Long enough to come back for the next job before it is given up.
+    process.env.FLEETJOBS_ABANDON = "1";
+    const killed = await submit(["sh", "-c", "exit 4"], { cwd: dir, blocking: true });
+    // The caller comes back with `fj submit` after its `fj <cmd>` was killed.
+    expect(await submit(["sh", "-c", "exit 4"], { cwd: dir })).toBe(killed);
+    await sleep(2500);
+    const states = Object.fromEntries((await status()).map((j) => [j.id, j.state]));
+    expect(states).toEqual({ [submitted]: "queued", [killed]: "queued" });
+    await config({ heavy: 2 });
+    expect(await Promise.all([wait(submitted), wait(killed)])).toEqual([3, 4]);
+  }, 15_000);
+
+  it("gives up a blocking job after 10 minutes and a submitted one after a day", () => {
     const blocking = job({ blocking: true });
     expect(abandoned(blocking, 599, {})).toBe(false);
     expect(abandoned(blocking, 600, {})).toBe(true);
-    expect(abandoned(job(), 3599, {})).toBe(false);
-    expect(abandoned(job(), 3600, {})).toBe(true);
+    const day = 24 * 3600;
+    expect(abandoned(job(), day - 1, { FLEETJOBS_ABANDON: "1" })).toBe(false);
+    expect(abandoned(job(), day, {})).toBe(true);
   });
 
   it.skipIf(process.getuid?.() === 0)(

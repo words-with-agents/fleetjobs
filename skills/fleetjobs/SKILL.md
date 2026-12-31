@@ -11,14 +11,14 @@ Many agents share one machine. `fj` puts your command in a queue and runs it whe
 
 1. Run the command as `fj <cmd>`, for example `fj pnpm test` or `fj pnpm build`. Output streams as the job runs. Put fleetjobs flags before the command. In `fj pnpm test --json`, `--json` goes to `pnpm`. Add `--light` for a quick command such as lint or a single test file: `fj --light pnpm lint`.
 2. If your shell may give up before the job ends, queue it and come back:
-   - `fj submit <cmd>` prints a job id and returns at once. Start `fj wait <id>` soon after, in a background shell if the queue is long: a queued job that nobody waits for leaves the queue with exit `75` after 60 minutes (10 for a plain `fj <cmd>` whose shell gave up). A job that already runs is never dropped.
+   - `fj submit <cmd>` prints a job id and returns at once. The job stays in the queue until it runs, so run `fj wait <id>` whenever you want the result, within a day of its end. A plain `fj <cmd>` whose shell gave up leaves the queue with exit `75` after 10 minutes unless `fj wait <id>` picks it up. A job that already runs is never dropped.
    - `fj wait <id>` waits and returns the exit code. Run it again if it was interrupted: the job keeps running without it.
 3. Read the exit code and fleetjobs' messages on stderr. `0` means the call succeeded. A nonzero code can come from the command or from fleetjobs, even when it matches one of these fleetjobs outcomes:
    - `1`: a fleetjobs call failed, for example `fj wait` with an unknown job ID. Read the diagnostic.
    - `2`: the invocation is wrong. Read the `fix:` line if present.
    - `64`: fleetjobs refuses the command, such as `pnpm store prune` without `FLEETJOBS_MAINTENANCE` set.
    - `74`: the command passed on a host, but its files did not come back intact. The line names the file or the error.
-   - `75`: the job was dropped because nobody waited for it in time. Run it again.
+   - `75`: the job left the queue because nobody waited for it: 10 minutes for `fj <cmd>`, a day for `fj submit`. Run it again.
    - `124`: the job passed its time limit. If fleetjobs says `This machine showed pressure lately`, with the stalls of the last 5 minutes, the job may only have been slow: rerun it with the `FLEETJOBS_MAX` that line gives. Otherwise find out why it hangs before you raise `FLEETJOBS_MAX`.
    - `127`: the command was not found. Check its name and `PATH`.
    - `130`: the job was cancelled, or stopped with the session that started it (stderr says `was stopped from outside`). Run it again if you still need it.

@@ -73,7 +73,7 @@ const exit = await wait(id);
 | `FLEETJOBS_REMOTE=1`    | Let any command leave                                   |
 | `FLEETJOBS_DIR`         | Store path (default `~/.local/state/fleetjobs`)         |
 | `FLEETJOBS_CONFIG`      | Config path (default `~/.config/fleetjobs/config.json`) |
-| `FLEETJOBS_ABANDON`     | Unwatched queue timeout, s (600; submit 6x)             |
+| `FLEETJOBS_ABANDON`     | Seconds a queued `fj <cmd>` stays unwatched (600)       |
 | `FLEETJOBS_SLICE`       | Systemd slice for job scopes                            |
 | `FLEETJOBS_OOM_WAIT`    | Memory wait before retry, s (180)                       |
 | `FLEETJOBS_WAIT_REPEAT` | Seconds between waiting lines (300)                     |

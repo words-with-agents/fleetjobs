@@ -16,7 +16,7 @@ fleetjobs reads the first table from the `fj` call and the second from each host
 | `FLEETJOBS_REMOTE` | unset | `1` only; lets any command (even without lockfile) use a host |
 | `FLEETJOBS_DIR` | `~/.local/state/fleetjobs` | [Store](/reference/job#the-store) path |
 | `FLEETJOBS_CONFIG` | `~/.config/fleetjobs/config.json` | [Config file](/reference/config) path |
-| `FLEETJOBS_ABANDON` | `600` | Unwatched queued seconds before exit `75` (`fj submit`: 6x, `3600` s); running jobs never abandon |
+| `FLEETJOBS_ABANDON` | `600` | Seconds a queued `fj <cmd>` stays without a waiter before exit `75`; no effect on `fj submit` or running jobs |
 | `FLEETJOBS_SLICE` | `fleetjobs.slice`, or the slice the wrapper host names | Systemd slice for local job scopes |
 | `FLEETJOBS_NO_SCOPE` | unset | Non-empty value runs local jobs without a systemd scope |
 | `FLEETJOBS_OOM_WAIT` | `180` | Seconds to wait for memory before retrying an OOM kill |

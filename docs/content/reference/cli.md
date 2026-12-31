@@ -49,7 +49,7 @@ fj submit --light sleep 2
 4af365f5cd
 ```
 
-Start `fj wait <id>` soon after. A queued job that nobody waits for leaves the queue with exit `75` after 60 minutes; a plain `fj <cmd>` whose shell gave up gets 10. A job that already runs is never dropped. [`FLEETJOBS_ABANDON`](/reference/environment) sets both.
+The job stays in the queue until it runs, with or without `fj wait <id>`; one that no slot takes in a day leaves with exit `75`. A plain `fj <cmd>` whose shell gave up leaves after 10 minutes ([`FLEETJOBS_ABANDON`](/reference/environment)). A job that already runs is never dropped.
 
 ## `fj wait`
 
@@ -155,7 +155,7 @@ Wait per day in seconds, logged / simulated:
 | `2` | Bad usage, unknown flag, or any `fj night` error | Follow the `fix:` line |
 | `64` | Refused `store prune` command without `FLEETJOBS_MAINTENANCE` | Skip pruning, or set `FLEETJOBS_MAINTENANCE` |
 | `74` | Command exited `0` on a host, but copy-back or SHA-256 check failed twice | Check stderr and rerun |
-| `75` | Queued job abandoned after `FLEETJOBS_ABANDON` without a waiter | Run it again |
+| `75` | Nobody waited for the queued job for `FLEETJOBS_ABANDON`, or a day after `fj submit` | Run it again |
 | `124` | Exceeded `FLEETJOBS_MAX` | Fix a hang, or raise `FLEETJOBS_MAX` when stderr says `This machine showed pressure lately` |
 | `126` | Command exists locally but failed to spawn | Check permissions and interpreter |
 | `127` | Command not found | Check command name and `PATH` |

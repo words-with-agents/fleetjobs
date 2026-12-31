@@ -21,7 +21,7 @@ export interface Job {
   env?: Record<string, string>;
   /** The names of the variables the caller set that look like secrets; their values stay here. */
   secretEnv?: string[];
-  /** Started by a blocking `fj <cmd>`, so it leaves the queue sooner when nobody waits. */
+  /** Started by a blocking `fj <cmd>`, so it leaves the queue when nobody waits. */
   blocking?: boolean;
   state: "queued" | "running" | "done";
   submittedAt: number;

@@ -22,6 +22,7 @@ import {
   live,
   liveJobs,
   loggedSince,
+  markSubmitted,
   newId,
   ORPHAN_KILL_SECONDS,
   orphaned,
@@ -36,7 +37,7 @@ import { watchDir } from "./watch.ts";
 
 export interface SubmitOptions {
   cwd?: string;
-  /** The caller waits for the job; it leaves the queue after 10 minutes without a waiter, not 60. */
+  /** The caller waits for the job; it leaves the queue after 10 minutes without a waiter, not a day. */
   blocking?: boolean;
   lane?: Job["lane"];
   remote?: Job["remote"];
@@ -128,7 +129,11 @@ export async function submitJob(
     // The lock stays held until the key is written, so an equal call that comes meanwhile follows.
     return withLock(async () => {
       const existing = await keyedJob(key);
-      if (existing !== undefined) return { job: existing, followed: true };
+      if (existing !== undefined) {
+        if (existing.blocking === true && options.blocking !== true)
+          await markSubmitted(existing.id);
+        return { job: existing, followed: true };
+      }
       // First, because a job without a key takes no part in the queue.
       await setKey(key, spec.id);
       try {
