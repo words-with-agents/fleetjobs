@@ -40,6 +40,7 @@ import {
   checkSlot,
   endJob,
   errorCode,
+  keyedJob,
   liveJobs,
   LockReleaseError,
   type LogCursor,
@@ -52,6 +53,7 @@ import {
   startTime,
   storeDir,
   watched,
+  withLock,
   writeJob,
 } from "./store.ts";
 import {
@@ -227,7 +229,19 @@ function commandTiming(startedAt: number | undefined, pid?: number, scope?: stri
   };
   job = record;
   // Status is best-effort: a failed timing write must not block copy-back or job completion.
-  timingWrite = timingWrite.then(() => writeJob(record)).catch(() => undefined);
+  timingWrite = timingWrite.then(async () => {
+    for (;;) {
+      try {
+        await writeJob(record);
+        return;
+      } catch {
+        // Only a surviving local command needs its identity published for orphan tracking.
+        if (!record.command || job !== record) return;
+        await sleep(50);
+        if (job !== record) return;
+      }
+    }
+  });
   return timingWrite;
 }
 /** Whether job.json is behind `job` because the store refused a write; the next look writes it first. */
@@ -337,9 +351,27 @@ async function takeSlot(): Promise<boolean> {
     say(
       `dev servers and watchers run outside the queue (limit ${job.max}s, FLEETJOBS_MAX=0 for none).`,
     );
-    job = { ...job, state: "running", startedAt: now(), where: "local" };
-    await save();
-    return !cancelled;
+    while (!cancelled) {
+      try {
+        return await withLock(async () => {
+          // A client killed before readiness may have lost its key to another submission.
+          const existing = await keyedJob(job.key);
+          if (existing && existing.id !== job.id) {
+            cancelled = true;
+            return false;
+          }
+          if (!existing) await setKey(job.key, job.id);
+          job = { ...job, state: "running", startedAt: now(), where: "local" };
+          await save();
+          return !cancelled;
+        });
+      } catch (error) {
+        if (error instanceof LockReleaseError) throw error;
+        say(`waiting to register the job (${errorText(error)})`);
+        await sleep(TICK_MS);
+      }
+    }
+    return false;
   }
   // Each job removes its key when it finishes. A burst of submissions also changes keys.
   const keys = watchDir(join(storeDir(), "keys"), 100);

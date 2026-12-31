@@ -515,7 +515,24 @@ async function appendLog(job: Job): Promise<void> {
       if (rolled && now - Number(rolled[1]) > LOG_KEEP_SECONDS) await rm(join(dir, name));
     }
   }
-  await appendFile(file, `${JSON.stringify(job)}\n`);
+  // A torn append must not turn the next complete record into part of the damaged line.
+  let separator = "";
+  if (size > 0 && size < LOG_ROLL_BYTES) {
+    try {
+      const log = await open(file, "r");
+      try {
+        const last = Buffer.alloc(1);
+        await log.read(last, 0, 1, size - 1);
+        if (last[0] !== 10) separator = "\n";
+      } finally {
+        await log.close();
+      }
+    } catch {
+      // An extra blank line is harmless when the last byte cannot be read.
+      separator = "\n";
+    }
+  }
+  await appendFile(file, `${separator}${JSON.stringify(job)}\n`);
 }
 
 /** The supervisor samples only the current log. Status also needs jobs from before a roll. */

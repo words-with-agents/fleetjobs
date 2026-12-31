@@ -23,6 +23,7 @@ import {
   abandoned,
   addWaiter,
   checkSlot,
+  endJob,
   ensureStore,
   jobDir,
   loggedSince,
@@ -160,6 +161,14 @@ it("keeps live and recent folders when supervisors prune together", async () => 
 });
 
 describe("the log", () => {
+  it("keeps the first result after an unfinished append", async () => {
+    await ensureStore();
+    await mkdir(jobDir("next"));
+    await writeFile(join(dir, "store/log/jobs.jsonl"), "{");
+    await endJob(job({ id: "next", endedAt: Date.now() / 1000 }));
+    expect((await status()).map((j) => j.id)).toEqual(["next"]);
+  });
+
   it("skips a torn line", async () => {
     await ensureStore();
     const good = JSON.stringify(job({ id: "a", endedAt: 50 }));
