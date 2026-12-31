@@ -14,6 +14,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   closeSync,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -501,6 +502,41 @@ function* installs(a: RunArgs, mirror: string): Generator<ReturnType<typeof comm
   yield command(a, mirror, ".", ["pnpm", "--store-dir", store, "-r", "rebuild", "--pending"]);
 }
 
+// A previous job or the installer may have replaced a parent with a link.
+function fixturePath(mirror: string, path: string, create = false): string | undefined {
+  const parts = path.split("/");
+  if (parts.some((part) => !part || part === "." || part === "..")) return;
+  let dir = mirror;
+  for (const part of parts.slice(0, -1)) {
+    dir = join(dir, part);
+    if (create && !lstatSync(dir, { throwIfNoEntry: false })) mkdirSync(dir);
+    if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return;
+  }
+  return join(mirror, path);
+}
+
+const FIXTURES = ".fleetjobs-fixtures";
+function fixtures(mirror: string): string[] {
+  const file = join(mirror, FIXTURES);
+  return lstatSync(file, { throwIfNoEntry: false })?.isFile()
+    ? readFileSync(file, "utf8").split("\0").filter(Boolean)
+    : [];
+}
+
+function reconcile(mirror: string, list: string): void {
+  mkdirSync(mirror, { recursive: true });
+  const current = new Set(list.split("\0"));
+  for (const path of fixtures(mirror)) {
+    if (current.has(path)) continue;
+    const file = fixturePath(mirror, path);
+    if (file && !lstatSync(file, { throwIfNoEntry: false })?.isDirectory())
+      rmSync(file, { force: true });
+  }
+  const pending = join(mirror, FIXTURES + "." + process.pid);
+  writeFileSync(pending, list, { flag: "wx" });
+  renameSync(pending, join(mirror, FIXTURES));
+}
+
 async function run(a: RunArgs): Promise<number | undefined> {
   const mirror = join(base, `mirror${a.root}`);
   if (!existsSync(mirror)) exit(202, `no mirror at ${mirror}`);
@@ -578,6 +614,18 @@ async function run(a: RunArgs): Promise<number | undefined> {
     // Before the wait: a prune that starts after this line sees it and stops.
     writeFileSync(join(slot, INSTALLING), "");
     while (existsSync(PRUNING) && !stale(PRUNING)) await sleep(200);
+    // A clean install removes node_modules, including any tracked fixtures.
+    const saved = new Map<string, string>();
+    for (const path of fixtures(mirror)) {
+      if (!path.split("/").includes("node_modules")) continue;
+      const file = fixturePath(mirror, path);
+      if (!file) continue;
+      const stat = lstatSync(file, { throwIfNoEntry: false });
+      if (!stat?.isFile() && !stat?.isSymbolicLink()) continue;
+      const backup = join(slot, `fixture-${saved.size}`);
+      cpSync(file, backup, { verbatimSymlinks: true });
+      saved.set(path, backup);
+    }
     const log = openSync(join(mirror, ".fleetjobs-install.log"), "w");
     // CI=1: pnpm stops instead of asking when it would remove node_modules.
     const done = installs(a, mirror).every(
@@ -594,6 +642,12 @@ async function run(a: RunArgs): Promise<number | undefined> {
         203,
         `installing dependencies on ${name} failed (full log there: ${file}):\n${failureLines(readFileSync(file, "utf8"))}`,
       );
+    }
+    for (const [path, backup] of saved) {
+      const file = fixturePath(mirror, path, true);
+      if (!file) exit(203, `cannot restore ${path} through a link`);
+      rmSync(file, { force: true });
+      cpSync(backup, file, { verbatimSymlinks: true });
     }
     writeFileSync(join(mirror, ".fleetjobs-lockhash"), a.lockHash);
     rmSync(join(mirror, ".fleetjobs-install-failed"), { force: true });
@@ -791,6 +845,11 @@ if (mode === "probe") {
   process.stdout.write(
     `${JSON.stringify(reason === undefined ? { free: freeSlots(Number(args[0])) } : { free: 0, busy: reason })}\n`,
   );
+} else if (mode === "fixtures") {
+  let list = "";
+  for await (const chunk of process.stdin.setEncoding("utf8")) list += chunk;
+  if (Buffer.byteLength(list) !== Number(args[1])) exit(2, "incomplete fixture list");
+  reconcile(join(base, `mirror${args[0]}`), list);
 } else if (mode === "evict") {
   evict();
 } else if (mode === "run") {

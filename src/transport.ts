@@ -169,9 +169,14 @@ export function localTransport(dir: string): Transport {
 
 function scriptTransport(reach: Reach): Transport {
   /** Runs host.ts to the end and returns its stdout. */
-  const call = async (h: Host, args: string[], timeoutMs?: number): Promise<string> => {
-    const child = reach.start(h, args);
-    child.stdin!.end();
+  const call = async (
+    h: Host,
+    args: string[],
+    timeoutMs?: number,
+    input?: string,
+  ): Promise<string> => {
+    const child = piped(reach.start(h, args));
+    child.stdin!.end(input);
     const timer =
       timeoutMs === undefined ? undefined : setTimeout(() => child.kill("SIGKILL"), timeoutMs);
     const { code, stdout, stderr } = await collect(child);
@@ -203,6 +208,11 @@ function scriptTransport(reach: Reach): Transport {
         (path) => !/^([.]fleetjobs-|[.]pnpm-store\/)/.test(path) && !path.split("/").some(secret),
       );
       const target = await reach.mirror(h, m.root);
+      const fixtures = tracked.filter((path) =>
+        path.split("/").some((part) => MADE_FOLDERS.includes(part)),
+      );
+      const list = fixtures.join("\0");
+      await call(h, ["fixtures", m.root, String(Buffer.byteLength(list))], undefined, list);
       const copy = async (options: string[], list: string[]): Promise<number> => {
         const rsync = startRsync([
           ...RSYNC_COPY,
@@ -224,9 +234,23 @@ function scriptTransport(reach: Reach): Transport {
       // A vanished file can protect an old copy from --delete. Refresh the file list
       // once, so temporary files that keep disappearing cannot stall the job.
       if ((await copy(all, rules)) === 24) await copy(all, rules);
-      const large = tracked.filter(
-        (path) => (lstatSync(join(m.root, path), { throwIfNoEntry: false })?.size ?? 0) > MAX_BYTES,
-      );
+      // --files-from follows intermediate links, including a directory replaced since git add.
+      const directories = new Map<string, boolean>();
+      const inside = (dir: string): boolean => {
+        if (dir === ".") return true;
+        if (!directories.has(dir))
+          directories.set(
+            dir,
+            inside(dirname(dir)) &&
+              lstatSync(join(m.root, dir), { throwIfNoEntry: false })?.isDirectory() === true,
+          );
+        return directories.get(dir)!;
+      };
+      const large = tracked.filter((path) => {
+        if (!inside(dirname(path))) return false;
+        const file = lstatSync(join(m.root, path), { throwIfNoEntry: false });
+        return file?.isFile() && file.size > MAX_BYTES;
+      });
       // rsync treats a leading # or ; as a comment even with --from0.
       if (large.length > 0)
         await copy(

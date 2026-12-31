@@ -653,6 +653,47 @@ exit 24
     },
   );
 
+  it("removes staged deletions beside installed files", async () => {
+    await mkdir(join(repo(), "node_modules"));
+    await writeFile(join(repo(), "node_modules/fixture"), "tracked");
+    git("add", "-f", "node_modules/fixture");
+    const sync = () => localTransport(hosts()).sync(host(), mirrorOf(job()));
+    await sync();
+    const dir = join(hosts(), "h1", "overflow", `mirror${repo()}`, "node_modules");
+    expect(await readdir(dir)).toEqual(["fixture"]);
+    await writeFile(join(dir, "installed"), "");
+    git("rm", "-f", "node_modules/fixture");
+    await sync();
+    expect(await readdir(dir)).toEqual(["installed"]);
+  });
+
+  it("keeps a replaced directory as a link during the large file copy", async () => {
+    const dir = join(repo(), "fixture");
+    await mkdir(dir);
+    await writeFile(join(dir, "big"), "");
+    git("add", "fixture/big");
+    await rm(dir, { recursive: true });
+    await writeFile(join(hosts(), "big"), "");
+    await truncate(join(hosts(), "big"), 51 * 1024 ** 2);
+    await symlink(hosts(), dir);
+    await localTransport(hosts()).sync(host(), mirrorOf(job()));
+    expect(await readlink(join(hosts(), "h1", "overflow", `mirror${dir}`))).toBe(hosts());
+  });
+
+  it("restores tracked fixtures after a clean install", async () => {
+    const bin = join(hosts(), "h1", ".local", "bin");
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, "pnpm"), "#!/bin/sh\nrm -rf node_modules && mkdir node_modules\n", {
+      mode: 0o755,
+    });
+    await writeFile(join(repo(), "package.json"), "{}");
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+    await mkdir(join(repo(), "node_modules"));
+    await writeFile(join(repo(), "node_modules/fixture"), "tracked");
+    git("add", "-f", "node_modules/fixture");
+    expect((await runOn(["cat", "node_modules/fixture"])).stdout).toBe("tracked");
+  });
+
   it("sends a large file only when git tracks it and it is no secret", async () => {
     const secret = "a/b/c/d/e/.env.big";
     await mkdir(join(repo(), dirname(secret)), { recursive: true });
