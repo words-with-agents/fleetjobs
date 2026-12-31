@@ -227,11 +227,12 @@ export async function runNight(
       await writeEntry(dir, { ...entry, state: "skipped", why: `${entry.cwd} is gone` });
       continue;
     }
-    const out = openSync(join(dir, entry.id, "out"), "w");
+    let out: number | undefined;
     const argv = entry.lane === "light" ? ["--light", ...entry.argv] : entry.argv;
     const [command, ...args] = [...(base.cli ?? [process.execPath, cli]), ...argv];
     let exit: number;
     try {
+      out = openSync(join(dir, entry.id, "out"), "w");
       exit = await new Promise<number>((resolve) => {
         const child = spawn(command!, args, {
           cwd: entry.cwd,
@@ -248,10 +249,10 @@ export async function runNight(
         child.on("close", (code) => resolve(code ?? 143));
       });
     } catch {
-      // An oversized argument can make spawn throw before it returns a child.
+      // Opening the output or spawning the command can fail before there is a child.
       exit = 127;
     } finally {
-      closeSync(out);
+      if (out !== undefined) closeSync(out);
     }
     await writeEntry(dir, { ...entry, state: "done", exit });
     ran++;

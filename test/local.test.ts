@@ -892,6 +892,21 @@ describe("the night queue", () => {
     cli: ["sh", "-c", 'echo "ran $FLEETJOBS_NIGHT_RUN $FOO $FLEETJOBS_MAX $PWD $@"', "fj"],
   });
 
+  it("continues after a night job cannot open its output", async () => {
+    const id = await addNight(night(), job(), {});
+    const first = "0101-000000-0";
+    const record = JSON.parse(await readFile(join(night(), id, "entry.json"), "utf8"));
+    await mkdir(join(night(), first));
+    await writeFile(join(night(), first, "entry.json"), JSON.stringify({ ...record, id: first }));
+    const ids = [first, id];
+    await mkdir(join(night(), first, "out"));
+    expect(await runNight(night(), base())).toBe(2);
+    for (const [index, id] of ids.entries()) {
+      const record = await readFile(join(night(), id, "entry.json"), "utf8");
+      expect(JSON.parse(record)).toMatchObject({ state: "done", exit: index === 0 ? 127 : 0 });
+    }
+  });
+
   it("lists, accepts, rejects and shows jobs", async () => {
     const id = await addNight(night(), job({ argv: ["pnpm", "build"] }), {
       PATH: "/bin",
