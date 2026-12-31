@@ -643,7 +643,15 @@ async function run(a: RunArgs): Promise<number | undefined> {
   process.stdin.off("end", stop).destroy();
   if (interrupted) return undefined;
 
-  writeFileSync(join(mirror, ".fleetjobs-changed"), changedSince(mirror, before, started));
+  const list = join(mirror, ".fleetjobs-changed");
+  try {
+    if (code === 137) rmSync(list, { force: true });
+    writeFileSync(list, changedSince(mirror, before, started));
+  } catch (error) {
+    if (code !== 137) throw error;
+    process.stderr.write(`fleetjobs: could not list outputs after the job was killed: ${error}\n`);
+    return code;
+  }
   if (
     code !== 0 &&
     code !== 137 &&
@@ -742,6 +750,14 @@ function outputs(mirror: string, since: bigint, before?: Outputs): Outputs {
   const entries = new Map<string, string>();
   const installed = new Set<string>();
   const undecodable = new Map<string, string>();
+  const remember = (raw: Buffer): void => {
+    const stat = lstatSync(raw, { bigint: true, throwIfNoEntry: false });
+    if (!stat) return;
+    undecodable.set(raw.toString("hex"), fingerprint(stat));
+    if (stat.isDirectory())
+      for (const child of readdirSync(raw, { encoding: "buffer" }))
+        remember(Buffer.concat([raw, Buffer.from(sep), child]));
+  };
   const walk = (dir: string, rel: string, written: boolean): void => {
     // A cache can restore the server manifest and its dependencies with old timestamps.
     const manifest = lstatSync(join(dir, "package.json"), { bigint: true, throwIfNoEntry: false });
@@ -753,9 +769,7 @@ function outputs(mirror: string, since: bigint, before?: Outputs): Outputs {
       const name = entry.name.toString();
       if (!entry.name.equals(Buffer.from(name))) {
         // Compare raw names so an unchanged input is harmless but a new output fails copy-back.
-        const raw = Buffer.concat([Buffer.from(dir + sep), entry.name]);
-        const stat = lstatSync(raw, { bigint: true, throwIfNoEntry: false });
-        if (stat) undecodable.set(raw.toString("hex"), fingerprint(stat));
+        remember(Buffer.concat([Buffer.from(dir + sep), entry.name]));
         continue;
       }
       if (name === ".git") continue;

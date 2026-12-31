@@ -138,6 +138,7 @@ function shellCommands(script: string): string[][] {
   for (const token of script.match(/(?:[^\s'"\\;&|]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+|[;&|\n]+/g) ??
     []) {
     if (/^[;&|\n]/.test(token)) commands.push([]);
+    else if (!/['"]/.test(token)) commands.at(-1)!.push(token.replace(/\\(\s)/g, "$1"));
     else commands.at(-1)!.push(token.replace(/^(['"])(.*)\1$/, "$2"));
   }
   return commands;
