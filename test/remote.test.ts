@@ -75,6 +75,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   // A host's eviction runs detached and may still be writing its lock and log.
   await rm(dir, { recursive: true, force: true, maxRetries: 5 });
 });
@@ -128,6 +129,38 @@ async function runOn(
 
 describe("a run on a host", () => {
   beforeEach(() => mkdir(join(dir, "store", "hosts"), { recursive: true }));
+
+  it.each([
+    ["ssh is not installed", "none", ["true"]],
+    ["the command is too long for one argument", "", ["vitest", "x".repeat(200_000)]],
+  ])("reports a job that did not start when %s", async (_why, path, argv) => {
+    const mirror = mirrorOf(job());
+    if (path !== "") vi.stubEnv("PATH", join(dir, path));
+    const sink = { stdout: () => {}, stderr: () => {} };
+    const { signal } = new AbortController();
+    const h = { ...host(), address: "h1.invalid" };
+    expect(await sshTransport().run(h, mirror, argv, sink, signal)).toMatchObject({
+      started: false,
+    });
+  });
+
+  it("rejects the copy when rsync stops reading the list of ignored files", async () => {
+    await writeFile(join(repo(), ".gitignore"), "*.skip\n");
+    const ignored = Array.from({ length: 1000 }, (_, i) => `${i}-${"x".repeat(200)}.skip`);
+    await Promise.all(ignored.map((name) => writeFile(join(repo(), name), "")));
+    await mkdir(join(dir, "bin"));
+    await writeFile(join(dir, "bin", "rsync"), "#!/bin/sh\nexec 0<&-\nsleep 0.2\nexit 12\n", {
+      mode: 0o755,
+    });
+    vi.stubEnv("PATH", `${join(dir, "bin")}:${process.env.PATH}`);
+    const sync = localTransport(hosts()).sync(host(), mirrorOf(job()));
+    await expect(sync).rejects.toThrow("12");
+  });
+
+  it("keeps the job's exit when the time of the copy cannot be saved", async () => {
+    await mkdir(join(dir, "store", "hosts", "h1.sync"));
+    expect((await runOn(["sh", "-c", "exit 3"])).exit).toBe(3);
+  });
 
   it("refuses to sync an ignored name that cannot be decoded", async () => {
     await writeFile(join(repo(), ".gitignore"), "*.ignored\n");
@@ -1668,6 +1701,12 @@ describe("the hosts the scheduler sees", () => {
     expect(state?.busy).toBe("down: no route");
     const [later] = await hostStates(store(), config(), () => localTransport(hosts()), 1100);
     expect(later?.busy).toBe("down: no route");
+  });
+
+  it("uses a host's answer that cannot be saved", async () => {
+    await mkdir(join(store(), "hosts", "h1.json"), { recursive: true });
+    const [state] = await hostStates(store(), config(), () => localTransport(hosts()), 1000);
+    expect(state).toMatchObject({ name: "h1", slots: 1, running: 0 });
   });
 
   it("probes a real host script for free slots", async () => {

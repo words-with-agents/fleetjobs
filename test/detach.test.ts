@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { testJob } from "./job.ts";
 import { settle } from "./settle.ts";
 import { cancel, status, submit, wait } from "../src/index.ts";
@@ -406,6 +406,35 @@ async function orphan(script: string): Promise<{ argv: string[]; job: Job }> {
   return { argv, job };
 }
 const ran = (): Promise<string> => readFile(join(dir, "ran"), "utf8").catch(() => "");
+
+it("publishes the command after a failed write before losing its supervisor", async () => {
+  const hook = join(dir, "fail-command.mjs");
+  await writeFile(
+    hook,
+    `import fs from "node:fs/promises";
+     import { syncBuiltinESMExports } from "node:module";
+     const write = fs.writeFile;
+     fs.writeFile = async (path, data, ...args) => {
+       if (typeof data === "string" && data.includes('"command":{')) {
+         fs.writeFile = write;
+         syncBuiltinESMExports();
+         await write("failed", "once");
+         throw new Error("failed command write");
+       }
+       return write(path, data, ...args);
+     };
+     syncBuiltinESMExports();`,
+  );
+  vi.stubEnv("NODE_OPTIONS", `${process.env.NODE_OPTIONS ?? ""} --import="${hook}"`);
+  try {
+    const { argv, job } = await orphan("exec sleep 30");
+    expect(await readFile(join(dir, "failed"), "utf8")).toBe("once");
+    expect(await submit(argv, { cwd: dir, remote: "never" })).toBe(job.id);
+    await cancel(job.id);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}, 20_000);
 
 it("follows a command whose supervisor was killed instead of starting it again", async () => {
   const { argv, job } = await orphan("exec sleep 30");

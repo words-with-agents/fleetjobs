@@ -48,6 +48,8 @@ fj night list
 1217-143005-41822  queued     2026-12-17 14:30:05 /home/me/app: pnpm build
 ```
 
+An entry that cannot be read shows as `damaged` and does not run.
+
 Reject a job before the run:
 
 ```sh

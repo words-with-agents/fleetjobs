@@ -12,6 +12,7 @@ import { HEAVY_DEFAULT_SECONDS, queueLane } from "./policy.ts";
 import { JOB_SCHEMA, type Job, type Sinks } from "./schema.ts";
 import {
   addWaiter,
+  clearKey,
   configFile,
   ensureStore,
   inStore,
@@ -128,14 +129,29 @@ export async function submitJob(
     return withLock(async () => {
       const existing = await keyedJob(key);
       if (existing !== undefined) return { job: existing, followed: true };
-      const job = await startSupervisor(spec, env);
-      await setKey(key, job.id);
-      return { job, followed: false };
+      // First, because a job without a key takes no part in the queue.
+      await setKey(key, spec.id);
+      try {
+        await startSupervisor(spec, env);
+      } catch (error) {
+        await clearKey(key, spec.id);
+        throw error;
+      }
+      // Once ready, the supervisor needs its key even if the client cannot read the record.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const job = await readJob(spec.id);
+          if (!job) throw new Error(`Missing record for job ${spec.id}.`);
+          return { job, followed: false };
+        } catch (error) {
+          if (attempt === 2) throw error;
+        }
+      }
     });
   });
 }
 
-async function startSupervisor(spec: Omit<Job, "owner">, env: NodeJS.ProcessEnv): Promise<Job> {
+async function startSupervisor(spec: Omit<Job, "owner">, env: NodeJS.ProcessEnv): Promise<void> {
   const dir = jobDir(spec.id);
   await mkdir(dir);
   const stdout = openSync(join(dir, "stdout"), "w");
@@ -168,12 +184,10 @@ async function startSupervisor(spec: Omit<Job, "owner">, env: NodeJS.ProcessEnv)
   });
   pipe.destroy();
   child.unref();
-  const job = ready ? await readJob(spec.id) : undefined;
-  if (job === undefined)
+  if (!ready)
     throw new Error(
       `The supervisor for job ${spec.id} exited before it took the job; ${join(dir, "stderr")} says why.`,
     );
-  return job;
 }
 
 /** The nearest folder up from `cwd` that holds `.git`, which fair share counts usage by. */
@@ -240,7 +254,7 @@ export async function follow(id: string, output?: Sinks): Promise<number> {
         const latest = await readJob(id);
         if (latest !== undefined && (latest.state === "done" || live(latest))) continue;
         throw new Error(
-          `Job ${id} lost its supervisor (pid ${job.owner.pid}) before it ended, so it has no exit code.`,
+          `Job ${id} lost its supervisor (pid ${job.owner.pid}) before it saved a result, so it has no exit code.`,
         );
       }
       if (!told && orphaned(job)) {
@@ -257,7 +271,8 @@ export async function follow(id: string, output?: Sinks): Promise<number> {
     }
   } finally {
     folder.close();
-    await Promise.all([unwatch(), ...streams.map(({ file }) => file.close())]);
+    // A dead waiter is ignored, and cleanup must not replace the command's exit.
+    await Promise.allSettled([unwatch(), ...streams.map(({ file }) => file.close())]);
   }
 }
 

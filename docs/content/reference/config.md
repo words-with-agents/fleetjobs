@@ -31,7 +31,7 @@ Lowers the five slots (`heavy-1`..`light-2`); see [Placement](/guide/placement#l
 
 ## `hosts`
 
-Machines that take overflow jobs; see [Add a host](/guide/hosts). If a name appears twice, fleetjobs uses the first entry. Missing string `name` or `address` fails with `<file>: every host needs a "name" and an "address".`.
+Machines that take overflow jobs; see [Add a host](/guide/hosts). If a name appears twice, fleetjobs uses the first entry. An entry without a string `name` or `address` is left out with the warning `<file>: a host without a "name" and an "address" is left out.`.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |

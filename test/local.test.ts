@@ -651,6 +651,11 @@ describe("the time limit", () => {
 });
 
 describe("a job killed for memory", () => {
+  it("keeps the command's own exit when systemctl cannot start", async () => {
+    const m = { ...(await fakeMachine(dir)), systemctl: join(dir, "missing") };
+    expect((await run(m, { argv: ["sh", "-c", "exit 6"] }).done).exit).toBe(6);
+  });
+
   const counted = 'n=$(cat count 2>/dev/null || echo 0); echo $((n + 1)) > count; [ "$n" -ge 1 ]';
   const state = (m: Machine, file: string, text: string): Promise<void> =>
     writeFile(join(m.env.FAKE_STATE!, file), text);
@@ -718,6 +723,16 @@ describe("a job killed for memory", () => {
     expect(entry).toMatchObject({ state: "queued", lane: "light", argv: ["sh", "-c", "exit 1"] });
     expect(entry.env).toMatchObject({ FLEETJOBS_MAX: "60" });
     expect(entry.env).not.toHaveProperty("SECRET");
+  });
+
+  it("still exits 137 when the night queue cannot be written", async () => {
+    const m = await fakeMachine(dir, {}, { FLEETJOBS_OOM_WAIT: "0" });
+    await state(m, "Result", "oom-kill\n");
+    await state(m, "Result-retry", "oom-kill\n");
+    await writeFile(join(m.storeDir, "night"), "");
+    const lines: string[] = [];
+    expect((await run(m, { argv: ["sh", "-c", "exit 1"] }, lines).done).exit).toBe(137);
+    expect(lines.join("\n")).not.toContain("Queued for tonight");
   });
 
   it("queues it for the night when memory does not free up for a retry", async () => {
@@ -850,10 +865,70 @@ describe("a job killed for memory", () => {
 
 describe("the night queue", () => {
   const night = (): string => join(dir, "night");
+
+  it.each(["truncated", "invalid argv"])(
+    "lists and runs the others when one entry is damaged (%s)",
+    async (damage) => {
+      await mkdir(join(night(), "0101-000000-1"), { recursive: true });
+      await writeFile(
+        join(night(), "0101-000000-1", "entry.json"),
+        damage === "truncated"
+          ? ""
+          : JSON.stringify({
+              id: "0101-000000-1",
+              state: "queued",
+              cwd: dir,
+              argv: null,
+              env: {},
+              lane: "heavy",
+              at: "today",
+            }),
+      );
+      const id = await addNight(night(), job(), {});
+      expect(await listNight(night())).toEqual([
+        "0101-000000-1  damaged",
+        expect.stringContaining(id),
+      ]);
+      expect(await runNight(night(), { env: {}, cli: ["true"] })).toBe(1);
+    },
+  );
   const base = (env: NodeJS.ProcessEnv = {}) => ({
     env: { HOME: dir, ...env },
     // A stand-in for the fj CLI: prints what a night run sees.
     cli: ["sh", "-c", 'echo "ran $FLEETJOBS_NIGHT_RUN $FOO $FLEETJOBS_MAX $PWD $@"', "fj"],
+  });
+
+  it("keeps a night exit when the temporary record cannot be written", async () => {
+    const id = await addNight(night(), job(), {});
+    const tmp = join(night(), id, `entry.json.${process.pid}`);
+    const cli = ["sh", "-c", 'mkdir "$1" && exit 3', "fj", tmp];
+    expect(await runNight(night(), { env: {}, cli })).toBe(1);
+    expect((await showNight(night(), id))[0]).toContain("[done 3]");
+    expect(await runNight(night(), base())).toBe(0);
+  });
+
+  it("continues after a night job cannot open its output", async () => {
+    const id = await addNight(night(), job(), {});
+    const first = "0101-000000-0";
+    const record = JSON.parse(await readFile(join(night(), id, "entry.json"), "utf8"));
+    await mkdir(join(night(), first));
+    await writeFile(join(night(), first, "entry.json"), JSON.stringify({ ...record, id: first }));
+    const ids = [first, id];
+    const blocked = "0101-000000-1";
+    await mkdir(join(night(), blocked));
+    await writeFile(
+      join(night(), blocked, "entry.json"),
+      JSON.stringify({ ...record, id: blocked }),
+    );
+    await mkdir(join(night(), blocked, `entry.json.${process.pid}`));
+    await mkdir(join(night(), first, "out"));
+    expect(await runNight(night(), base())).toBe(2);
+    expect((await showNight(night(), first))[0]).toContain("[done 127]");
+    expect((await showNight(night(), blocked))[0]).toContain("[queued]");
+    for (const [index, id] of ids.entries()) {
+      const record = await readFile(join(night(), id, "entry.json"), "utf8");
+      expect(JSON.parse(record)).toMatchObject({ state: "done", exit: index === 0 ? 127 : 0 });
+    }
   });
 
   it("lists, accepts, rejects and shows jobs", async () => {

@@ -5,6 +5,7 @@
 import { closeSync, writeSync } from "node:fs";
 import { createOut } from "readerly";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { type DirWatch, watchDir } from "./watch.ts";
 import {
   admit,
@@ -39,16 +40,20 @@ import {
   checkSlot,
   endJob,
   errorCode,
+  keyedJob,
   liveJobs,
+  LockReleaseError,
   type LogCursor,
   parseJob,
   pruneJobs,
   readCurrentLogDelta,
   self,
+  setKey,
   shareWaits,
   startTime,
   storeDir,
   watched,
+  withLock,
   writeJob,
 } from "./store.ts";
 import {
@@ -78,11 +83,17 @@ const machine = systemMachine(storeDir());
 const say = (line: string): void => void process.stderr.write(`fleetjobs: ${line}\n`);
 /** Warnings are rendered once when the job ends. */
 const out = createOut({ tool: "fleetjobs", stderrOnly: true });
-let warned = false;
+const warned = new Set<string>();
 const warn = (message: string): void => {
-  warned = true;
+  // A waiting job reads the config on every tick.
+  if (warned.has(message)) return;
+  warned.add(message);
   out.warn(message);
 };
+// The job's files can be on a full disk. Lost output must not cost the job its result.
+for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
+const errorText = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
 function trustFailure(error: unknown): undefined {
   const code = errorCode(error);
   warn(`Could not use trust.json: ${typeof code === "string" ? code : "invalid table"}`);
@@ -90,6 +101,8 @@ function trustFailure(error: unknown): undefined {
 }
 /** The job left the queue because nobody waited for it. */
 const ABANDONED = 75;
+/** How long the final record is tried again while the store refuses it. */
+const END_RETRY_SECONDS = 300;
 /** Jobs shorter than this end without a line about their time. */
 const QUIET_SECONDS = 10;
 
@@ -216,8 +229,28 @@ function commandTiming(startedAt: number | undefined, pid?: number, scope?: stri
   };
   job = record;
   // Status is best-effort: a failed timing write must not block copy-back or job completion.
-  timingWrite = timingWrite.then(() => writeJob(record)).catch(() => undefined);
+  timingWrite = timingWrite.then(async () => {
+    for (;;) {
+      try {
+        await writeJob(record);
+        return;
+      } catch {
+        // Only a surviving local command needs its identity published for orphan tracking.
+        if (!record.command || job !== record) return;
+        await sleep(50);
+        if (job !== record) return;
+      }
+    }
+  });
   return timingWrite;
+}
+/** Whether job.json is behind `job` because the store refused a write; the next look writes it first. */
+let unsaved = false;
+async function save(): Promise<void> {
+  await writeJob(job).then(
+    () => (unsaved = false),
+    () => (unsaved = true),
+  );
 }
 const attempts: Job["attempts"] = [];
 /** The remote result that a local rerun is checked against. */
@@ -274,7 +307,11 @@ while (await takeSlot()) {
   timedOut = result.attempt.why === "timeout";
   if (cancelled || timedOut) break;
   if (result.rerun === "not started") {
-    await rest(storeDir(), host, `it gave no result for a job (exit ${result.exit})`, now());
+    await rest(storeDir(), host, `it gave no result for a job (exit ${result.exit})`, now()).catch(
+      () => {
+        // This job stays here from now on; the next probe of the host still tells other jobs.
+      },
+    );
     say(
       `${host.name} gave no result for it (exit ${result.exit}), so it goes back to its place in the queue here.`,
     );
@@ -301,7 +338,7 @@ while (await takeSlot()) {
   ran = undefined;
   timedOut = false;
   queuedAt = now();
-  await writeJob(job);
+  await save();
 }
 // A cancelled local confirmation must never inherit the remote attempt’s exit code.
 await finish(cancelled ? CANCELLED : exit, attempts);
@@ -314,9 +351,27 @@ async function takeSlot(): Promise<boolean> {
     say(
       `dev servers and watchers run outside the queue (limit ${job.max}s, FLEETJOBS_MAX=0 for none).`,
     );
-    job = { ...job, state: "running", startedAt: now(), where: "local" };
-    await writeJob(job);
-    return !cancelled;
+    while (!cancelled) {
+      try {
+        return await withLock(async () => {
+          // A client killed before readiness may have lost its key to another submission.
+          const existing = await keyedJob(job.key);
+          if (existing && existing.id !== job.id) {
+            cancelled = true;
+            return false;
+          }
+          if (!existing) await setKey(job.key, job.id);
+          job = { ...job, state: "running", startedAt: now(), where: "local" };
+          await save();
+          return !cancelled;
+        });
+      } catch (error) {
+        if (error instanceof LockReleaseError) throw error;
+        say(`waiting to register the job (${errorText(error)})`);
+        await sleep(TICK_MS);
+      }
+    }
+    return false;
   }
   // Each job removes its key when it finishes. A burst of submissions also changes keys.
   const keys = watchDir(join(storeDir(), "keys"), 100);
@@ -331,29 +386,11 @@ async function queueUp(keys: DirWatch): Promise<boolean> {
   let saidAt: number | undefined;
   /** The jobs of this lane the scheduler ranks before this one now; not the order they start in. */
   let ahead = 0;
-  let warnedWaiter = false;
-  let watchedAt = now();
-  for (;;) {
-    if (cancelled) return false;
-    const tickAt = Date.now();
-    const waiting = await watched(job.id).catch((error: unknown) => {
-      // Only count time we know the job spent without a waiter.
-      if (!warnedWaiter) {
-        const code = errorCode(error);
-        say(
-          `cannot check who is waiting for job ${job.id} (${typeof code === "string" ? code : "read failed"}), keeping it in the queue.`,
-        );
-        warnedWaiter = true;
-      }
-      return true;
-    });
-    if (waiting) watchedAt = now();
-    else if (abandoned(job, now() - watchedAt, process.env)) {
-      say(
-        `nobody waited for this job in ${Math.round((now() - watchedAt) / 60)} minutes, so it left the queue (exit ${ABANDONED}). Run it again if you still need it.`,
-      );
-      exit = ABANDONED;
-      return false;
+  /** Starts the job when the scheduler gives it a slot, or returns why it waits. */
+  const look = async (announce: boolean): Promise<string | undefined> => {
+    if (unsaved) {
+      await writeJob(job);
+      unsaved = false;
     }
     // Probing a host may take seconds, so it happens before the lock.
     const config = await readRemoteConfig(machine.configFile, warn);
@@ -361,10 +398,17 @@ async function queueUp(keys: DirWatch): Promise<boolean> {
       job.remote === "never"
         ? []
         : await hostStates(storeDir(), config, transportFor, Date.now() / 1000);
-    // A waiting line needs the job's current place in its lane.
-    const announce = saidAt === undefined || now() - saidAt >= WAIT_REPEAT_SECONDS;
-    const reason = await checkSlot(job, announce ? 0 : TICK_MS, async () => {
+    return checkSlot(job, announce ? 0 : TICK_MS, async () => {
       const jobs = await liveJobs();
+      // A client killed before readiness can leave a key that another reader pruned.
+      if (!jobs.some((other) => other.id === job.id)) {
+        if (jobs.some((other) => other.key === job.key)) {
+          cancelled = true;
+          return "cancelled";
+        }
+        await setKey(job.key, job.id);
+        jobs.push(job);
+      }
       const running = jobs.filter((j) => j.state === "running");
       const local = localState(machine.proc);
       // The scheduler counts time in milliseconds; records and usage are in seconds.
@@ -434,12 +478,48 @@ async function queueUp(keys: DirWatch): Promise<boolean> {
       await writeJob(job);
       return undefined;
     });
+  };
+  let warnedWaiter = false;
+  let watchedAt = now();
+  for (;;) {
+    if (cancelled) return false;
+    const tickAt = Date.now();
+    const waiting = await watched(job.id).catch((error: unknown) => {
+      // Only count time we know the job spent without a waiter.
+      if (!warnedWaiter) {
+        const code = errorCode(error);
+        say(
+          `cannot check who is waiting for job ${job.id} (${typeof code === "string" ? code : "read failed"}), keeping it in the queue.`,
+        );
+        warnedWaiter = true;
+      }
+      return true;
+    });
+    if (waiting) watchedAt = now();
+    else if (abandoned(job, now() - watchedAt, process.env)) {
+      say(
+        `nobody waited for this job in ${Math.round((now() - watchedAt) / 60)} minutes, so it left the queue (exit ${ABANDONED}). Run it again if you still need it.`,
+      );
+      exit = ABANDONED;
+      return false;
+    }
+    // A waiting line needs the job's current place in its lane.
+    const announce = saidAt === undefined || now() - saidAt >= WAIT_REPEAT_SECONDS;
+    const queued = job;
+    const reason = await look(announce).catch((error: unknown) => {
+      // Only exiting frees our own lock when neither unlink nor rename works.
+      if (error instanceof LockReleaseError) throw error;
+      // A full disk or a damaged file ends no job: the next look can work.
+      job = queued;
+      unsaved = true;
+      return `the queue could not be read or written (${errorText(error)})`;
+    });
     // Publishing the slot and releasing the lock both yield before the command starts.
     if (cancelled) return false;
     if (reason === undefined) return true;
     if (job.lane === "light" && !waited && attempts.length === 0 && requested !== "never") {
       await prepareHost(requested);
-      if (mirror !== undefined) await writeJob(job);
+      if (mirror !== undefined) await save();
     }
     const behind =
       ahead === 0 ? "" : `, behind ${ahead} other ${job.lane} job${ahead === 1 ? "" : "s"}`;
@@ -474,9 +554,29 @@ async function finish(exit: number, attempts: Job["attempts"]): Promise<void> {
     say(`done in ${elapsedText(ran, job.max)}`);
   job = { ...job, state: "done", endedAt, exit, attempts: [...job.attempts, ...attempts] };
   // Followers stop reading stderr as soon as the job is done.
-  if (warned) out.end();
-  await endJob(job);
-  await pruneJobs(endedAt);
+  if (warned.size > 0) out.end();
+  // Without the final record the caller has no result for work that is already done.
+  for (let told = false; ; told = true) {
+    try {
+      await endJob(job, (endedAt + END_RETRY_SECONDS) * 1000);
+      break;
+    } catch (error) {
+      if (errorCode(error) === "ENOENT" || now() - endedAt >= END_RETRY_SECONDS) {
+        say(
+          `the result (exit ${exit}) is lost, because it could not be saved: ${errorText(error)}`,
+        );
+        return;
+      }
+      if (!told)
+        say(
+          `the command ended with exit ${exit}, but its result cannot be saved yet (${errorText(error)}). Trying again for up to ${END_RETRY_SECONDS / 60} minutes.`,
+        );
+      await sleep(TICK_MS);
+    }
+  }
+  await pruneJobs(endedAt).catch(() => {
+    // The next job that ends cleans up.
+  });
 }
 
 /** The record of a job that goes back to the queue after an attempt elsewhere. */

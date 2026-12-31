@@ -1,3 +1,4 @@
+import { mkdirSync, readdirSync, unlinkSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -37,6 +38,17 @@ it("watches the job's folder while it follows, and closes the watcher when the j
   expect(await follow("j1")).toBe(3);
   expect(watchDir).toHaveBeenCalledExactlyOnceWith(jobDir("j1"), 50);
   expect(close).toHaveBeenCalledOnce();
+});
+
+it("returns the saved exit when the waiter cannot be removed", async () => {
+  await record(true);
+  close.mockImplementationOnce(() => {
+    const dir = join(jobDir("j1"), "waiters");
+    const file = join(dir, readdirSync(dir)[0]!);
+    unlinkSync(file);
+    mkdirSync(file);
+  });
+  expect(await follow("j1")).toBe(3);
 });
 
 it("closes the watcher when follow throws", async () => {

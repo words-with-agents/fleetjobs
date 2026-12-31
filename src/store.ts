@@ -143,9 +143,16 @@ export async function readIfPresent(file: string): Promise<string | undefined> {
   }
 }
 
+/** A record that does not parse was cut short when the machine lost power, so its owner is gone too. */
 export async function readJob(id: string): Promise<Job | undefined> {
   const text = await readIfPresent(jobFile(id));
-  return text === undefined ? undefined : parseJob(text);
+  if (text === undefined) return undefined;
+  try {
+    return parseJob(text);
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
 }
 
 export async function writeAtomic(file: string, text: string): Promise<void> {
@@ -310,15 +317,17 @@ function named(text: string): boolean {
 }
 
 /**
- * Runs `fn` while holding queue.lock. The lock file is linked into place whole, so it always
+ * Runs `fn` while holding the requested lock. The lock file is linked into place whole, so it always
  * names its holder, and a holder that died is cleared by the next caller.
  */
 export async function withLock<T>(
   fn: () => Promise<T>,
   dir = storeDir(),
   whileWaiting?: () => Promise<T | undefined>,
+  exitDeadline = Infinity,
+  name: "queue" | "trust" = "queue",
 ): Promise<T> {
-  const lock = join(dir, "queue.lock");
+  const lock = join(dir, `${name}.lock`);
   const me = self();
   const tmp = `${lock}.${me.pid}.${randomBytes(3).toString("hex")}`;
   await writeFile(tmp, `${me.pid} ${me.start}`);
@@ -330,6 +339,7 @@ export async function withLock<T>(
       } catch (error) {
         if (errorCode(error) !== "EEXIST") throw error;
       }
+      if (Date.now() >= exitDeadline) throw new Error(`Timed out waiting for the ${name} lock.`);
       // The holder may release the lock between the link and this read.
       const held = await readIfPresent(lock);
       if (held !== undefined && !named(held)) {
@@ -343,12 +353,39 @@ export async function withLock<T>(
       }
     }
   } finally {
-    await unlink(tmp);
+    await unlink(tmp).catch(() => {
+      // `pruneLockFiles` removes it once this process ended. Throwing here would keep the lock.
+    });
   }
   try {
     return await fn();
   } finally {
-    await unlink(lock);
+    await release(lock, tmp, exitDeadline);
+  }
+}
+
+export class LockReleaseError extends Error {}
+
+/** A bounded lock left behind is reclaimable once its supervisor exits. */
+async function release(lock: string, tmp: string, exitDeadline: number): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await unlink(lock);
+      return;
+    } catch (error) {
+      // The whole store was removed.
+      if (errorCode(error) === "ENOENT" || Date.now() >= exitDeadline) return;
+      if (attempt >= 4 && exitDeadline === Infinity) {
+        // Move the lock aside for pruneLockFiles if only unlink is failing.
+        try {
+          await rename(lock, tmp + ".released");
+        } catch (cause) {
+          throw new LockReleaseError(`Could not release ${lock}: ${String(cause)}`, { cause });
+        }
+        return;
+      }
+      await sleep(50);
+    }
   }
 }
 
@@ -385,7 +422,7 @@ async function clearDead(lock: string, tmp: string, held: string): Promise<void>
 async function pruneLockFiles(now: number): Promise<void> {
   const dir = storeDir();
   for (const name of await readdir(dir)) {
-    if (!/^queue\.lock\.\d+\.[0-9a-f]{6}$/.test(name)) continue;
+    if (!/^(?:queue|trust)\.lock\.\d+\.[0-9a-f]{6}(?:\.released)?$/.test(name)) continue;
     const file = join(dir, name);
     try {
       if (now - statSync(file).mtimeMs / 1000 < 60) continue;
@@ -413,23 +450,32 @@ export async function setKey(key: string, id: string): Promise<void> {
 }
 
 /** Removes the key while it still points at `id`. Call it under the lock. */
-async function clearKey(key: string, id: string): Promise<void> {
+export async function clearKey(key: string, id: string): Promise<void> {
   // No key file: liveJobs already dropped it.
   if ((await readFile(keyFile(key), "utf8").catch(() => undefined)) === id)
     await unlink(keyFile(key));
 }
 
 /** Only the owner can move a live job to the log. */
-export async function endJob(job: Job): Promise<void> {
-  await withLock(async () => {
-    await writeJob(job);
-    await clearKey(job.key, job.id);
-    // Let the next waiter see the freed slot without waiting out the tick.
-    await rm(waitsFile(), { force: true }).catch(() => {
-      // The snapshot also expires after one tick.
-    });
-    await appendLog(job);
-  });
+export async function endJob(job: Job, exitDeadline = Infinity): Promise<void> {
+  await withLock(
+    async () => {
+      await writeJob(job);
+      await clearKey(job.key, job.id).catch(() => {
+        // liveJobs drops stale keys. The final record is already saved.
+      });
+      // Let the next waiter see the freed slot without waiting out the tick.
+      await rm(waitsFile(), { force: true }).catch(() => {
+        // The snapshot also expires after one tick.
+      });
+      await appendLog(job).catch(() => {
+        // The record holds the result. A line missing here only makes later estimates worse.
+      });
+    },
+    storeDir(),
+    undefined,
+    exitDeadline,
+  );
 }
 
 /**
@@ -469,7 +515,24 @@ async function appendLog(job: Job): Promise<void> {
       if (rolled && now - Number(rolled[1]) > LOG_KEEP_SECONDS) await rm(join(dir, name));
     }
   }
-  await appendFile(file, `${JSON.stringify(job)}\n`);
+  // A torn append must not turn the next complete record into part of the damaged line.
+  let separator = "";
+  if (size > 0 && size < LOG_ROLL_BYTES) {
+    try {
+      const log = await open(file, "r");
+      try {
+        const last = Buffer.alloc(1);
+        await log.read(last, 0, 1, size - 1);
+        if (last[0] !== 10) separator = "\n";
+      } finally {
+        await log.close();
+      }
+    } catch {
+      // An extra blank line is harmless when the last byte cannot be read.
+      separator = "\n";
+    }
+  }
+  await appendFile(file, `${separator}${JSON.stringify(job)}\n`);
 }
 
 /** The supervisor samples only the current log. Status also needs jobs from before a roll. */
@@ -656,11 +719,11 @@ export async function pruneJobs(now: number): Promise<void> {
     const dir = join(root, id);
     try {
       if (now - statSync(dir).mtimeMs / 1000 < JOB_KEEP_SECONDS) continue;
+      const job = await readJob(id);
+      if (job === undefined || !live(job)) await rm(dir, { recursive: true, force: true });
     } catch {
-      // Another supervisor may have removed it. Never prune a folder of unknown age.
-      continue;
+      // Another supervisor may have removed it. Never prune a folder of unknown age or owner, and
+      // let the next job retry one that could not be removed.
     }
-    const job = await readJob(id);
-    if (job === undefined || !live(job)) await rm(dir, { recursive: true, force: true });
   }
 }

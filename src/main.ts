@@ -237,7 +237,9 @@ async function night(out: Out, [sub = "list", ...ids]: string[]): Promise<number
         out.write(`${(await showNight(dir, needId())).join("\n")}\n`);
         break;
       case "run":
-        out.info(`fleetjobs night: ran ${await runNight(dir, { env: process.env })} job(s).`);
+        out.info(
+          `fleetjobs night: ran ${await runNight(dir, { env: process.env, warn: (message) => out.warn(message) })} job(s).`,
+        );
         break;
       default:
         throw usageError(
