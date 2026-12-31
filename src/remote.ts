@@ -360,7 +360,7 @@ function lockHash(root: string): string {
  * A file the command names that the copy leaves out because git ignores it. A test runner does not
  * complain about a missing one: it passes with the tests it did find.
  */
-function withheldFile(root: string, cwd: string, args: string[]): string | undefined {
+function withheldFile(root: string, cwd: string, args: string[]): string | null | undefined {
   const files = args
     // An argv entry can be a single path with spaces or a shell command.
     .flatMap((arg) => (/\s/.test(arg) ? [arg, ...arg.split(/\s+/)] : [arg]))
@@ -383,8 +383,7 @@ function withheldFile(root: string, cwd: string, args: string[]): string | undef
   // Git can exclude a whole parent before rsync reaches a nested dist directory.
   const ignored = git(root, ignoredArgs);
   // A large exclusion list can exceed spawnSync's output limit.
-  if (ignored === undefined)
-    return git(root, ["check-ignore", "-z", "--", ...files])?.split("\0")[0];
+  if (ignored === undefined) return null;
   const excluded = new Set(excludedPaths(ignored));
   return files.find((path) => {
     if (excluded.has(path)) return true;
@@ -404,8 +403,9 @@ export function eligibility(
 ): Mirror | { local: string } {
   if (job.remote === "never") return { local: "FLEETJOBS_LOCAL=1 keeps it here" };
   if (config.hosts.length === 0) return { local: "the config lists no hosts" };
-  const { scripts, selectsPackage } = packageScripts(job.argv, job.cwd);
-  if (selectsPackage && job.remote === "auto")
+  const { scripts } = packageScripts(job.argv, job.cwd);
+  const expanded = packageScripts(job.argv, job.cwd, true);
+  if (expanded.selectsPackage && job.remote === "auto")
     return { local: "the command selects another package" };
   if (job.remote === "auto" && !offloadable(job.argv, scripts))
     return { local: "only builds, tests, typechecks and lint run elsewhere" };
@@ -438,8 +438,8 @@ export function eligibility(
   if (args.some((arg) => (arg.includes(home) && !arg.includes(root)) || arg.includes("/tmp/")))
     return { local: "it names files outside the checkout" };
   // A name like npm test determines placement but its script can still name ignored inputs.
-  const inputs = packageScripts(job.argv, cwd, true).scripts.flat();
-  const absent = withheldFile(root, cwd, [...job.argv, ...inputs]);
+  const absent = withheldFile(root, cwd, [...job.argv, ...expanded.scripts.flat()]);
+  if (absent === null) return { local: "git could not list ignored files" };
   if (absent !== undefined) return { local: `it names ${absent}, which git ignores` };
   // A database or server the caller started listens on this machine only.
   const service = [...args, ...Object.values(job.env ?? {})]

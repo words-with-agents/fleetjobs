@@ -1481,6 +1481,14 @@ describe("which jobs may leave", () => {
     expect(why(job({ argv: ["node", "-e", "x".repeat(300)] }))).toBeUndefined();
   });
 
+  it("keeps npm test here when its script changes directory", async () => {
+    const scripts = { test: "cd packages/app && vitest run src/a.test.ts out/b.test.ts" };
+    await writeFile(join(repo(), "package.json"), JSON.stringify({ scripts }));
+    expect(why(job({ remote: "auto", argv: ["npm", "test"] }))).toBe(
+      "the command selects another package",
+    );
+  });
+
   it("keeps a command that names a git-ignored file here", async () => {
     await mkdir(join(repo(), "out"));
     await mkdir(join(repo(), "dist"));
