@@ -1,5 +1,6 @@
 // Jobs on other machines: which jobs may leave this one, what the scheduler knows of each host,
 // and one run on a host from copying the checkout to copying back what the job wrote.
+import { isUtf8 } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -266,16 +267,19 @@ const NOT_SECRET = /\.(example|sample|template)$|^\.env\.dist$/;
  * The first file within four levels of `root` that holds secrets. A .pem in `fixtures`, the ones
  * git tracks, is a test fixture the repository already shares.
  */
-function secretFile(root: string, fixtures: ReadonlySet<string>, depth = 0): string | undefined {
-  for (const entry of readdirSync(root, { withFileTypes: true })) {
-    if (entry.name === "node_modules" || entry.name === ".git") continue;
-    const path = join(root, entry.name);
+function secretFile(root: Buffer, fixtures: ReadonlySet<string>, depth = 0): string | undefined {
+  // A decoded name can point to a different directory or alias a tracked fixture.
+  for (const entry of readdirSync(root, { withFileTypes: true, encoding: "buffer" })) {
+    const name = entry.name.toString();
+    if (name === "node_modules" || name === ".git") continue;
+    const path = Buffer.concat([root, Buffer.from(sep), entry.name]);
     if (
       entry.isFile() &&
-      !NOT_SECRET.test(entry.name) &&
-      (SECRET.test(entry.name) || (entry.name.endsWith(".pem") && !fixtures.has(path)))
+      !NOT_SECRET.test(name) &&
+      (SECRET.test(name) ||
+        (name.endsWith(".pem") && (!isUtf8(path) || !fixtures.has(path.toString()))))
     )
-      return path;
+      return path.toString();
     if (entry.isDirectory() && depth < 3) {
       const found = secretFile(path, fixtures, depth + 1);
       if (found !== undefined) return found;
@@ -424,7 +428,7 @@ export function eligibility(
   if (job.secretEnv !== undefined)
     return { local: `it sets variables that look like secrets: ${job.secretEnv.join(", ")}` };
   const pems = git(root, ["ls-files", "-z", "--", "*.pem"])?.split("\0") ?? [];
-  const secret = secretFile(root, new Set(pems.map((path) => join(root, path))));
+  const secret = secretFile(Buffer.from(root), new Set(pems.map((path) => join(root, path))));
   if (secret !== undefined) return { local: `${secret} holds secrets` };
   if (read(join(root, ".npmrc")).includes("_auth")) return { local: ".npmrc holds a token" };
   const install = existsSync(join(root, "pnpm-lock.yaml"))

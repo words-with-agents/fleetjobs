@@ -1490,6 +1490,11 @@ describe("which jobs may leave", () => {
     expect(why(job({ argv: ["node", "dist/cli.js"] }))).toBeUndefined();
   });
 
+  it("keeps secrets under non-UTF-8 directory names here", () => {
+    execFileSync("bash", ["-c", `mkdir $'\\xff' && touch $'\\xff/.env'`], { cwd: repo() });
+    expect(why(job())).toContain(".env holds secrets");
+  });
+
   it("keeps checkouts with secrets and commands that name /tmp here", async () => {
     expect(why(job({ argv: ["cat", "/tmp/x/y"] }))).toBe("it names files outside the checkout");
     await writeFile(join(repo(), "src", ".env.example"), "");
