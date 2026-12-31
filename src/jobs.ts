@@ -14,6 +14,7 @@ import {
   alive,
   configFile,
   ensureStore,
+  inStore,
   jobDir,
   jobKey,
   keyedJob,
@@ -23,6 +24,7 @@ import {
   newId,
   readJob,
   setKey,
+  storeDir,
   withLock,
 } from "./store.ts";
 import { watchDir } from "./watch.ts";
@@ -107,14 +109,18 @@ export async function submitJob(
     submittedAt: Date.now() / 1000,
     attempts: [],
   };
-  await ensureStore();
-  // The lock stays held until the key is written, so an equal call that comes meanwhile follows.
-  return withLock(async () => {
-    const existing = await keyedJob(key);
-    if (existing !== undefined) return { job: existing, followed: true };
-    const job = await startSupervisor(spec, env);
-    await setKey(key, job.id);
-    return { job, followed: false };
+  const store = resolve(storeDir());
+  if (env.FLEETJOBS_DIR !== undefined) env.FLEETJOBS_DIR = store;
+  return inStore(store, async () => {
+    await ensureStore();
+    // The lock stays held until the key is written, so an equal call that comes meanwhile follows.
+    return withLock(async () => {
+      const existing = await keyedJob(key);
+      if (existing !== undefined) return { job: existing, followed: true };
+      const job = await startSupervisor(spec, env);
+      await setKey(key, job.id);
+      return { job, followed: false };
+    });
   });
 }
 

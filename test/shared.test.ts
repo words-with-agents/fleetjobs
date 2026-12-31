@@ -402,6 +402,19 @@ describe("queued jobs", () => {
     expect(await following).toBe(0);
   }, 15_000);
 
+  it("keeps the submission store while the caller changes stores", async () => {
+    await config({ heavy: 1 });
+    const pending = submit(["true"], { cwd: dir });
+    process.env.FLEETJOBS_DIR = join(dir, "other");
+    let id: string;
+    try {
+      id = await pending;
+    } finally {
+      process.env.FLEETJOBS_DIR = join(dir, "store");
+    }
+    expect(await wait(id)).toBe(0);
+  });
+
   it("follows an equal call, and runs one that sets another value in a variable", async () => {
     await config({ heavy: 2 });
     const argv = ["sh", "-c", 'sleep 0.3; echo "$ROWS_N"'];

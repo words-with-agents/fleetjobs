@@ -212,7 +212,7 @@ export function classify(job: Job, logged: Job[]): Pick<Job, "class" | "estimate
   const below = relative(job.worktree, job.cwd);
   const argv = JSON.stringify(job.argv);
   const estimate =
-    recent(logged, (j) => j.key === job.key) ??
+    recent(logged, (j) => j.cwd === job.cwd && JSON.stringify(j.argv) === argv) ??
     (job.repo === undefined
       ? undefined
       : recent(

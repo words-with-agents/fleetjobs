@@ -1,5 +1,6 @@
 // The job store on disk. A job's supervisor is the only writer of its job.json; every other
 // change to shared state (keys, the log) happens while one process holds queue.lock.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import {
@@ -29,9 +30,19 @@ const LOG_KEEP_SECONDS = 30 * 24 * 3600;
 const JOB_KEEP_SECONDS = 24 * 3600;
 const KEY_BATCH = 8;
 
-/** `$FLEETJOBS_DIR`, read on every call so each test and each supervisor sees its own. */
+// Submissions can overlap while the caller switches stores.
+const submissionStore = new AsyncLocalStorage<string>();
+
+export function inStore<T>(dir: string, run: () => T): T {
+  return submissionStore.run(dir, run);
+}
+
 export function storeDir(): string {
-  return process.env.FLEETJOBS_DIR ?? join(homedir(), ".local/state/fleetjobs");
+  return (
+    submissionStore.getStore() ??
+    process.env.FLEETJOBS_DIR ??
+    join(homedir(), ".local/state/fleetjobs")
+  );
 }
 
 export function configFile(): string {
