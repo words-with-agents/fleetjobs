@@ -675,9 +675,12 @@ exit 24
     const dir = join(hosts(), "h1", "overflow", `mirror${repo()}`, "node_modules");
     expect(await readdir(dir)).toEqual(["fixture"]);
     await writeFile(join(dir, "installed"), "");
+    const hash = join(dirname(dir), ".fleetjobs-lockhash");
+    await writeFile(hash, "cached");
     git("rm", "-f", "node_modules/fixture");
     await sync();
     expect(await readdir(dir)).toEqual(["installed"]);
+    expect(existsSync(hash)).toBe(false);
   });
 
   it("keeps a replaced directory as a link during the large file copy", async () => {

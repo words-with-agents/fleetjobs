@@ -216,7 +216,7 @@ function scriptTransport(reach: Reach): Transport {
           tracked.push(path);
       }
       const target = await reach.mirror(h, m.root);
-      // --files-from follows intermediate links, including a directory replaced since git add.
+      // Avoid inspecting files through a directory replaced by a link since git add.
       const directories = new Map<string, boolean>();
       const inside = (dir: string): boolean => {
         if (dir === ".") return true;
@@ -228,14 +228,15 @@ function scriptTransport(reach: Reach): Transport {
           );
         return directories.get(dir)!;
       };
-      const large = tracked.filter((path) => {
-        if (!inside(dirname(path))) return false;
+      const large: string[] = [];
+      const fixtures: string[] = [];
+      for (const path of tracked) {
+        if (!inside(dirname(path))) continue;
         const file = lstatSync(join(m.root, path), { throwIfNoEntry: false });
-        return file?.isFile() && file.size > MAX_BYTES;
-      });
-      const fixtures = tracked.filter((path) =>
-        path.split("/").some((part) => MADE_FOLDERS.includes(part)),
-      );
+        if (file?.isFile() && file.size > MAX_BYTES) large.push(path);
+        if (file && path.split("/").some((part) => MADE_FOLDERS.includes(part)))
+          fixtures.push(path);
+      }
       const list = [...new Set([...fixtures, ...large])].join("\0");
       await call(h, ["fixtures", m.root, String(Buffer.byteLength(list))], undefined, list);
       const copy = async (options: string[], list: string[]): Promise<number> => {
@@ -262,12 +263,16 @@ function scriptTransport(reach: Reach): Transport {
       // A vanished file can protect an old copy from --delete. Refresh the file list
       // once, so temporary files that keep disappearing cannot stall the job.
       if ((await copy(all, rules)) === 24) await copy(all, rules);
-      // rsync treats a leading # or ; as a comment even with --from0.
-      if (large.length > 0)
-        await copy(
-          ["--files-from=-"],
-          large.map((path) => `./${path}`),
-        );
+      // Traverse from the root so rsync never follows a parent link swapped in during sync.
+      if (large.length > 0) {
+        const includes = new Set<string>();
+        for (const path of large) {
+          for (let dir = dirname(path); dir !== "."; dir = dirname(dir))
+            includes.add(`+ ${anchored(dir)}/`);
+          includes.add(`+ ${anchored(path)}`);
+        }
+        await copy(["--filter=merge -"], [...includes, "- *"]);
+      }
     },
 
     async run(h, m, argv, out: Sinks & { onClose?: () => void }, signal, env) {

@@ -531,6 +531,9 @@ function reconcile(mirror: string, list: string): void {
   const current = new Set(list.split("\0"));
   for (const path of fixtures(mirror)) {
     if (current.has(path)) continue;
+    // The fixture may have displaced a dependency file that only an install can restore.
+    if (path.split("/").includes("node_modules"))
+      rmSync(join(mirror, ".fleetjobs-lockhash"), { force: true });
     const file = fixturePath(mirror, path);
     if (file && !lstatSync(file, { throwIfNoEntry: false })?.isDirectory())
       rmSync(file, { force: true });
