@@ -332,10 +332,22 @@ const slotDir = (i: number): string => join(base, `fleetjobs-slot-${i}`);
  * /proc/<pid>/stat: without it, a process that gets a dead holder's pid passes for the holder.
  */
 function startOf(pid: string | number): string | undefined {
-  const stat = read(`/proc/${pid}/stat`);
+  let stat: string;
+  try {
+    stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+  } catch (error) {
+    // Only a process that disappeared during open or read frees its slot.
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      (error.code === "ENOENT" || error.code === "ESRCH")
+    )
+      return undefined;
+    throw error;
+  }
   // The command name in field 2 may hold spaces, so fields are counted after its ")".
-  const fields = stat?.slice(stat.lastIndexOf(")") + 2).split(" ");
-  return fields && fields[0] !== "Z" ? fields[19] : undefined;
+  const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+  return fields[0] !== "Z" ? fields[19] : undefined;
 }
 
 /** Marks a slot or lock as this process's, the start time first, because the pid makes it held. */

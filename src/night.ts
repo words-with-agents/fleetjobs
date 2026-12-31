@@ -204,7 +204,10 @@ export async function runNight(
       await writeEntry(dir, { ...entry, state: "skipped", why: `${entry.cwd} is gone` });
       continue;
     }
-    const out = openSync(join(dir, entry.id, "out"), "w");
+    // A surviving child may still have the previous attempt's output open.
+    const output = join(dir, entry.id, "out");
+    await rm(output, { force: true });
+    const out = openSync(output, "wx");
     const argv = entry.lane === "light" ? ["--light", ...entry.argv] : entry.argv;
     const [command, ...args] = [...(base.cli ?? [process.execPath, cli]), ...argv];
     const exit = await new Promise<number>((resolve) => {
