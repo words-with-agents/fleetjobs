@@ -111,15 +111,25 @@ export async function submitJob(
     // First, because a job without a key takes no part in the queue.
     await setKey(key, spec.id);
     try {
-      return { job: await startSupervisor(spec), followed: false };
+      await startSupervisor(spec);
     } catch (error) {
       await clearKey(key, spec.id);
       throw error;
     }
+    // Once ready, the supervisor needs its key even if the client cannot read the record.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const job = await readJob(spec.id);
+        if (!job) throw new Error(`Missing record for job ${spec.id}.`);
+        return { job, followed: false };
+      } catch (error) {
+        if (attempt === 2) throw error;
+      }
+    }
   });
 }
 
-async function startSupervisor(spec: Omit<Job, "owner">): Promise<Job> {
+async function startSupervisor(spec: Omit<Job, "owner">): Promise<void> {
   const dir = jobDir(spec.id);
   await mkdir(dir);
   const stdout = openSync(join(dir, "stdout"), "w");
@@ -151,12 +161,10 @@ async function startSupervisor(spec: Omit<Job, "owner">): Promise<Job> {
   });
   pipe.destroy();
   child.unref();
-  const job = ready ? await readJob(spec.id) : undefined;
-  if (job === undefined)
+  if (!ready)
     throw new Error(
       `The supervisor for job ${spec.id} exited before it took the job; ${join(dir, "stderr")} says why.`,
     );
-  return job;
 }
 
 /** The nearest folder up from `cwd` that holds `.git`, which fair share counts usage by. */

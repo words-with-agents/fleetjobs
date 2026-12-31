@@ -444,7 +444,9 @@ async function oomKilled(
   if (guard !== undefined && marker !== undefined) {
     const markedKb = Number(marker.split(/\s/)[0]);
     if (markedKb > peakKb) peakKb = markedKb;
-    await rm(oomMarker(machine, unit));
+    await rm(oomMarker(machine, unit)).catch(() => {
+      // The marker already told us why this unit ended.
+    });
     return { by: guard, peakKb };
   }
   return result === "oom-kill" ? { by: "systemd-oomd or the kernel", peakKb } : undefined;

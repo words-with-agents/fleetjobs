@@ -503,10 +503,10 @@ async function finish(exit: number, attempts: Job["attempts"]): Promise<void> {
   // Without the final record the caller has no result for work that is already done.
   for (let told = false; ; told = true) {
     try {
-      await endJob(job);
+      await endJob(job, (endedAt + END_RETRY_SECONDS) * 1000);
       break;
     } catch (error) {
-      if (errorCode(error) === "ENOENT" || now() - endedAt > END_RETRY_SECONDS) {
+      if (errorCode(error) === "ENOENT" || now() - endedAt >= END_RETRY_SECONDS) {
         say(
           `the result (exit ${exit}) is lost, because it could not be saved: ${errorText(error)}`,
         );

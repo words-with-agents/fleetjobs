@@ -50,8 +50,26 @@ function isEntry(value: unknown): value is NightEntry {
     typeof value === "object" &&
     value !== null &&
     "id" in value &&
+    typeof value.id === "string" &&
     "state" in value &&
-    "argv" in value
+    typeof value.state === "string" &&
+    "cwd" in value &&
+    typeof value.cwd === "string" &&
+    "at" in value &&
+    typeof value.at === "string" &&
+    "lane" in value &&
+    (value.lane === "light" || value.lane === "heavy") &&
+    "env" in value &&
+    typeof value.env === "object" &&
+    value.env !== null &&
+    !Array.isArray(value.env) &&
+    Object.entries(value.env).every(
+      ([key, v]) => !key.includes("\0") && typeof v === "string" && !v.includes("\0"),
+    ) &&
+    "argv" in value &&
+    Array.isArray(value.argv) &&
+    value.argv.length > 0 &&
+    value.argv.every((arg: unknown) => typeof arg === "string" && !arg.includes("\0"))
   );
 }
 
@@ -59,7 +77,8 @@ async function findEntry(dir: string, id: string): Promise<NightEntry | undefine
   const text = await readIfPresent(entryFile(dir, id));
   if (text === undefined) return;
   const value: unknown = JSON.parse(text);
-  if (!isEntry(value)) throw new Error(`Night job ${id} has a damaged entry.json.`);
+  if (!isEntry(value) || value.id !== id)
+    throw new Error(`Night job ${id} has a damaged entry.json.`);
   return value;
 }
 

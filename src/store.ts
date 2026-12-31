@@ -193,6 +193,7 @@ export async function withLock<T>(
   fn: () => Promise<T>,
   dir = storeDir(),
   whileWaiting?: () => Promise<T | undefined>,
+  exitDeadline = Infinity,
 ): Promise<T> {
   const lock = join(dir, "queue.lock");
   const me = self();
@@ -206,6 +207,7 @@ export async function withLock<T>(
       } catch (error) {
         if (errorCode(error) !== "EEXIST") throw error;
       }
+      if (Date.now() >= exitDeadline) throw new Error("Timed out waiting for the queue lock.");
       // The holder may release the lock between the link and this read.
       const held = await readIfPresent(lock);
       if (held !== undefined && !named(held)) {
@@ -226,19 +228,19 @@ export async function withLock<T>(
   try {
     return await fn();
   } finally {
-    await release(lock);
+    await release(lock, exitDeadline);
   }
 }
 
-/** Tries until it works: while this process lives, a lock it leaves behind stops every other job. */
-async function release(lock: string): Promise<void> {
+/** Only a supervisor about to exit can leave a lock for the next holder to reclaim. */
+async function release(lock: string, exitDeadline: number): Promise<void> {
   for (;;) {
     try {
       await unlink(lock);
       return;
     } catch (error) {
       // The whole store was removed.
-      if (errorCode(error) === "ENOENT") return;
+      if (errorCode(error) === "ENOENT" || Date.now() >= exitDeadline) return;
       await sleep(50);
     }
   }
@@ -310,18 +312,25 @@ export async function clearKey(key: string, id: string): Promise<void> {
 }
 
 /** Only the owner can move a live job to the log. */
-export async function endJob(job: Job): Promise<void> {
-  await withLock(async () => {
-    await writeJob(job);
-    await clearKey(job.key, job.id);
-    // Let the next waiter see the freed slot without waiting out the tick.
-    await rm(waitsFile(), { force: true }).catch(() => {
-      // The snapshot also expires after one tick.
-    });
-    await appendLog(job).catch(() => {
-      // The record holds the result. A line missing here only makes later estimates worse.
-    });
-  });
+export async function endJob(job: Job, exitDeadline = Infinity): Promise<void> {
+  await withLock(
+    async () => {
+      await writeJob(job);
+      await clearKey(job.key, job.id).catch(() => {
+        // liveJobs drops stale keys. The final record is already saved.
+      });
+      // Let the next waiter see the freed slot without waiting out the tick.
+      await rm(waitsFile(), { force: true }).catch(() => {
+        // The snapshot also expires after one tick.
+      });
+      await appendLog(job).catch(() => {
+        // The record holds the result. A line missing here only makes later estimates worse.
+      });
+    },
+    storeDir(),
+    undefined,
+    exitDeadline,
+  );
 }
 
 /**

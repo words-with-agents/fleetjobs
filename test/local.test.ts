@@ -860,16 +860,32 @@ describe("a job killed for memory", () => {
 describe("the night queue", () => {
   const night = (): string => join(dir, "night");
 
-  it("lists and runs the others when one entry is damaged", async () => {
-    await mkdir(join(night(), "0101-000000-1"), { recursive: true });
-    await writeFile(join(night(), "0101-000000-1", "entry.json"), "");
-    const id = await addNight(night(), job(), {});
-    expect(await listNight(night())).toEqual([
-      "0101-000000-1  damaged",
-      expect.stringContaining(id),
-    ]);
-    expect(await runNight(night(), { env: {}, cli: ["true"] })).toBe(1);
-  });
+  it.each(["truncated", "invalid argv"])(
+    "lists and runs the others when one entry is damaged (%s)",
+    async (damage) => {
+      await mkdir(join(night(), "0101-000000-1"), { recursive: true });
+      await writeFile(
+        join(night(), "0101-000000-1", "entry.json"),
+        damage === "truncated"
+          ? ""
+          : JSON.stringify({
+              id: "0101-000000-1",
+              state: "queued",
+              cwd: dir,
+              argv: null,
+              env: {},
+              lane: "heavy",
+              at: "today",
+            }),
+      );
+      const id = await addNight(night(), job(), {});
+      expect(await listNight(night())).toEqual([
+        "0101-000000-1  damaged",
+        expect.stringContaining(id),
+      ]);
+      expect(await runNight(night(), { env: {}, cli: ["true"] })).toBe(1);
+    },
+  );
   const base = (env: NodeJS.ProcessEnv = {}) => ({
     env: { HOME: dir, ...env },
     // A stand-in for the fj CLI: prints what a night run sees.
