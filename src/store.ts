@@ -683,17 +683,17 @@ export async function abandonIfIdle(
   job: Job,
   idle: number,
   env: NodeJS.ProcessEnv,
-): Promise<boolean> {
+): Promise<boolean | "watched"> {
   const submittedExpired = idle >= JOB_KEEP_SECONDS;
   const originalExpired = abandoned(job, idle, env);
   if (!submittedExpired && (!originalExpired || existsSync(submittedFile(job.id)))) return false;
 
   // A concurrent submit either marks this job before we decide or finds the key free.
-  return withLock(async () => {
+  return withLock<boolean | "watched">(async () => {
     const promoted =
       job.blocking === true && (await readIfPresent(submittedFile(job.id))) !== undefined;
     if (!(promoted ? submittedExpired : originalExpired)) return false;
-    if (await watched(job.id)) return false;
+    if (await watched(job.id)) return "watched";
     await clearKey(job.key, job.id);
     return true;
   });

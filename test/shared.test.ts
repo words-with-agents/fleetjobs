@@ -488,7 +488,7 @@ describe("queued jobs", () => {
       return { expired, stop: await addWaiter(queued.id) };
     });
     try {
-      expect(await expired).toBe(false);
+      expect(await expired).toBe("watched");
     } finally {
       await stop();
     }
@@ -499,7 +499,7 @@ describe("queued jobs", () => {
     await ensureStore();
     await mkdir(jobDir(queued.id));
     await setKey(queued.key, queued.id);
-    let expired: Promise<boolean>;
+    let expired: ReturnType<typeof abandonIfIdle>;
     await withLock(async () => {
       expired = abandonIfIdle(queued, 600, {});
       await markSubmitted(queued.id);
