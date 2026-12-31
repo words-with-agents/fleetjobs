@@ -670,7 +670,7 @@ export async function watched(id: string): Promise<boolean> {
  * minutes. One from `fj submit` needs no client, so it stays until it runs. The day only ends a job
  * no slot will ever take, as when the config closes them all.
  */
-export function abandoned(job: Job, idle: number, env: NodeJS.ProcessEnv): boolean {
+function abandoned(job: Job, idle: number, env: NodeJS.ProcessEnv): boolean {
   return idle >= (job.blocking === true ? Number(env.FLEETJOBS_ABANDON ?? 600) : JOB_KEEP_SECONDS);
 }
 

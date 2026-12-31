@@ -20,7 +20,6 @@ import { isServer, readLocalConfig, runLocal, type Machine } from "../src/local.
 import { readRemoteConfig } from "../src/remote.ts";
 import type { Job } from "../src/schema.ts";
 import {
-  abandoned,
   abandonIfIdle,
   addWaiter,
   checkSlot,
@@ -512,13 +511,14 @@ describe("queued jobs", () => {
     expect(await abandonIfIdle(queued, day, env)).toBe(true);
   });
 
-  it("gives up a blocking job after 10 minutes and a submitted one after a day", () => {
+  it("gives up a blocking job after 10 minutes and a submitted one after a day", async () => {
+    await ensureStore();
     const blocking = job({ blocking: true });
-    expect(abandoned(blocking, 599, {})).toBe(false);
-    expect(abandoned(blocking, 600, {})).toBe(true);
+    expect(await abandonIfIdle(blocking, 599, {})).toBe(false);
+    expect(await abandonIfIdle(blocking, 600, {})).toBe(true);
     const day = 24 * 3600;
-    expect(abandoned(job(), day - 1, { FLEETJOBS_ABANDON: "1" })).toBe(false);
-    expect(abandoned(job(), day, {})).toBe(true);
+    expect(await abandonIfIdle(job(), day - 1, { FLEETJOBS_ABANDON: "1" })).toBe(false);
+    expect(await abandonIfIdle(job(), day, {})).toBe(true);
   });
 
   it.skipIf(process.getuid?.() === 0)(
