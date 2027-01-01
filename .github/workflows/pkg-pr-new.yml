@@ -5,8 +5,7 @@ on:
   push:
     branches:
       - main
-      # Release PRs created with GITHUB_TOKEN may not trigger pull_request workflows.
-      - "release/v*"
+      # Release commits publish through pull_request to avoid duplicate immutable previews.
   # Publishes a preview of any branch.
   workflow_dispatch:
 
@@ -24,14 +23,7 @@ env:
 jobs:
   publish:
     # Do not give fork pull requests a write-capable token while executing their package scripts.
-    # The push run already publishes a release branch's commit, and a second preview of one commit
-    # is refused with 409.
-    if: >-
-      github.event_name != 'pull_request'
-      || (
-        github.event.pull_request.head.repo.full_name == github.repository
-        && !startsWith(github.head_ref, 'release/v')
-      )
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
