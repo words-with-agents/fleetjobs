@@ -24,7 +24,14 @@ env:
 jobs:
   publish:
     # Do not give fork pull requests a write-capable token while executing their package scripts.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # The push run already publishes a release branch's commit, and a second preview of one commit
+    # is refused with 409.
+    if: >-
+      github.event_name != 'pull_request'
+      || (
+        github.event.pull_request.head.repo.full_name == github.repository
+        && !startsWith(github.head_ref, 'release/v')
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
