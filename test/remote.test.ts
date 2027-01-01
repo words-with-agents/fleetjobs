@@ -10,6 +10,7 @@ import {
   readlink,
   rm,
   symlink,
+  truncate,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -22,8 +23,9 @@ import { testJob } from "./job.ts";
 import { cancel, status, submit, wait } from "../src/index.ts";
 import { callerEnv, eligibility, hostStates, runRemote, type RemoteConfig } from "../src/remote.ts";
 import type { Host, Job, Mirror, Transport } from "../src/schema.ts";
+import { resultFilter } from "../src/report.ts";
 import { readJob } from "../src/store.ts";
-import { localTransport } from "../src/transport.ts";
+import { localTransport, sshTransport } from "../src/transport.ts";
 import { settle } from "./settle.ts";
 
 let dir: string;
@@ -36,6 +38,14 @@ const host = (name = "h1", fields: Partial<Host> = {}): Host => ({
   speed: 1,
   ...fields,
 });
+
+/** A slot or lock a dead job left, whose pid the kernel has since given to this process. */
+async function reused(name: string): Promise<void> {
+  const left = join(hosts(), "h1", "overflow", name);
+  await mkdir(left, { recursive: true });
+  await writeFile(join(left, "pid"), String(process.pid));
+  await writeFile(join(left, "start"), "1");
+}
 
 /** A host's home with overflow switched on. */
 async function enable(name = "h1"): Promise<void> {
@@ -66,6 +76,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   // A host's eviction runs detached and may still be writing its lock and log.
   await rm(dir, { recursive: true, force: true, maxRetries: 5 });
 });
@@ -119,6 +130,47 @@ async function runOn(
 
 describe("a run on a host", () => {
   beforeEach(() => mkdir(join(dir, "store", "hosts"), { recursive: true }));
+
+  it.each([
+    ["ssh is not installed", "none", ["true"]],
+    ["the command is too long for one argument", "", ["vitest", "x".repeat(200_000)]],
+  ])("reports a job that did not start when %s", async (_why, path, argv) => {
+    const mirror = mirrorOf(job());
+    if (path !== "") vi.stubEnv("PATH", join(dir, path));
+    const sink = { stdout: () => {}, stderr: () => {} };
+    const { signal } = new AbortController();
+    const h = { ...host(), address: "h1.invalid" };
+    expect(await sshTransport().run(h, mirror, argv, sink, signal)).toMatchObject({
+      started: false,
+    });
+  });
+
+  it("rejects the copy when rsync stops reading the list of ignored files", async () => {
+    await writeFile(join(repo(), ".gitignore"), "*.skip\n");
+    const ignored = Array.from({ length: 1000 }, (_, i) => `${i}-${"x".repeat(200)}.skip`);
+    await Promise.all(ignored.map((name) => writeFile(join(repo(), name), "")));
+    await mkdir(join(dir, "bin"));
+    await writeFile(join(dir, "bin", "rsync"), "#!/bin/sh\nexec 0<&-\nsleep 0.2\nexit 12\n", {
+      mode: 0o755,
+    });
+    vi.stubEnv("PATH", `${join(dir, "bin")}:${process.env.PATH}`);
+    const sync = localTransport(hosts()).sync(host(), mirrorOf(job()));
+    await expect(sync).rejects.toThrow("12");
+  });
+
+  it("keeps the job's exit when the time of the copy cannot be saved", async () => {
+    await mkdir(join(dir, "store", "hosts", "h1.sync"));
+    expect((await runOn(["sh", "-c", "exit 3"])).exit).toBe(3);
+  });
+
+  it("refuses to sync an ignored name that cannot be decoded", async () => {
+    await writeFile(join(repo(), ".gitignore"), "*.ignored\n");
+    await writeFile(
+      Buffer.concat([Buffer.from(repo() + "/"), Buffer.from([255]), Buffer.from(".ignored")]),
+      "",
+    );
+    await expect(localTransport(hosts()).sync(host(), mirrorOf(job()))).rejects.toThrow(/utf-8/i);
+  });
 
   it("sends a same-size edit made half a second after the previous sync", async () => {
     const file = join(repo(), "src", "a.txt");
@@ -502,6 +554,7 @@ exit 24
           "",
           "",
           "none",
+          "test-run",
           "--",
           "sh",
           "-c",
@@ -534,7 +587,8 @@ exit 24
     const left = join(tmps, "legacy");
     const live = join(tmps, `job-${process.pid}-abcdef`);
     const locked = join(tmps, "blocked");
-    for (const path of [left, live, locked]) {
+    const taken = join(tmps, `job-${process.pid}-1-abcdef`);
+    for (const path of [left, live, locked, taken]) {
       await mkdir(path);
       await writeFile(join(path, "a.txt"), "old\n");
       await utimes(path, 1, 1);
@@ -550,6 +604,44 @@ exit 24
     expect(dirname(tmp)).toBe(tmps);
     expect(existsSync(tmp)).toBe(false);
     expect(existsSync(left)).toBe(false);
+    expect(existsSync(taken)).toBe(false);
+  });
+
+  it("takes a slot and an install lock whose dead holder's pid names another process now", async () => {
+    await reused("fleetjobs-slot-1");
+    await reused("pruning");
+    const bin = join(hosts(), "h1", ".local", "bin");
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, "pnpm"), "#!/bin/sh\n", { mode: 0o755 });
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "");
+    const result = await runOn(["true"], { max: 10 });
+    expect(result.exit).toBe(0);
+  });
+
+  // Running jobs keep the version that started them, so two versions share a host after an update.
+  it("shares slots with jobs of an earlier version, which know a holder by its pid alone", async () => {
+    const slot = join(hosts(), "h1", "overflow", "fleetjobs-slot-1");
+    await mkdir(slot, { recursive: true });
+    await writeFile(join(slot, "pid"), String(process.pid));
+    expect(await localTransport(hosts()).probe(host())).toMatchObject({ free: 0 });
+    await rm(slot, { recursive: true });
+    const { stdout } = await runOn([
+      "sh",
+      "-c",
+      "kill -0 $(cat ~/overflow/fleetjobs-slot-1/pid) && echo alive",
+    ]);
+    expect(stdout).toBe("alive\n");
+  });
+
+  it("ends with the job when a process it left keeps the output open", async () => {
+    const started = Date.now();
+    const result = await runOn([
+      "sh",
+      "-c",
+      "(for i in $(seq 60); do echo tick >&2; sleep 0.25; done) & echo hi; exit 3",
+    ]);
+    expect(result).toMatchObject({ exit: 3, stdout: "hi\n" });
+    expect(Date.now() - started).toBeLessThan(12_000);
   });
 
   it("leaves git metadata and ignored output out of the mirror", async () => {
@@ -588,6 +680,176 @@ exit 24
     await localTransport(hosts()).sync(host(), mirrorOf(job()));
     const mirrored = join(hosts(), "h1", "overflow", `mirror${fixtures}`);
     expect(await readdir(mirrored)).toEqual(["key[1].pem"]);
+  });
+
+  it.each([
+    ["a log fixture", "src/sample.log"],
+    ["a source folder called coverage", "src/coverage/index.ts"],
+    ["an env template", ".env.example"],
+    ["a wrangler template with a suffix", ".dev.vars-local.example"],
+    ["a wrangler template", "app/.dev.vars.example"],
+    ["a fixture in a node_modules folder", "test/app/node_modules/dep/index.js"],
+  ])("sends %s that git tracks", async (_what, path) => {
+    await mkdir(dirname(join(repo(), path)), { recursive: true });
+    await writeFile(join(repo(), path), "tracked\n");
+    git("add", "-f", path);
+    expect((await runOn(["cat", path])).stdout).toBe("tracked\n");
+  });
+
+  it.each(["src/coverage", "node_modules"])(
+    "copies only tracked files inside %s",
+    async (folder) => {
+      const dir = join(folder, "nested");
+      await mkdir(join(repo(), dir), { recursive: true });
+      await writeFile(join(repo(), dir, "fixture.ts"), "tracked");
+      await writeFile(join(repo(), dir, "generated.json"), "{}");
+      git("add", "-f", join(dir, "fixture.ts"));
+      await localTransport(hosts()).sync(host(), mirrorOf(job()));
+      const mirror = join(hosts(), "h1", "overflow", `mirror${repo()}`);
+      expect(await readdir(join(mirror, dir))).toEqual(["fixture.ts"]);
+    },
+  );
+
+  it("leaves files inside submodules off the host", async () => {
+    const commit = execFileSync("git", ["-C", repo(), "rev-parse", "HEAD"], {
+      encoding: "utf8",
+    }).trim();
+    git("update-index", "--add", "--cacheinfo", `160000,${commit},src/vendor`);
+    await mkdir(join(repo(), "src/vendor"));
+    await writeFile(join(repo(), "src/vendor/file"), "nested");
+    await localTransport(hosts()).sync(host(), mirrorOf(job()));
+    const mirror = join(hosts(), "h1", "overflow", `mirror${repo()}`);
+    expect(existsSync(join(mirror, "src/vendor/file"))).toBe(false);
+  });
+
+  it.each([true, false])("removes deleted fixtures (staged: %s)", async (staged) => {
+    await mkdir(join(repo(), "node_modules"));
+    await writeFile(join(repo(), "node_modules/fixture"), "tracked");
+    git("add", "-f", "node_modules/fixture");
+    const sync = () => localTransport(hosts()).sync(host(), mirrorOf(job()));
+    await sync();
+    const dir = join(hosts(), "h1", "overflow", `mirror${repo()}`, "node_modules");
+    expect(await readdir(dir)).toEqual(["fixture"]);
+    await writeFile(join(dir, "installed"), "");
+    const hash = join(dirname(dir), ".fleetjobs-lockhash");
+    await writeFile(hash, "cached");
+    if (staged) git("rm", "-f", "node_modules/fixture");
+    else await rm(join(repo(), "node_modules/fixture"));
+    await sync();
+    expect(await readdir(dir)).toEqual(["installed"]);
+    expect(existsSync(hash)).toBe(false);
+    await writeFile(join(dir, "fixture"), "reinstalled");
+    await writeFile(hash, "cached");
+    await sync();
+    expect(await readFile(join(dir, "fixture"), "utf8")).toBe("reinstalled");
+    expect(existsSync(hash)).toBe(true);
+  });
+
+  it("keeps a replaced directory as a link during the large file copy", async () => {
+    const dir = join(repo(), "fixture");
+    await mkdir(dir);
+    await writeFile(join(dir, "big"), "");
+    git("add", "fixture/big");
+    await rm(dir, { recursive: true });
+    await writeFile(join(hosts(), "big"), "");
+    await truncate(join(hosts(), "big"), 51 * 1024 ** 2);
+    await symlink(hosts(), dir);
+    await localTransport(hosts()).sync(host(), mirrorOf(job()));
+    expect(await readlink(join(hosts(), "h1", "overflow", `mirror${dir}`))).toBe(hosts());
+  });
+
+  it("restores tracked fixtures after a clean install", async () => {
+    const bin = join(hosts(), "h1", ".local", "bin");
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, "pnpm"), "#!/bin/sh\nrm -rf node_modules && mkdir node_modules\n", {
+      mode: 0o755,
+    });
+    await writeFile(join(repo(), "package.json"), "{}");
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+    await mkdir(join(repo(), "node_modules"));
+    await writeFile(join(repo(), "node_modules/fixture"), "tracked");
+    git("add", "-f", "node_modules/fixture");
+    expect((await runOn(["cat", "node_modules/fixture"])).stdout).toBe("tracked");
+    const mirror = join(hosts(), "h1", "overflow", `mirror${repo()}`);
+    await rm(join(mirror, "node_modules"), { recursive: true });
+    await localTransport(hosts()).sync(host(), mirrorOf(job()));
+    expect(existsSync(join(mirror, ".fleetjobs-lockhash"))).toBe(false);
+  });
+
+  it("sends a large file only when git tracks it and it is no secret", async () => {
+    const secret = "a/b/c/d/e/.env.big";
+    await mkdir(join(repo(), dirname(secret)), { recursive: true });
+    for (const name of ["#tracked.bin", "other.bin", secret]) {
+      await writeFile(join(repo(), name), "");
+      await truncate(join(repo(), name), 51 * 1024 ** 2);
+    }
+    git("add", "#tracked.bin", secret);
+    await localTransport(hosts()).sync(host(), mirrorOf(job()));
+    const mirror = join(hosts(), "h1", "overflow", `mirror${repo()}`);
+    const sent = ["#tracked.bin", "other.bin", secret].map((path) =>
+      existsSync(join(mirror, path)),
+    );
+    expect(sent).toEqual([true, false, false]);
+    git("rm", "--cached", "-f", "#tracked.bin");
+    await localTransport(hosts()).sync(host(), mirrorOf(job()));
+    expect(existsSync(join(mirror, "#tracked.bin"))).toBe(false);
+  });
+
+  it("keeps what a host installed beside a fixture in node_modules", async () => {
+    await mkdir(join(repo(), "node_modules"));
+    await writeFile(join(repo(), "node_modules", "fixture.js"), "");
+    git("add", "-f", "node_modules/fixture.js");
+    const installed = join(hosts(), "h1", "overflow", `mirror${repo()}`, "node_modules", "dep");
+    await mkdir(installed, { recursive: true });
+    await writeFile(join(installed, "index.js"), "");
+    await localTransport(hosts()).sync(host(), mirrorOf(job()));
+    expect(await readdir(join(installed, ".."))).toEqual(["dep", "fixture.js"]);
+    expect(await readdir(installed)).toEqual(["index.js"]);
+  });
+
+  // Random trees of names the copy treats in a special way, copied, edited and copied again.
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])("mirrors what git tracks, seed %i", async (seed) => {
+    let state = seed;
+    const roll = (n: number): number => {
+      state = (state * 48271) % 2147483647;
+      return state % n;
+    };
+    const pick = <T>(list: readonly T[]): T => list[roll(list.length)]!;
+    const folders = ["src", "coverage", ".cache", "node_modules", "dist", "out", "a b", "[x]"];
+    const names = ["a.ts", "a.log", "#b.log", " c.log", ".env.example", "k.pem", ".DS_Store", "*"];
+    const sync = () =>
+      localTransport(hosts()).sync(host(), {
+        root: repo(),
+        cwd: repo(),
+        rootCommit: "",
+        lockHash: "",
+      });
+    const list = (args: string[]): string[] =>
+      execFileSync("git", ["-C", repo(), "ls-files", "-z", ...args], { encoding: "utf8" })
+        .split("\0")
+        .filter((path) => path !== "");
+    const mirror = join(hosts(), "h1", "overflow", `mirror${repo()}`);
+    for (let round = 0; round < 3; round++) {
+      for (let i = 0; i < 6; i++) {
+        const path = join(...Array.from({ length: roll(4) }, () => pick(folders)), pick(names));
+        await mkdir(dirname(join(repo(), path)), { recursive: true });
+        await writeFile(join(repo(), path), `${round} ${i}`);
+        if (roll(3) > 0) git("add", "-f", "--", `:(literal)${path}`);
+      }
+      const tracked = list([]);
+      if (round > 0) await rm(join(repo(), pick(tracked)), { force: true });
+      await sync();
+      const here = tracked.filter((path) => existsSync(join(repo(), path)));
+      const read = (root: string) =>
+        Promise.all(
+          here.map((path) => readFile(join(root, path), "utf8").catch(() => `${path} is missing`)),
+        );
+      expect(await read(mirror)).toEqual(await read(repo()));
+      const keys = list(["-o"]).filter((path) => path.endsWith(".pem"));
+      expect(keys.filter((path) => existsSync(join(mirror, path)))).toEqual([]);
+      const gone = tracked.filter((path) => !here.includes(path));
+      expect(gone.filter((path) => existsSync(join(mirror, path)))).toEqual([]);
+    }
   });
 
   it("removes a deleted .pem from a reused mirror", async () => {
@@ -667,6 +929,189 @@ exit 24
     expect(result.ran).toBe(0.1);
   });
 
+  it("recovers only this run when ssh disconnects after the job finishes", async () => {
+    const hook = join(dir, "disconnect.mjs");
+    await writeFile(
+      hook,
+      `if (process.argv[2] === "run") {
+        if (process.env.CUT_BEFORE) process.exit(255);
+        const write = process.stderr.write.bind(process.stderr);
+        process.stderr.write = (text) => String(text).startsWith("\\0") || write(text);
+        process.on("beforeExit", () => { process.exitCode = 255 });
+      }`,
+    );
+    vi.stubEnv("NODE_OPTIONS", `--import=${hook}`);
+    try {
+      const argv = ["sh", "-c", "echo once >> count; ln -s count .fleetjobs-result; echo done"];
+      const result = await runOn(argv);
+      expect(result.exit).toBe(0);
+      expect(result.rerun).toBeUndefined();
+      expect(result.stdout).toBe("done\n");
+      expect(await readFile(join(repo(), "count"), "utf8")).toBe("once\n");
+      const failed = await runOn(["sh", "-c", "exit 3"]);
+      expect(failed.exit).toBe(3);
+      expect(failed.rerun).toBeUndefined();
+      vi.stubEnv("CUT_BEFORE", "1");
+      expect(await runOn(argv)).toMatchObject({ exit: 255, rerun: "not started" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("does not recover partial output when the connection drops during the job", async () => {
+    const hook = join(dir, "interrupt.mjs");
+    await writeFile(
+      hook,
+      `if (process.argv[2] === "run") {
+        process.stdout.once("pipe", source => {
+          source.once("data", () => process.stdin.emit("end"));
+        });
+        process.on("beforeExit", () => { process.exitCode = 255 });
+      }`,
+    );
+    vi.stubEnv("NODE_OPTIONS", `--import=${hook}`);
+    try {
+      const result = await runOn(["sh", "-c", "echo partial > count; echo ready; exec sleep 5"]);
+      expect(existsSync(join(hosts(), "h1", "overflow", `mirror${repo()}`, "count"))).toBe(true);
+      expect(result).toMatchObject({ exit: 255, rerun: "not started" });
+      expect(existsSync(join(repo(), "count"))).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps the command exit when the host cannot save the result", async () => {
+    const result = await runOn(["sh", "-c", "mkdir .fleetjobs-result && exit 7"]);
+    expect(result.exit).toBe(7);
+    expect(result.rerun).toBeUndefined();
+  });
+
+  it.each([
+    ["cannot write its marker", "true", ".fleetjobs-marker"],
+    ["cannot save the list of changed files", "true", ".fleetjobs-changed"],
+    ["is killed during the job", "echo half; kill -9 $PPID; sleep 1", ".fleetjobs-other"],
+  ])("runs the job here when the host script %s", async (_, script, folder) => {
+    await mkdir(join(hosts(), "h1", "overflow", `mirror${repo()}`, folder), { recursive: true });
+    expect((await runOn(["sh", "-c", script])).rerun).toBe("not started");
+  });
+
+  it.each([
+    ["Node", "ssh", "sh: 1: node: not found"],
+    ["the job launcher", "nothing", ""],
+  ])("runs the job here when the host lacks %s", async (_, program, message) => {
+    const local = localTransport(hosts());
+    const bin = join(dir, "bin");
+    await mkdir(bin);
+    await writeFile(join(bin, program), `#!/bin/sh\necho '${message}' >&2\nexit 127\n`, {
+      mode: 0o755,
+    });
+    const run: Transport["run"] = (...args) => {
+      vi.stubEnv("PATH", bin);
+      return (program === "ssh" ? sshTransport() : local).run(...args);
+    };
+    try {
+      expect((await runOn(["true"], {}, { ...local, run })).rerun).toBe("not started");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([200, 204, 255])("returns %i when the job itself exits so", async (exit) => {
+    const result = await runOn(["sh", "-c", `exit ${exit}`]);
+    expect(result.exit).toBe(exit);
+    expect(result.rerun).toBeUndefined();
+  });
+
+  it("asks for a local run when the program is missing there", async () => {
+    const result = await runOn(["no-such-program"]);
+    expect(result.rerun).toBe("environment");
+    expect(result.stderr).toContain("did not find a program on h1");
+  });
+
+  it("asks for a local run when a package is missing there and not here", async () => {
+    const fail = async (name: string) => {
+      const message = `Cannot find package '${name}' imported from ${repo()}/src/a.js`;
+      await writeFile(join(repo(), "src", "fail.sh"), `echo "${message}" >&2; exit 1`);
+      return runOn(["sh", "src/fail.sh"]);
+    };
+    await mkdir(join(repo(), "node_modules", "@acme", "built"), { recursive: true });
+    await writeFile(join(repo(), ".gitignore"), "out/\nnode_modules\n");
+    const result = await fail("@acme/built/sub");
+    expect(result.rerun).toBe("environment");
+    expect(result.stderr).toContain("did not find the package @acme/built on h1");
+    expect((await fail("@acme/other")).rerun).toBeUndefined();
+  });
+
+  it("runs a job in a checkout with a file name that is not UTF-8", async () => {
+    execFileSync("bash", ["-c", `echo x > $'${repo()}/src/\\xff.txt'`]);
+    const result = await runOn(["true"]);
+    expect(result).toMatchObject({ exit: 0 });
+    expect(result.rerun).toBeUndefined();
+  });
+
+  it("reports a copy failure for a new output with a non-UTF-8 name", async () => {
+    const result = await runOn(["bash", "-c", `echo x > $'\\xff.txt'`]);
+    expect(result.exit).toBe(74);
+    expect(result.stderr).toContain("not UTF-8");
+  });
+
+  it("reports changes inside a directory with a non-UTF-8 name", async () => {
+    execFileSync("bash", ["-c", `cd "${repo()}" && mkdir $'\\xff' && echo a > $'\\xff/a'`]);
+    const result = await runOn(["bash", "-c", `echo changed > $'\\xff/a'`]);
+    expect(result.exit).toBe(74);
+  });
+
+  it("keeps a kill final when the host cannot save the output list", async () => {
+    const result = await runOn(["sh", "-c", "mkdir .fleetjobs-changed; kill -KILL $$"]);
+    expect(result.exit).toBe(137);
+    expect(result.rerun).toBeUndefined();
+  });
+
+  // A job the host killed for memory must not run again on this computer, which others share.
+  it.each([
+    ["crashed", "SEGV", 139],
+    ["was killed", "KILL", 137],
+  ])("returns the exit of a job that %s", async (_what, signal, exit) => {
+    const result = await runOn(["sh", "-c", `kill -${signal} $$`]);
+    expect(result.exit).toBe(exit);
+    expect(result.rerun).toBeUndefined();
+  });
+
+  it("reads the host's report wherever the connection splits it", () => {
+    const id = "0f8b";
+    const output = Buffer.from(`a\0b\0${id.slice(0, 2)}\0`);
+    const text = Buffer.concat([output, Buffer.from(`\0${id} 3\n`)]);
+    for (let first = 0; first <= text.length; first++)
+      for (let second = first; second <= text.length; second++) {
+        const seen: Uint8Array[] = [];
+        const filter = resultFilter(id, (chunk) => void seen.push(chunk));
+        for (const part of [
+          text.subarray(0, first),
+          text.subarray(first, second),
+          text.subarray(second),
+        ])
+          filter.push(part);
+        expect(filter.end()).toBe(3);
+        expect(Buffer.concat(seen)).toEqual(output);
+      }
+    const cut = resultFilter(id, () => {});
+    cut.push(text.subarray(0, -1));
+    expect(cut.end()).toBeUndefined();
+  });
+
+  it.each([
+    ["the last of two reports", "\0run 0\n", "\0run 3\n", 3],
+    ["no report with output behind it", "\0run 0\ndone\n", "", undefined],
+  ])("takes %s", (_what, output, report, exit) => {
+    for (const parts of [[output + report], (output + report).split("")]) {
+      let seen = "";
+      const filter = resultFilter("run", (chunk) => void (seen += Buffer.from(chunk).toString()));
+      for (const part of parts) filter.push(Buffer.from(part));
+      expect(filter.end()).toBe(exit);
+      expect(seen).toBe(output);
+    }
+  });
+
   it("returns a failing job's exit code", async () => {
     const result = await runOn(["sh", "-c", "echo broken >&2; exit 3"]);
     expect(result.exit).toBe(3);
@@ -687,6 +1132,7 @@ exit 24
         "",
         "",
         "none",
+        "test-run",
         "--",
         "sh",
         "-c",
@@ -793,7 +1239,9 @@ exit 24
     await mkdir(join(repo(), "out"));
     await writeFile(join(repo(), "out", "my check"), "exit 0\n");
     for (const shell of ["bash", "sh"]) {
-      const result = await runOn([shell, "out/my check"]);
+      const result = await runOn(["sh", "-c", `exec ${shell} "$SCRIPT"`], {
+        env: { SCRIPT: "out/my check" },
+      });
       expect(result.rerun).toBe("environment");
       expect(result.stderr).toContain("did not find out/my check on h1");
     }
@@ -967,6 +1415,7 @@ exit 24
         "hash",
         "pnpm install",
         "bwrap",
+        "test-run",
         "--",
         "true",
       ],
@@ -1011,6 +1460,19 @@ exit 24
     const calls = await readFile(join(home, "installs"), "utf8");
     expect(calls.match(/install --ignore-scripts/g)).toHaveLength(2);
     expect(calls.includes("rebuild --pending")).toBe(rebuild);
+  });
+
+  it("skips a workspace rebuild with no pending scripts and a non-UTF-8 directory", async () => {
+    const home = await wrappedInstall(
+      recordInstall +
+        `if [ "$SANDBOX" = checkout ]; then
+  touch pnpm-workspace.yaml
+  mkdir "$(printf '\\377')"
+  echo '{"pendingBuilds":[]}' > node_modules/.modules.yaml
+fi
+`,
+    );
+    expect(await readFile(join(home, "installs"), "utf8")).not.toContain("rebuild --pending");
   });
 
   it("rebuilds pending workspace scripts with separate lockfiles", async () => {
@@ -1061,6 +1523,23 @@ fi
     expect(result).toMatchObject({ exit: 130, attempt: { why: "cancelled" } });
     expect(result.rerun).toBeUndefined();
     expect(result.ran).toBeUndefined();
+  });
+
+  it("does not requeue a job when stopping it at the time limit closes ssh", async () => {
+    const result = await runOn(
+      ["sleep", "30"],
+      { max: 1 },
+      {
+        ...localTransport(hosts()),
+        sync: async () => {},
+        run: async (_host, _mirror, _argv, _out, signal) => {
+          await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
+          return { started: false, exit: 255 };
+        },
+      },
+    );
+    expect(result.exit).toBe(124);
+    expect(result.rerun).toBeUndefined();
   });
 
   it("stops the job at its time limit", async () => {
@@ -1258,6 +1737,66 @@ describe("which jobs may leave", () => {
     ).toBeUndefined();
   });
 
+  it("accepts inline code longer than a filename", () => {
+    expect(why(job({ argv: ["node", "-e", "x".repeat(300)] }))).toBeUndefined();
+  });
+
+  it("keeps npm test here when its script changes directory", async () => {
+    const scripts = { test: "cd packages/app && vitest run src/a.test.ts out/b.test.ts" };
+    await writeFile(join(repo(), "package.json"), JSON.stringify({ scripts }));
+    expect(why(job({ remote: "auto", argv: ["npm", "test"] }))).toBe(
+      "the command selects another package",
+    );
+  });
+
+  it("keeps a command that names a git-ignored file here", async () => {
+    await mkdir(join(repo(), "out"));
+    await mkdir(join(repo(), "dist"));
+    await writeFile(join(repo(), "out", "b.test.ts"), "");
+    await writeFile(join(repo(), "out", "two words.test.ts"), "");
+    await writeFile(join(repo(), "dist", "cli.js"), "");
+    await writeFile(join(repo(), ".gitignore"), "out/\ndist/\n");
+    expect(why(job({ argv: ["vitest", "run", "src/a.txt", "out/b.test.ts"] }))).toBe(
+      "it names out/b.test.ts, which git ignores",
+    );
+    expect(why(job({ argv: ["vitest", "run", "src/a.txt", "out/two words.test.ts"] }))).toBe(
+      "it names out/two words.test.ts, which git ignores",
+    );
+    expect(why(job({ argv: ["vitest", "run", "src/a.txt", "out"] }))).toBeUndefined();
+    const shell = ["sh", "-c", 'vitest run src/a.txt "out/two words.test.ts"'];
+    expect(why(job({ argv: shell }))).toBe("it names out/two words.test.ts, which git ignores");
+    const escaped = ["sh", "-c", "vitest run src/a.txt out/two\\ words.test.ts"];
+    expect(why(job({ argv: escaped }))).toBe("it names out/two words.test.ts, which git ignores");
+    await mkdir(join(repo(), "out", "dist"));
+    await writeFile(join(repo(), "out", "dist", "nested.js"), "");
+    expect(why(job({ argv: ["node", "out/dist/nested.js"] }))).toContain("out/dist/nested.js");
+    for (const argv of [
+      ["vitest", "--config=out/two words.test.ts"],
+      ["sh", "-c", 'vitest --config="out/two words.test.ts"'],
+    ])
+      expect(why(job({ argv }))).toBe("it names out/two words.test.ts, which git ignores");
+    const scripts = { test: "vitest run src/a.txt out/b.test.ts" };
+    await writeFile(join(repo(), "package.json"), JSON.stringify({ scripts }));
+    expect(why(job({ argv: ["npm", "test"] }))).toContain("out/b.test.ts");
+    await writeFile(join(repo(), "pnpm-lock.yaml"), "");
+    expect(why(job({ remote: "auto", argv: ["corepack", "pnpm", "test"] }))).toContain(
+      "out/b.test.ts",
+    );
+    await symlink("out", join(repo(), "fixtures"));
+    git("add", "fixtures");
+    expect(why(job({ argv: ["vitest", "run", "fixtures/b.test.ts"] }))).toContain("out/b.test.ts");
+    await symlink("../outside", join(repo(), "link"));
+    await writeFile(join(dir, "outside"), "");
+    expect(why(job({ argv: ["vitest", "run", "link"] }))).toContain("outside the checkout");
+    // The copy takes dist along.
+    expect(why(job({ argv: ["node", "dist/cli.js"] }))).toBeUndefined();
+  });
+
+  it("keeps secrets under non-UTF-8 directory names here", () => {
+    execFileSync("bash", ["-c", `mkdir $'\\xff' && touch $'\\xff/.env'`], { cwd: repo() });
+    expect(why(job())).toContain(".env holds secrets");
+  });
+
   it("keeps checkouts with secrets and commands that name /tmp here", async () => {
     expect(why(job({ argv: ["cat", "/tmp/x/y"] }))).toBe("it names files outside the checkout");
     await writeFile(join(repo(), "src", ".env.example"), "");
@@ -1280,6 +1819,7 @@ describe("which jobs may leave", () => {
       ANTHROPIC_AUTH_TOKEN: "session",
       CLAUDE_CODE_SESSION_ID: "session",
       FLEETJOBS_REMOTE: "1",
+      FLEETJOBS_JOB_ID: "parent",
       VITEHUB_HOST: "cloudflare",
       NPM_TOKEN: "s3cret",
       api_key: "s3cret",
@@ -1332,6 +1872,12 @@ describe("the hosts the scheduler sees", () => {
     expect(state?.busy).toBe("down: no route");
     const [later] = await hostStates(store(), config(), () => localTransport(hosts()), 1100);
     expect(later?.busy).toBe("down: no route");
+  });
+
+  it("uses a host's answer that cannot be saved", async () => {
+    await mkdir(join(store(), "hosts", "h1.json"), { recursive: true });
+    const [state] = await hostStates(store(), config(), () => localTransport(hosts()), 1000);
+    expect(state).toMatchObject({ name: "h1", slots: 1, running: 0 });
   });
 
   it("probes a real host script for free slots", async () => {
@@ -1714,6 +2260,22 @@ describe("mirror eviction on a host", () => {
     expect(left()).toBeLessThan(10_000);
     expect(existsSync(join(overflow(), "pruning"))).toBe(false);
   }, 30_000);
+
+  it("evicts an idle mirror containing a non-UTF-8 directory", async () => {
+    const idle = await mirrorAt("idle", 4 * 24 * HOUR);
+    execFileSync("bash", ["-c", `mkdir $'\\xff'`], { cwd: idle });
+    evict();
+    expect(existsSync(idle)).toBe(false);
+  });
+
+  it("evicts past a lock whose dead holder's pid names another process now", async () => {
+    // The job must not start an eviction of its own.
+    await writeFile(join(overflow(), ".fleetjobs-evicted"), "");
+    const idle = await mirrorAt("idle", 4 * 24 * HOUR);
+    await reused("evicting");
+    evict();
+    expect(existsSync(idle)).toBe(false);
+  });
 
   it("keeps the mirror a slot runs in", async () => {
     const running = await mirrorAt("running", 5 * 24 * HOUR);

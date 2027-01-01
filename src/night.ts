@@ -5,10 +5,11 @@ import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { mkdir, open, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { allHosts } from "whohosts/adapters";
 import type { Job } from "./schema.ts";
-import { readIfPresent, withLock } from "./store.ts";
+import { alive, readIfPresent, self, withLock, type Owner } from "./store.ts";
 
 interface NightEntry {
   id: string;
@@ -22,6 +23,8 @@ interface NightEntry {
   state: "queued" | "accepted" | "rejected" | "running" | "done" | "skipped";
   exit?: number;
   why?: string;
+  /** The night run a running entry belongs to. */
+  owner?: Owner;
 }
 
 const KEEP_SECONDS = 14 * 24 * 3600;
@@ -50,16 +53,48 @@ function isEntry(value: unknown): value is NightEntry {
     typeof value === "object" &&
     value !== null &&
     "id" in value &&
+    typeof value.id === "string" &&
     "state" in value &&
-    "argv" in value
+    typeof value.state === "string" &&
+    "cwd" in value &&
+    typeof value.cwd === "string" &&
+    "at" in value &&
+    typeof value.at === "string" &&
+    "lane" in value &&
+    (value.lane === "light" || value.lane === "heavy") &&
+    "env" in value &&
+    typeof value.env === "object" &&
+    value.env !== null &&
+    !Array.isArray(value.env) &&
+    Object.entries(value.env).every(
+      ([key, v]) => !key.includes("\0") && typeof v === "string" && !v.includes("\0"),
+    ) &&
+    "argv" in value &&
+    Array.isArray(value.argv) &&
+    value.argv.length > 0 &&
+    value.argv.every((arg: unknown) => typeof arg === "string" && !arg.includes("\0"))
   );
 }
 
 async function findEntry(dir: string, id: string): Promise<NightEntry | undefined> {
-  const text = await readIfPresent(entryFile(dir, id));
-  if (text === undefined) return;
+  let text = await readIfPresent(entryFile(dir, id));
+  let savedExit: string | undefined;
+  if (text === undefined) {
+    const files = await readdir(join(dir, id)).catch(() => []);
+    const saved = files.find((name) => /^done-\d+\.json$/.test(name));
+    if (!saved) return;
+    savedExit = saved.slice(5, -5);
+    text = await readIfPresent(join(dir, id, saved));
+    if (text === undefined) return;
+  }
   const value: unknown = JSON.parse(text);
-  if (!isEntry(value)) throw new Error(`Night job ${id} has a damaged entry.json.`);
+  if (!isEntry(value) || value.id !== id)
+    throw new Error(`Night job ${id} has a damaged entry.json.`);
+  if (savedExit !== undefined)
+    return { ...value, state: "done", owner: undefined, exit: Number(savedExit) };
+  // A night run that was killed left it unfinished, so the next one takes it.
+  if (value.state === "running" && value.owner && !alive(value.owner))
+    return { ...value, state: "queued", owner: undefined };
   return value;
 }
 
@@ -105,10 +140,18 @@ async function entryIds(dir: string): Promise<string[]> {
 
 /** One line per queued job: id, state, when, command. */
 export async function listNight(dir: string): Promise<string[]> {
-  const entries = await Promise.all((await entryIds(dir)).map((id) => findEntry(dir, id)));
-  return entries
-    .filter((e) => e !== undefined)
-    .map((e) => `${e.id}  ${e.state.padEnd(10)} ${what(e)}`);
+  const lines = await Promise.all(
+    (await entryIds(dir)).map(async (id) => {
+      try {
+        const e = await findEntry(dir, id);
+        return e && `${e.id}  ${e.state.padEnd(10)} ${what(e)}`;
+      } catch {
+        // One damaged entry must not hide the others.
+        return `${id}  damaged`;
+      }
+    }),
+  );
+  return lines.filter((line) => line !== undefined);
 }
 
 /** Accepting or rejecting a job that already ran, or runs now, changes nothing. */
@@ -162,7 +205,10 @@ async function lastLines(path: string, count: number): Promise<string[]> {
 /** The job's state line and the last 60 lines of its output. */
 export async function showNight(dir: string, id: string): Promise<string[]> {
   const entry = await readEntry(dir, id);
-  const lines = await lastLines(join(dir, id, "out"), 60);
+  const lines = await lastLines(join(dir, id, "out"), 60).catch(() => {
+    // The saved result still matters when output cannot be read.
+    return [];
+  });
   return [
     `${what(entry)} [${entry.state}${entry.exit === undefined ? "" : ` ${entry.exit}`}]`,
     ...lines,
@@ -176,49 +222,93 @@ export async function showNight(dir: string, id: string): Promise<string[]> {
  */
 export async function runNight(
   dir: string,
-  base: { env: NodeJS.ProcessEnv; cli?: string[] },
+  base: { env: NodeJS.ProcessEnv; cli?: string[]; warn?: (message: string) => void },
 ): Promise<number> {
   let ran = 0;
   for (const id of await entryIds(dir)) {
+    const warn = (error: unknown): void => base.warn?.(`night job ${id}: ${String(error)}`);
     // A decision or another runner can get here while the previous job runs.
     const entry = await withLock(async () => {
-      const current = await findEntry(dir, id);
-      if (!current) return; // another runner removed an expired entry
-      if (current.state !== "queued" && current.state !== "accepted") {
-        const path = join(dir, id);
-        if (Date.now() - (await stat(path)).mtimeMs > KEEP_SECONDS * 1000)
-          await rm(path, { recursive: true });
+      try {
+        const current = await findEntry(dir, id);
+        if (!current) return;
+        if (current.state !== "queued" && current.state !== "accepted") {
+          const path = join(dir, id);
+          if (Date.now() - (await stat(path)).mtimeMs > KEEP_SECONDS * 1000)
+            await rm(path, { recursive: true });
+          return;
+        }
+        await writeEntry(dir, { ...current, state: "running", owner: self() });
+        return current;
+      } catch (error) {
+        // Leave an unclaimed job for the next run and let the others start.
+        warn(error);
         return;
       }
-      await writeEntry(dir, { ...current, state: "running" });
-      return current;
     }, dirname(dir));
     if (!entry) continue;
     const stat_ = await stat(entry.cwd).catch(() => undefined);
     if (!stat_?.isDirectory()) {
-      await writeEntry(dir, { ...entry, state: "skipped", why: `${entry.cwd} is gone` });
+      await writeEntry(dir, { ...entry, state: "skipped", why: `${entry.cwd} is gone` }).catch(
+        warn,
+      );
       continue;
     }
-    const out = openSync(join(dir, entry.id, "out"), "w");
+    let out: number | undefined;
     const argv = entry.lane === "light" ? ["--light", ...entry.argv] : entry.argv;
     const [command, ...args] = [...(base.cli ?? [process.execPath, cli]), ...argv];
-    const exit = await new Promise<number>((resolve) => {
-      const child = spawn(command!, args, {
-        cwd: entry.cwd,
-        env: {
-          HOME: base.env.HOME,
-          USER: base.env.USER,
-          XDG_RUNTIME_DIR: base.env.XDG_RUNTIME_DIR,
-          ...entry.env,
-          FLEETJOBS_NIGHT_RUN: "1",
-        },
-        stdio: ["ignore", out, out],
+    let exit: number;
+    try {
+      // A surviving child may still have the previous attempt's output open.
+      const output = join(dir, entry.id, "out");
+      await rm(output, { force: true });
+      out = openSync(output, "wx");
+      exit = await new Promise<number>((resolve) => {
+        const child = spawn(command!, args, {
+          cwd: entry.cwd,
+          env: {
+            HOME: base.env.HOME,
+            USER: base.env.USER,
+            XDG_RUNTIME_DIR: base.env.XDG_RUNTIME_DIR,
+            ...entry.env,
+            FLEETJOBS_NIGHT_RUN: "1",
+          },
+          stdio: ["ignore", out, out],
+        });
+        child.on("error", () => resolve(127));
+        child.on("close", (code) => resolve(code ?? 143));
       });
-      child.on("error", () => resolve(127));
-      child.on("close", (code) => resolve(code ?? 143));
-    });
-    closeSync(out);
-    await writeEntry(dir, { ...entry, state: "done", exit });
+    } catch {
+      // Opening the output or spawning the command can fail before there is a child.
+      exit = 127;
+    } finally {
+      if (out !== undefined) {
+        try {
+          closeSync(out);
+        } catch {
+          // A delayed output error must not cause another run of the command.
+          base.warn?.(`night job ${id} could not close its output`);
+        }
+      }
+    }
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await writeEntry(dir, { ...entry, state: "done", exit });
+        break;
+      } catch {
+        // Retry only the record. A full disk may still allow renaming the running record.
+        if (attempt < 2) {
+          await sleep(50);
+          continue;
+        }
+        try {
+          await rename(entryFile(dir, id), join(dir, id, `done-${exit}.json`));
+        } catch (error) {
+          base.warn?.(`night job ${id} exited ${exit} but may run again: ${String(error)}`);
+        }
+        break;
+      }
+    }
     ran++;
   }
   return ran;

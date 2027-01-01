@@ -1,8 +1,9 @@
 // Jobs on other machines: which jobs may leave this one, what the scheduler knows of each host,
 // and one run on a host from copying the checkout to copying back what the job wrote.
+import { isUtf8 } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -10,7 +11,15 @@ import type { Host, Job, Mirror, QueueState, Sinks, Transport } from "./schema.t
 import { allHosts } from "whohosts/adapters";
 import { uniqueHosts } from "./policy.ts";
 import { readConfig, writeAtomic } from "./store.ts";
-import { localTransport, probeAnswer, sshTransport } from "./transport.ts";
+import {
+  excludedPaths,
+  ignoredArgs,
+  localTransport,
+  NOT_SECRET,
+  SECRET,
+  probeAnswer,
+  sshTransport,
+} from "./transport.ts";
 
 export interface RemoteConfig {
   hosts: Host[];
@@ -32,8 +41,10 @@ export async function readRemoteConfig(
     const [name, address, slots, speed] = ["name", "address", "slots", "speed"].map((key) =>
       field(h, key),
     );
-    if (typeof name !== "string" || typeof address !== "string")
-      throw new Error(`${file}: every host needs a "name" and an "address".`);
+    if (typeof name !== "string" || typeof address !== "string") {
+      warn?.(`${file}: a host without a "name" and an "address" is left out.`);
+      continue;
+    }
     hosts.push({
       name,
       address,
@@ -138,6 +149,7 @@ function shellCommands(script: string): string[][] {
   for (const token of script.match(/(?:[^\s'"\\;&|]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+|[;&|\n]+/g) ??
     []) {
     if (/^[;&|\n]/.test(token)) commands.push([]);
+    else if (!/['"]/.test(token)) commands.at(-1)!.push(token.replace(/\\(\s)/g, "$1"));
     else commands.at(-1)!.push(token.replace(/^(['"])(.*)\1$/, "$2"));
   }
   return commands;
@@ -146,7 +158,7 @@ function shellCommands(script: string): string[][] {
 function scriptNames(
   args: readonly string[],
   commands: string[][],
-  nested = false,
+  includeKnown = false,
 ): string[] | undefined {
   let i = 0;
   while (i < args.length) {
@@ -161,6 +173,7 @@ function scriptNames(
       }
     } else break;
   }
+  if (basename(args[i] ?? "") === "corepack") i++;
   const manager = basename(args[i++] ?? "");
   if (/^(?:ba|da|z|k)?sh$/.test(manager) && /^-\w*c$/.test(args[i] ?? "")) {
     for (const command of shellCommands(args[i + 1] ?? "")) commands.push(command);
@@ -194,23 +207,23 @@ function scriptNames(
         return [];
     }
   }
-  if (!name || (!nested && (LOCAL_WORDS.test(name) || REMOTE_WORDS.test(name)))) return [];
+  if (!name || (!includeKnown && (LOCAL_WORDS.test(name) || REMOTE_WORDS.test(name)))) return [];
   return manager === "npm" || manager === "pnpm" ? [name, "pre" + name, "post" + name] : [name];
 }
 
 // Follow script calls once each so cycles cannot stall the scheduler.
-function packageScripts(argv: readonly string[], cwd: string) {
+function packageScripts(argv: readonly string[], cwd: string, includeKnown = false) {
   const commands = [[...argv]];
   const names = new Set<string>();
   const commandsFound: string[][] = [];
   const result = { scripts: commandsFound, selectsPackage: false };
   for (const command of commands) {
-    const calls = scriptNames(command, commands);
+    const calls = scriptNames(command, commands, includeKnown);
     if (!calls) result.selectsPackage = true;
     for (const name of calls ?? []) names.add(name);
   }
-  if (!names.size) return result;
   for (const command of commands.slice(1)) result.scripts.push(command);
+  if (!names.size) return result;
   let scripts: unknown;
   try {
     scripts = Reflect.get(JSON.parse(read(join(cwd, "package.json")) || "{}"), "scripts");
@@ -258,23 +271,23 @@ function repoSlug(root: string): string | undefined {
 const glob = (pattern: string): RegExp =>
   new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", "[^/]*")}$`);
 
-const SECRET = /^(\.env(?:\.|$)|\.dev\.vars)/;
-const NOT_SECRET = /\.(example|sample|template)$|^\.env\.dist$/;
-
 /**
  * The first file within four levels of `root` that holds secrets. A .pem in `fixtures`, the ones
  * git tracks, is a test fixture the repository already shares.
  */
-function secretFile(root: string, fixtures: ReadonlySet<string>, depth = 0): string | undefined {
-  for (const entry of readdirSync(root, { withFileTypes: true })) {
-    if (entry.name === "node_modules" || entry.name === ".git") continue;
-    const path = join(root, entry.name);
+function secretFile(root: Buffer, fixtures: ReadonlySet<string>, depth = 0): string | undefined {
+  // A decoded name can point to a different directory or alias a tracked fixture.
+  for (const entry of readdirSync(root, { withFileTypes: true, encoding: "buffer" })) {
+    const name = entry.name.toString();
+    if (name === "node_modules" || name === ".git") continue;
+    const path = Buffer.concat([root, Buffer.from(sep), entry.name]);
     if (
       entry.isFile() &&
-      !NOT_SECRET.test(entry.name) &&
-      (SECRET.test(entry.name) || (entry.name.endsWith(".pem") && !fixtures.has(path)))
+      !NOT_SECRET.test(name) &&
+      (SECRET.test(name) ||
+        (name.endsWith(".pem") && (!isUtf8(path) || !fixtures.has(path.toString()))))
     )
-      return path;
+      return path.toString();
     if (entry.isDirectory() && depth < 3) {
       const found = secretFile(path, fixtures, depth + 1);
       if (found !== undefined) return found;
@@ -288,7 +301,7 @@ function secretFile(root: string, fixtures: ReadonlySet<string>, depth = 0): str
  * fleetjobs' own settings. They describe this machine and session, not the job, so a host keeps its own.
  */
 const SESSION_ENV = new RegExp(
-  `^(HOME|USER|LOGNAME|PATH|SHELL|PWD|OLDPWD|SHLVL|_|HOSTNAME|HOSTTYPE|OSTYPE|MACHTYPE|MAIL|MOTD_SHOWN|TMPDIR|TMP|TEMP|LANG|LANGUAGE|LC_.*|SSH_.*|XDG_.*|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_.*|SESSION_MANAGER|DESKTOP_SESSION|GNOME_.*|GDM.*|KDE_.*|GTK_.*|QT_.*|GPG_.*|GIO_.*|TERM|TERM_.*|COLORTERM|COLUMNS|LINES|VTE_.*|KONSOLE_.*|TMUX.*|STY|WINDOW|LS_COLORS|LESS.*|PAGER|GIT_PAGER|EDITOR|VISUAL|GIT_EDITOR|HIST.*|PS[1-4]|PROMPT_COMMAND|INVOCATION_ID|JOURNAL_STREAM|MANAGERPID.*|SYSTEMD_.*|MEMORY_PRESSURE_.*|NOTIFY_SOCKET|LISTEN_.*|DOCKER_HOST|npm_.*|INIT_CWD|PNPM_HOME|NVM_.*|VOLTA_.*|FNM_.*|AI_AGENT|MCP_.*|VSCODE_.*|FLEETJOBS_(?:CONFIG|DIR|MAX|LOCAL|REMOTE|SLICE|NO_SCOPE|OOM_WAIT|NIGHT_RUN|MAINTENANCE|ABANDON|HOST_[A-Z_]+))$|^(?:${allHosts.flatMap((host) => host.envPrefixes ?? []).join("|")})`,
+  `^(HOME|USER|LOGNAME|PATH|SHELL|PWD|OLDPWD|SHLVL|_|HOSTNAME|HOSTTYPE|OSTYPE|MACHTYPE|MAIL|MOTD_SHOWN|TMPDIR|TMP|TEMP|LANG|LANGUAGE|LC_.*|SSH_.*|XDG_.*|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_.*|SESSION_MANAGER|DESKTOP_SESSION|GNOME_.*|GDM.*|KDE_.*|GTK_.*|QT_.*|GPG_.*|GIO_.*|TERM|TERM_.*|COLORTERM|COLUMNS|LINES|VTE_.*|KONSOLE_.*|TMUX.*|STY|WINDOW|LS_COLORS|LESS.*|PAGER|GIT_PAGER|EDITOR|VISUAL|GIT_EDITOR|HIST.*|PS[1-4]|PROMPT_COMMAND|INVOCATION_ID|JOURNAL_STREAM|MANAGERPID.*|SYSTEMD_.*|MEMORY_PRESSURE_.*|NOTIFY_SOCKET|LISTEN_.*|DOCKER_HOST|npm_.*|INIT_CWD|PNPM_HOME|NVM_.*|VOLTA_.*|FNM_.*|AI_AGENT|MCP_.*|VSCODE_.*|FLEETJOBS_(?:JOB_ID|CONFIG|DIR|MAX|LOCAL|REMOTE|SLICE|NO_SCOPE|OOM_WAIT|NIGHT_RUN|MAINTENANCE|ABANDON|HOST_[A-Z_]+))$|^(?:${allHosts.flatMap((host) => host.envPrefixes ?? []).join("|")})`,
 );
 const SECRET_ENV = /TOKEN|SECRET|PASSWORD|PASSWD|KEY|AUTH|CREDENTIAL|COOKIE|SESSION/i;
 
@@ -346,6 +359,46 @@ function lockHash(root: string): string {
 }
 
 /**
+ * A file the command names that the copy leaves out because git ignores it. A test runner does not
+ * complain about a missing one: it passes with the tests it did find.
+ */
+function withheldFile(root: string, cwd: string, args: string[]): string | null | undefined {
+  const files = args
+    // An argv entry can be a single path with spaces or a shell command.
+    .flatMap((arg) => (/\s/.test(arg) ? [arg, ...arg.split(/\s+/)] : [arg]))
+    .flatMap((word) => {
+      const value = /^--?[^=\s]+=(.+)$/s.exec(word)?.[1];
+      return value ? [word, value.replace(/^(['"])(.*)\1$/, "$2")] : [word];
+    })
+    .map((word) => relative(root, resolve(cwd, word)))
+    .flatMap((path) => {
+      if (path === ".." || path.startsWith("../") || /(^|\/)node_modules\//.test(path)) return [];
+      try {
+        const file = join(root, path);
+        if (!statSync(file, { throwIfNoEntry: false })?.isFile()) return [];
+        const target = relative(root, realpathSync.native(file));
+        return target === path ? [path] : [path, target];
+      } catch {
+        // An argument such as inline code can exceed the filesystem's name limit.
+        return [];
+      }
+    });
+  if (files.some((path) => path === ".." || path.startsWith("../"))) return "..";
+  if (files.length === 0) return undefined;
+  // Git can exclude a whole parent before rsync reaches a nested dist directory.
+  const ignored = git(root, ignoredArgs);
+  // A large exclusion list can exceed spawnSync's output limit.
+  if (ignored === undefined) return null;
+  const excluded = new Set(excludedPaths(ignored));
+  return files.find((path) => {
+    if (excluded.has(path)) return true;
+    for (let dir = dirname(path); dir !== "."; dir = dirname(dir))
+      if (excluded.has(dir + "/")) return true;
+    return false;
+  });
+}
+
+/**
  * The mirror a job would run in, or why it stays here. `remote: "any"` (FLEETJOBS_REMOTE=1) lets any
  * command go; `auto` only builds, tests, typechecks and lint in a checkout with a lockfile.
  */
@@ -355,8 +408,9 @@ export function eligibility(
 ): Mirror | { local: string } {
   if (job.remote === "never") return { local: "FLEETJOBS_LOCAL=1 keeps it here" };
   if (config.hosts.length === 0) return { local: "the config lists no hosts" };
-  const { scripts, selectsPackage } = packageScripts(job.argv, job.cwd);
-  if (selectsPackage && job.remote === "auto")
+  const { scripts } = packageScripts(job.argv, job.cwd);
+  const expanded = packageScripts(job.argv, job.cwd, true);
+  if (expanded.selectsPackage && job.remote === "auto")
     return { local: "the command selects another package" };
   if (job.remote === "auto" && !offloadable(job.argv, scripts))
     return { local: "only builds, tests, typechecks and lint run elsewhere" };
@@ -388,6 +442,11 @@ export function eligibility(
   const args = [...job.argv, ...scripts.flat()];
   if (args.some((arg) => (arg.includes(home) && !arg.includes(root)) || arg.includes("/tmp/")))
     return { local: "it names files outside the checkout" };
+  // A name like npm test determines placement but its script can still name ignored inputs.
+  const absent = withheldFile(root, cwd, [...job.argv, ...expanded.scripts.flat()]);
+  if (absent === "..") return { local: "it names files outside the checkout" };
+  if (absent === null) return { local: "git could not list ignored files" };
+  if (absent !== undefined) return { local: `it names ${absent}, which git ignores` };
   // A database or server the caller started listens on this machine only.
   const service = [...args, ...Object.values(job.env ?? {})]
     .map((word) => LOOPBACK.exec(word))
@@ -398,7 +457,7 @@ export function eligibility(
   if (job.secretEnv !== undefined)
     return { local: `it sets variables that look like secrets: ${job.secretEnv.join(", ")}` };
   const pems = git(root, ["ls-files", "-z", "--", "*.pem"])?.split("\0") ?? [];
-  const secret = secretFile(root, new Set(pems.map((path) => join(root, path))));
+  const secret = secretFile(Buffer.from(root), new Set(pems.map((path) => join(root, path))));
   if (secret !== undefined) return { local: `${secret} holds secrets` };
   if (read(join(root, ".npmrc")).includes("_auth")) return { local: ".npmrc holds a token" };
   const install = existsSync(join(root, "pnpm-lock.yaml"))
@@ -489,7 +548,9 @@ async function probeHost(
       (p) => ({ ...p, until: now + PROBE_SECONDS }),
       (error: Error) => ({ until: now + DOWN_SECONDS, free: 0, busy: `down: ${error.message}` }),
     );
-    await writeAtomic(file, JSON.stringify(answer));
+    await writeAtomic(file, JSON.stringify(answer)).catch(() => {
+      // The answer still counts for this look; the next one probes again.
+    });
     return answer;
   } finally {
     await rm(lock, { force: true });
@@ -585,14 +646,18 @@ function rerunFor(started: boolean, exit: number): RemoteResult["rerun"] {
   return exit === ENVIRONMENT_EXIT ? "environment" : undefined;
 }
 
+/** How Node and a compiler name a package they did not find, and Node the file that imports it. */
+const MISSING_PACKAGE =
+  /Cannot find (?:package|module) '((?:@[\w.-]+\/)?[\w-][\w.-]*)[^'\n]*'(?: imported from ([^\r\n]+))?/g;
+
 /** How Node, a shell or a command line tool, and Playwright name a path they did not find. */
 const MISSING_PATH =
   /ENOENT: no such file or directory, \w+ '([^'\n]+)'|: (?:cannot open )?([^\r\n:]+): No such file|Executable doesn't exist at ([^\r\n]+)/g;
 const TAIL_LENGTH = 100_000;
 
 /**
- * A path the failed job could not find on the host although this checkout has it. The mirror gets
- * every file of the checkout except the withheld ones, so the job missed a withheld file. A job
+ * A path or package the failed job could not find on the host although this checkout has it. The
+ * mirror gets every file except the withheld ones, so the job missed a withheld file. A job
  * that writes a new file names a path neither side has: then it missed the file's git-ignored
  * folder, which only this checkout has.
  */
@@ -606,6 +671,22 @@ function withheld(mirror: Mirror, tail: string): string | undefined {
     if (existsSync(folder) && git(mirror.root, ["check-ignore", "-q", folder]) !== undefined)
       return dirname(path);
   }
+  // An install on the host does not make a package this checkout built or links from another one.
+  for (const [, name, importer] of tail.matchAll(MISSING_PACKAGE)) {
+    const from = importer === undefined ? mirror.cwd : dirname(importer);
+    for (let dir = from; !relative(mirror.root, dir).startsWith(".."); dir = dirname(dir))
+      if (existsSync(join(dir, "node_modules", name!))) return `the package ${name}`;
+  }
+  return undefined;
+}
+
+/** What made a job fail on the host that says nothing about the code. */
+function hostLacked(h: Host, mirror: Mirror, exit: number, tail: string): string | undefined {
+  const missing = withheld(mirror, tail);
+  if (missing !== undefined)
+    return `the job did not find ${missing} on ${h.name}: this checkout has it, but git-ignored files and caches are not copied to a host`;
+  // How env and every shell say that a program is missing.
+  if (exit === 127) return `the job did not find a program on ${h.name} (exit 127)`;
   return undefined;
 }
 
@@ -648,7 +729,9 @@ export function runRemote(run: {
       );
       return { exit: 208, attempt: attempt(208, "copy failed"), rerun: "not started" };
     }
-    await writeAtomic(syncFile(store, h.name), String((Date.now() - started) / 1000));
+    await writeAtomic(syncFile(store, h.name), String((Date.now() - started) / 1000)).catch(() => {
+      // The last copy's time only improves the next estimate.
+    });
     if (stopped) return cancelled();
     const ranAt = Date.now();
     void onRun?.(ranAt / 1000);
@@ -668,32 +751,42 @@ export function runRemote(run: {
         if (tail.length > 2 * TAIL_LENGTH) tail = tail.slice(-TAIL_LENGTH);
         return sink(chunk);
       };
-    const sinks = { stdout: keep(out.stdout), stderr: keep(out.stderr) };
+    // A result lookup has its own timeout after ssh closes.
+    let closedAt: number | undefined;
+    const sinks = {
+      stdout: keep(out.stdout),
+      stderr: keep(out.stderr),
+      onClose() {
+        closedAt = Date.now();
+        clearTimeout(limit);
+      },
+    };
     const result = await transport.run(h, mirror, job.argv, sinks, controller.signal, job.env);
     clearTimeout(limit);
-    const ran = (Date.now() - ranAt) / 1000;
+    const ran = ((closedAt ?? Date.now()) - ranAt) / 1000;
     await onRun?.(undefined);
     if (stopped) return { ...cancelled(), ran };
+    if (timedOut) {
+      say(
+        `stopped after ${job.max}s because FLEETJOBS_MAX is ${job.max}s. If it needs longer, rerun with a higher FLEETJOBS_MAX; if it hung, find out why.`,
+      );
+      return { exit: TIMEOUT_EXIT, attempt: attempt(TIMEOUT_EXIT, "timeout"), ran };
+    }
     const rerun = rerunFor(result.started, result.exit);
     if (rerun !== undefined)
       return { exit: result.exit, attempt: attempt(result.exit, rerun), rerun, ran };
-    const missing = result.exit === 0 || timedOut ? undefined : withheld(mirror, tail);
-    if (missing !== undefined) {
-      say(
-        `the job did not find ${missing} on ${h.name}: this checkout has it, but git-ignored files and caches are not copied to a host; running it locally instead`,
-      );
+    const lacked =
+      result.exit === 0 || result.exit === 137
+        ? undefined
+        : hostLacked(h, mirror, result.exit, tail);
+    if (lacked !== undefined) {
+      say(`${lacked}; running it locally instead`);
       return {
         exit: result.exit,
         attempt: attempt(result.exit, "environment"),
         rerun: "environment",
         ran,
       };
-    }
-    if (timedOut) {
-      say(
-        `stopped after ${job.max}s because FLEETJOBS_MAX is ${job.max}s. If it needs longer, rerun with a higher FLEETJOBS_MAX; if it hung, find out why.`,
-      );
-      return { exit: TIMEOUT_EXIT, attempt: attempt(TIMEOUT_EXIT, "timeout"), ran };
     }
     const copyBack = (retry: boolean): ReturnType<Transport["fetch"]> =>
       transport

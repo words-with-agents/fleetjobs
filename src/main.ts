@@ -36,14 +36,18 @@ A job outlives the fleetjobs that started it: Ctrl-C cancels it, a killed fleetj
 running, and fj wait <id> picks it up again. Stdin is not passed to the job. A non-empty file
 redirected to stdin gets a warning; pipes are not checked.
 
-A queued job that nobody waits for leaves the queue with exit 75: after 10 minutes for fj <cmd>,
-after 60 for fj submit. Start fj wait <id> soon after fj submit and keep it running; a job that
-already runs is never dropped. FLEETJOBS_ABANDON sets the 10 minutes, in seconds.
+A job from fj submit stays in the queue until it runs, with or without fj wait <id>. One that no
+slot takes in a day leaves with exit 75. A queued fj <cmd> whose caller was killed leaves with exit
+75 after 10 minutes, or the seconds in FLEETJOBS_ABANDON. A job that already runs is never dropped.
 
 A job killed for memory on this machine is retried once if memory frees up in time. If it does
 not, or the retry is killed too, the job is queued for the night (fj night). A dev server or
 watcher is neither retried nor queued. Start a job that must not run later with
 FLEETJOBS_NIGHT_RUN=1: a memory kill then ends it with exit 137, with no retry and no night run.
+
+A build, test, typecheck or lint may run on another machine, in a copy of the checkout without
+node_modules, .git, .env files and what git ignores. Start a job that needs those files with
+FLEETJOBS_LOCAL=1 to keep it here.
 
 Options:
   --light          use the light lane
@@ -185,9 +189,11 @@ export async function main(argv: readonly string[]): Promise<number> {
       }
       case "wait":
         return await follow(onlyId(positionals, "wait"), output);
-      case "cancel":
-        await cancelJob(onlyId(positionals, "cancel"));
+      case "cancel": {
+        const said = await cancelJob(onlyId(positionals, "cancel"));
+        if (said !== undefined) process.stderr.write(`fleetjobs: ${said}\n`);
         return 0;
+      }
       case "status":
         if (positionals.length > 0) throw usageError("fleetjobs status takes no arguments.");
         return showStatus(out, await listJobs());
@@ -231,7 +237,9 @@ async function night(out: Out, [sub = "list", ...ids]: string[]): Promise<number
         out.write(`${(await showNight(dir, needId())).join("\n")}\n`);
         break;
       case "run":
-        out.info(`fleetjobs night: ran ${await runNight(dir, { env: process.env })} job(s).`);
+        out.info(
+          `fleetjobs night: ran ${await runNight(dir, { env: process.env, warn: (message) => out.warn(message) })} job(s).`,
+        );
         break;
       default:
         throw usageError(

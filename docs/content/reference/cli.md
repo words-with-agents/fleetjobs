@@ -49,7 +49,7 @@ fj submit --light sleep 2
 4af365f5cd
 ```
 
-Start `fj wait <id>` soon after. A queued job that nobody waits for leaves the queue with exit `75` after 60 minutes; a plain `fj <cmd>` whose shell gave up gets 10. A job that already runs is never dropped. [`FLEETJOBS_ABANDON`](/reference/environment) sets both.
+The job stays in the queue until it runs, with or without `fj wait <id>`; one that no slot takes in a day leaves with exit `75`. A plain `fj <cmd>` whose shell gave up leaves after 10 minutes ([`FLEETJOBS_ABANDON`](/reference/environment)). A job that already runs is never dropped.
 
 ## `fj wait`
 
@@ -62,11 +62,11 @@ fj wait <id>
 | Error | Exit | Message |
 | --- | --- | --- |
 | Unknown ID | `1` | `No job <id>; fj status lists the jobs.` |
-| Dead supervisor | `1` | `Job <id> lost its supervisor (pid <pid>) before it ended, so it has no exit code.` |
+| Dead supervisor, once the command it left behind ended | `1` | `Job <id> lost its supervisor (pid <pid>) before it saved a result, so it has no exit code.` |
 
 ## `fj cancel`
 
-Sends `INT` to the supervisor and returns once done; ended jobs exit `0`. A local job gets `TERM` in every process of its systemd scope, also those that left its process group (`timeout`, `setsid`, a browser), then `KILL` 30 s later. `fj cancel` returns when none is left, or 60 s after `TERM`.
+Sends `INT` to the supervisor and returns once done; ended jobs exit `0`. A local job gets `TERM` in every process of its systemd scope, also those that left its process group (`timeout`, `setsid`, a browser), then `KILL` 30 s later. `fj cancel` returns when none is left, or 60 s after `TERM`. If the supervisor was killed, `fj cancel` stops the command it left behind and says so.
 
 ```sh
 fj cancel <id>
@@ -155,11 +155,12 @@ Wait per day in seconds, logged / simulated:
 | `2` | Bad usage, unknown flag, or any `fj night` error | Follow the `fix:` line |
 | `64` | Refused `store prune` command without `FLEETJOBS_MAINTENANCE` | Skip pruning, or set `FLEETJOBS_MAINTENANCE` |
 | `74` | Command exited `0` on a host, but copy-back or SHA-256 check failed twice | Check stderr and rerun |
-| `75` | Queued job abandoned after `FLEETJOBS_ABANDON` without a waiter | Run it again |
+| `75` | Nobody waited for the queued job for `FLEETJOBS_ABANDON`, or a day after `fj submit` | Run it again |
 | `124` | Exceeded `FLEETJOBS_MAX` | Fix a hang, or raise `FLEETJOBS_MAX` when stderr says `This machine showed pressure lately` |
 | `126` | Command exists locally but failed to spawn | Check permissions and interpreter |
 | `127` | Command not found | Check command name and `PATH` |
 | `130` | Job cancelled, or its supervisor got `TERM` because the session that started it ended (stderr says `was stopped from outside`) | Run it again if stopped from outside |
 | `137` | Killed by `KILL`: OOM, external `KILL`, or ignored `TERM` 30 s after local timeout | Read stderr; check [night queue](/guide/night) only if `Queued for tonight` printed |
 | `141` | The reader of `fj`'s output closed the pipe early, as `head` does | Nothing: a job that was running keeps running |
-| `143` | Killed by another signal, or `fj` client got `TERM` while job kept running | Reattach with `fj wait <id>` if client stopped |
+| `128` + n | Command killed by signal n, such as `139` for a crash (`SEGV`) | Read stderr |
+| `143` | Killed by `TERM`, or `fj` client got `TERM` while job kept running | Reattach with `fj wait <id>` if client stopped |

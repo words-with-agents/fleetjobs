@@ -20,16 +20,19 @@ import { isServer, readLocalConfig, runLocal, type Machine } from "../src/local.
 import { readRemoteConfig } from "../src/remote.ts";
 import type { Job } from "../src/schema.ts";
 import {
-  abandoned,
+  abandonIfIdle,
   addWaiter,
   checkSlot,
+  endJob,
   ensureStore,
   jobDir,
   loggedSince,
+  markSubmitted,
   pruneJobs,
   readIfPresent,
   readJob,
   self,
+  setKey,
   watched,
   withLock,
   writeJob,
@@ -159,6 +162,14 @@ it("keeps live and recent folders when supervisors prune together", async () => 
 });
 
 describe("the log", () => {
+  it("keeps the first result after an unfinished append", async () => {
+    await ensureStore();
+    await mkdir(jobDir("next"));
+    await writeFile(join(dir, "store/log/jobs.jsonl"), "{");
+    await endJob(job({ id: "next", endedAt: Date.now() / 1000 }));
+    expect((await status()).map((j) => j.id)).toEqual(["next"]);
+  });
+
   it("skips a torn line", async () => {
     await ensureStore();
     const good = JSON.stringify(job({ id: "a", endedAt: 50 }));
@@ -168,6 +179,19 @@ describe("the log", () => {
       `${good}\n${torn}\n${JSON.stringify(job({ id: "c", endedAt: 60 }))}\n`,
     );
     expect((await loggedSince(0)).map((j) => j.id)).toEqual(["a", "c"]);
+  });
+});
+
+describe("a job record cut short by a power loss", () => {
+  it("hides no other job and leaves with the old ones", async () => {
+    await ensureStore();
+    await mkdir(jobDir("cut"), { recursive: true });
+    await writeFile(join(jobDir("cut"), "job.json"), "");
+    await setKey("cut", "cut");
+    expect(await status()).toEqual([]);
+    await utimes(jobDir("cut"), 1, 1);
+    await pruneJobs(Date.now() / 1000);
+    expect(await readdir(join(dir, "store/jobs"))).toEqual([]);
   });
 });
 
@@ -336,6 +360,15 @@ describe("queued jobs", () => {
     expect(await wait(id)).toBe(0);
   }, 10_000);
 
+  it("keeps a waiting job when a host in the config has no name yet", async () => {
+    const id = await submit(["sh", "-c", "exit 3"], { cwd: dir });
+    const file = join(home(), ".config/fleetjobs/config.json");
+    await writeFile(file, JSON.stringify({ local: { heavy: 0 }, hosts: [{ address: "x" }] }));
+    await sleep(1500);
+    await config({});
+    expect(await wait(id)).toBe(3);
+  }, 10_000);
+
   it("names the job in the line it prints while it waits", async () => {
     const id = await submit(["sh", "-c", "exit 0"], { cwd: dir });
     await sleep(1500);
@@ -402,12 +435,90 @@ describe("queued jobs", () => {
     expect(await following).toBe(0);
   }, 15_000);
 
-  it("gives a submitted job six times as long as a blocking one", () => {
+  it("keeps the submission store while the caller changes stores", async () => {
+    await config({ heavy: 1 });
+    const pending = submit(["true"], { cwd: dir });
+    process.env.FLEETJOBS_DIR = join(dir, "other");
+    let id: string;
+    try {
+      id = await pending;
+    } finally {
+      process.env.FLEETJOBS_DIR = join(dir, "store");
+    }
+    expect(await wait(id)).toBe(0);
+  });
+
+  it("follows an equal call, and runs one that sets another value in a variable", async () => {
+    await config({ heavy: 2 });
+    const argv = ["sh", "-c", 'sleep 0.3; echo "$ROWS_N"'];
+    process.env.ROWS_N = "9000";
+    const firstCall = submit(argv, { cwd: dir });
+    const equalCall = submit(argv, { cwd: dir });
+    process.env.ROWS_N = "12000";
+    const secondCall = submit(argv, { cwd: dir });
+    delete process.env.ROWS_N;
+    const [first, equal, second] = await Promise.all([firstCall, equalCall, secondCall]);
+    expect(equal).toBe(first);
+    expect(second).not.toBe(first);
+    await Promise.all([wait(first), wait(second)]);
+    expect(await readFile(join(jobDir(first), "stdout"), "utf8")).toBe("9000\n");
+    expect(await readFile(join(jobDir(second), "stdout"), "utf8")).toBe("12000\n");
+  });
+
+  it("keeps a submitted job that nobody waits for until it runs", async () => {
+    process.env.FLEETJOBS_ABANDON = "0.2";
+    const submitted = await submit(["sh", "-c", "exit 3"], { cwd: dir });
+    // Long enough to come back for the next job before it is given up.
+    process.env.FLEETJOBS_ABANDON = "1";
+    const killed = await submit(["sh", "-c", "exit 4"], { cwd: dir, blocking: true });
+    // The caller comes back with `fj submit` after its `fj <cmd>` was killed.
+    expect(await submit(["sh", "-c", "exit 4"], { cwd: dir })).toBe(killed);
+    await sleep(2500);
+    const states = Object.fromEntries((await status()).map((j) => [j.id, j.state]));
+    expect(states).toEqual({ [submitted]: "queued", [killed]: "queued" });
+    await config({ heavy: 2 });
+    expect(await Promise.all([wait(submitted), wait(killed)])).toEqual([3, 4]);
+  }, 15_000);
+
+  it("keeps a job when a waiter arrives while expiration waits for the lock", async () => {
+    const queued = job({ blocking: true, state: "queued" });
+    await ensureStore();
+    const { expired, stop } = await withLock(async () => {
+      const expired = abandonIfIdle(queued, 600, {});
+      return { expired, stop: await addWaiter(queued.id) };
+    });
+    try {
+      expect(await expired).toBe("watched");
+    } finally {
+      await stop();
+    }
+  });
+
+  it("honors a submission holding the queue lock when a blocking job expires", async () => {
+    const queued = job({ blocking: true, state: "queued" });
+    await ensureStore();
+    await mkdir(jobDir(queued.id));
+    await setKey(queued.key, queued.id);
+    let expired: ReturnType<typeof abandonIfIdle>;
+    await withLock(async () => {
+      expired = abandonIfIdle(queued, 600, {});
+      await markSubmitted(queued.id);
+    });
+    expect(await expired!).toBe(false);
+    const day = 24 * 3600;
+    const env = { FLEETJOBS_ABANDON: String(2 * day) };
+    expect(await abandonIfIdle(queued, day - 1, env)).toBe(false);
+    expect(await abandonIfIdle(queued, day, env)).toBe(true);
+  });
+
+  it("gives up a blocking job after 10 minutes and a submitted one after a day", async () => {
+    await ensureStore();
     const blocking = job({ blocking: true });
-    expect(abandoned(blocking, 599, {})).toBe(false);
-    expect(abandoned(blocking, 600, {})).toBe(true);
-    expect(abandoned(job(), 3599, {})).toBe(false);
-    expect(abandoned(job(), 3600, {})).toBe(true);
+    expect(await abandonIfIdle(blocking, 599, {})).toBe(false);
+    expect(await abandonIfIdle(blocking, 600, {})).toBe(true);
+    const day = 24 * 3600;
+    expect(await abandonIfIdle(job(), day - 1, { FLEETJOBS_ABANDON: "1" })).toBe(false);
+    expect(await abandonIfIdle(job(), day, {})).toBe(true);
   });
 
   it.skipIf(process.getuid?.() === 0)(

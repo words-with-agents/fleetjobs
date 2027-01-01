@@ -39,9 +39,10 @@ it("prints usage for --help", async () => {
   }
   expect(text).toContain("fj submit");
   expect(text).toContain("FLEETJOBS_NIGHT_RUN=1");
+  expect(text).toContain("FLEETJOBS_LOCAL=1 to keep it here");
   expect(text).toContain("retried once if memory frees up in time");
-  // The rule that drops a submitted job nobody waits for has to be where callers look first.
-  expect(text).toContain("leaves the queue with exit 75");
+  // How long a queued job is kept has to be where callers look first.
+  expect(text).toContain("A job from fj submit stays in the queue until it runs");
 });
 
 it("prints the version for --version alongside reader flags", async () => {

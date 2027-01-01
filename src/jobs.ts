@@ -5,31 +5,39 @@ import { closeSync, existsSync, openSync, readFileSync, realpathSync, statSync }
 import { mkdir, open, type FileHandle } from "node:fs/promises";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import type { Readable } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { callerEnv, eligibility, readRemoteConfig } from "./remote.ts";
 import { HEAVY_DEFAULT_SECONDS, queueLane } from "./policy.ts";
 import { JOB_SCHEMA, type Job, type Sinks } from "./schema.ts";
 import {
   addWaiter,
-  alive,
+  clearKey,
   configFile,
   ensureStore,
+  inStore,
   jobDir,
   jobKey,
   keyedJob,
   live,
   liveJobs,
   loggedSince,
+  markSubmitted,
   newId,
+  ORPHAN_KILL_SECONDS,
+  orphaned,
   readJob,
   setKey,
+  signalOrphan,
+  stopOverdue,
+  storeDir,
   withLock,
 } from "./store.ts";
 import { watchDir } from "./watch.ts";
 
 export interface SubmitOptions {
   cwd?: string;
-  /** The caller waits for the job; it leaves the queue after 10 minutes without a waiter, not 60. */
+  /** The caller waits for the job; it leaves the queue after 10 minutes without a waiter, not a day. */
   blocking?: boolean;
   lane?: Job["lane"];
   remote?: Job["remote"];
@@ -50,8 +58,12 @@ const RECENT_SECONDS = 600;
 const here = fileURLToPath(import.meta.url);
 const supervisor = join(dirname(here), `supervisor${extname(here)}`);
 
-function placementOf(argv: string[], cwd: string, override?: Job["remote"]) {
-  const env = process.env;
+function placementOf(
+  argv: string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  override?: Job["remote"],
+) {
   const remote: Job["remote"] =
     override ??
     (env.FLEETJOBS_LOCAL === "1" ? "never" : env.FLEETJOBS_REMOTE === "1" ? "any" : "auto");
@@ -59,12 +71,15 @@ function placementOf(argv: string[], cwd: string, override?: Job["remote"]) {
 }
 
 export async function canOffload(argv: string[], cwd: string): Promise<boolean> {
-  const placement = placementOf(argv, cwd);
+  const placement = placementOf(argv, cwd, process.env);
   if (placement.remote === "never") return false;
   return !("local" in eligibility(placement, await readRemoteConfig(configFile())));
 }
 
-/** Starts a job, or returns the live job with the same working directory and argv. */
+/** A longer setTimeout fires at once, which would stop the job as it starts. About 24 days. */
+const LONGEST_TIMER_SECONDS = 2_147_483;
+
+/** Starts a job, or returns the live job with the same working directory, argv and variables. */
 export async function submitJob(
   argv: string[],
   options: SubmitOptions = {},
@@ -73,11 +88,23 @@ export async function submitJob(
   // Let the filesystem follow symlinks before stepping up to a parent.
   const cwd = input.split(sep).includes("..") ? realpathSync.native(input) : resolve(input);
   const requested = options.lane ?? "heavy";
-  const limit = process.env.FLEETJOBS_MAX;
+  // The caller may change its environment while we wait for the queue lock.
+  const env = { ...process.env };
+  const limit = env.FLEETJOBS_MAX;
   const max =
-    limit === undefined ? (requested === "light" ? 300 : HEAVY_DEFAULT_SECONDS) : Number(limit);
+    limit === undefined
+      ? requested === "light"
+        ? 300
+        : HEAVY_DEFAULT_SECONDS
+      : Math.min(Number(limit), LONGEST_TIMER_SECONDS);
   const lane = queueLane(requested, max);
-  const key = jobKey(cwd, argv);
+  const placement = placementOf(argv, cwd, env, options.remote);
+  const secret = new Set(placement.secretEnv);
+  // A command run again with another value in a variable is another job, with its own result.
+  const key = jobKey(cwd, argv, {
+    ...placement.env,
+    ...Object.fromEntries(Object.entries(env).filter(([name]) => secret.has(name))),
+  });
   const worktree = worktreeOf(cwd);
   const repo = repoOf(worktree);
   const spec: Omit<Job, "owner"> = {
@@ -85,7 +112,7 @@ export async function submitJob(
     id: newId(),
     key,
     lane,
-    ...placementOf(argv, cwd, options.remote),
+    ...placement,
     class: "normal",
     worktree,
     ...(repo === undefined ? {} : { repo }),
@@ -95,18 +122,41 @@ export async function submitJob(
     submittedAt: Date.now() / 1000,
     attempts: [],
   };
-  await ensureStore();
-  // The lock stays held until the key is written, so an equal call that comes meanwhile follows.
-  return withLock(async () => {
-    const existing = await keyedJob(key);
-    if (existing !== undefined) return { job: existing, followed: true };
-    const job = await startSupervisor(spec);
-    await setKey(key, job.id);
-    return { job, followed: false };
+  const store = resolve(storeDir());
+  if (env.FLEETJOBS_DIR !== undefined) env.FLEETJOBS_DIR = store;
+  return inStore(store, async () => {
+    await ensureStore();
+    // The lock stays held until the key is written, so an equal call that comes meanwhile follows.
+    return withLock(async () => {
+      const existing = await keyedJob(key);
+      if (existing !== undefined) {
+        if (existing.blocking === true && options.blocking !== true)
+          await markSubmitted(existing.id);
+        return { job: existing, followed: true };
+      }
+      // First, because a job without a key takes no part in the queue.
+      await setKey(key, spec.id);
+      try {
+        await startSupervisor(spec, env);
+      } catch (error) {
+        await clearKey(key, spec.id);
+        throw error;
+      }
+      // Once ready, the supervisor needs its key even if the client cannot read the record.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const job = await readJob(spec.id);
+          if (!job) throw new Error(`Missing record for job ${spec.id}.`);
+          return { job, followed: false };
+        } catch (error) {
+          if (attempt === 2) throw error;
+        }
+      }
+    });
   });
 }
 
-async function startSupervisor(spec: Omit<Job, "owner">): Promise<Job> {
+async function startSupervisor(spec: Omit<Job, "owner">, env: NodeJS.ProcessEnv): Promise<void> {
   const dir = jobDir(spec.id);
   await mkdir(dir);
   const stdout = openSync(join(dir, "stdout"), "w");
@@ -121,6 +171,7 @@ async function startSupervisor(spec: Omit<Job, "owner">): Promise<Job> {
       ["-c", '"$@" &', "sh", process.execPath, supervisor, JSON.stringify(spec)],
       {
         cwd: spec.cwd,
+        env,
         detached: true,
         stdio: ["ignore", stdout, stderr, "pipe"],
       },
@@ -138,12 +189,10 @@ async function startSupervisor(spec: Omit<Job, "owner">): Promise<Job> {
   });
   pipe.destroy();
   child.unref();
-  const job = ready ? await readJob(spec.id) : undefined;
-  if (job === undefined)
+  if (!ready)
     throw new Error(
       `The supervisor for job ${spec.id} exited before it took the job; ${join(dir, "stderr")} says why.`,
     );
-  return job;
 }
 
 /** The nearest folder up from `cwd` that holds `.git`, which fair share counts usage by. */
@@ -195,6 +244,7 @@ export async function follow(id: string, output?: Sinks): Promise<number> {
   const unwatch = await addWaiter(id);
   // Watching starts before the first read, so no change slips between a read and the wait.
   const folder = watchDir(jobDir(id), FOLLOW_GAP_MS);
+  let told = false;
   try {
     if (output !== undefined) {
       for (const name of ["stdout", "stderr"] as const)
@@ -204,19 +254,30 @@ export async function follow(id: string, output?: Sinks): Promise<number> {
       const job = (await readJob(id))!;
       await pump();
       if (job.state === "done") return job.exit!;
-      if (!alive(job.owner)) {
-        // The owner may have written the final record just before it exited.
-        if ((await readJob(id))?.state === "done") continue;
+      if (!live(job)) {
+        // The owner may have published the command or its result while we pumped output.
+        const latest = await readJob(id);
+        if (latest !== undefined && (latest.state === "done" || live(latest))) continue;
         throw new Error(
-          `Job ${id} lost its supervisor (pid ${job.owner.pid}) before it ended, so it has no exit code.`,
+          `Job ${id} lost its supervisor (pid ${job.owner.pid}) before it saved a result, so it has no exit code.`,
         );
       }
+      if (!told && orphaned(job)) {
+        told = true;
+        output?.stderr(
+          Buffer.from(
+            `fleetjobs: job ${id} lost its supervisor, so its result will be lost. This waits until its command ends; run it again after that.\n`,
+          ),
+        );
+      }
+      stopOverdue(job);
       // A dead supervisor sends no event, so the wait is still bounded.
       await folder.next(FOLLOW_MS);
     }
   } finally {
     folder.close();
-    await Promise.all([unwatch(), ...streams.map(({ file }) => file.close())]);
+    // A dead waiter is ignored, and cleanup must not replace the command's exit.
+    await Promise.allSettled([unwatch(), ...streams.map(({ file }) => file.close())]);
   }
 }
 
@@ -231,10 +292,24 @@ export async function listJobs(): Promise<Job[]> {
   return jobs.sort((a, b) => a.submittedAt - b.submittedAt);
 }
 
-/** Asks the job's supervisor to stop it and resolves once the record is done. */
-export async function cancelJob(id: string): Promise<void> {
+/**
+ * Asks the job's supervisor to stop it and resolves once the record is done. Without a supervisor
+ * it stops the command itself, and resolves with a line that says so.
+ */
+export async function cancelJob(id: string): Promise<string | undefined> {
   const job = await readJob(id);
   if (job === undefined) throw new Error(`No job ${id}.`);
+  if (orphaned(job)) {
+    signalOrphan(job, "SIGTERM");
+    const killAt = Date.now() + ORPHAN_KILL_SECONDS * 1000;
+    while (orphaned(job)) {
+      if (Date.now() > killAt + ORPHAN_KILL_SECONDS * 1000)
+        throw new Error(`Could not confirm that job ${id} stopped after its supervisor died.`);
+      if (Date.now() > killAt) signalOrphan(job, "SIGKILL");
+      await sleep(100);
+    }
+    return `Job ${id} had lost its supervisor. Its command is stopped now, and it has no result.`;
+  }
   if (!live(job)) return;
   process.kill(job.owner.pid, "SIGINT");
   await follow(id);

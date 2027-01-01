@@ -11,14 +11,14 @@ Many agents share one machine. `fj` puts your command in a queue and runs it whe
 
 1. Run the command as `fj <cmd>`, for example `fj pnpm test` or `fj pnpm build`. Output streams as the job runs. Put fleetjobs flags before the command. In `fj pnpm test --json`, `--json` goes to `pnpm`. Add `--light` for a quick command such as lint or a single test file: `fj --light pnpm lint`.
 2. If your shell may give up before the job ends, queue it and come back:
-   - `fj submit <cmd>` prints a job id and returns at once. Start `fj wait <id>` soon after, in a background shell if the queue is long: a queued job that nobody waits for leaves the queue with exit `75` after 60 minutes (10 for a plain `fj <cmd>` whose shell gave up). A job that already runs is never dropped.
+   - `fj submit <cmd>` prints a job id and returns at once. The job stays in the queue until it runs, so run `fj wait <id>` whenever you want the result, within a day of its end. A plain `fj <cmd>` whose shell gave up leaves the queue with exit `75` after 10 minutes unless `fj wait <id>` picks it up. A job that already runs is never dropped.
    - `fj wait <id>` waits and returns the exit code. Run it again if it was interrupted: the job keeps running without it.
 3. Read the exit code and fleetjobs' messages on stderr. `0` means the call succeeded. A nonzero code can come from the command or from fleetjobs, even when it matches one of these fleetjobs outcomes:
    - `1`: a fleetjobs call failed, for example `fj wait` with an unknown job ID. Read the diagnostic.
    - `2`: the invocation is wrong. Read the `fix:` line if present.
    - `64`: fleetjobs refuses the command, such as `pnpm store prune` without `FLEETJOBS_MAINTENANCE` set.
    - `74`: the command passed on a host, but its files did not come back intact. The line names the file or the error.
-   - `75`: the job was dropped because nobody waited for it in time. Run it again.
+   - `75`: the job left the queue because nobody waited for it: 10 minutes for `fj <cmd>`, a day for `fj submit`. Run it again.
    - `124`: the job passed its time limit. If fleetjobs says `This machine showed pressure lately`, with the stalls of the last 5 minutes, the job may only have been slow: rerun it with the `FLEETJOBS_MAX` that line gives. Otherwise find out why it hangs before you raise `FLEETJOBS_MAX`.
    - `127`: the command was not found. Check its name and `PATH`.
    - `130`: the job was cancelled, or stopped with the session that started it (stderr says `was stopped from outside`). Run it again if you still need it.
@@ -33,7 +33,7 @@ With `--json` or `--format jsonl`, read the error from stderr when you omit the 
 Do not:
 
 - Pipe input into `fj`. Stdin is not passed to the job. `fj` warns when stdin is redirected from a non-empty file, but does not check pipes. Pass the command a file path or run it without `fj`.
-- Run the same command twice at once to speed it up. A second identical call from the same directory follows the first job. Files you changed after it started, and variables you set differently for the second call, are not in its result.
+- Run the same command twice at once to speed it up. A second identical call from the same directory, with the same variables set for it, follows the first job. Files you changed after it started are not in its result. A call that sets another value in a variable is its own job.
 - Wrap the command in `flock` to take turns with other agents. `fj` already queues it, and a job that waits for a lock holds a slot without working. A lock file outside the checkout also keeps the job on this machine.
 - Take a lock that other work shares, such as one emulator, before you call `fj`: it stays held while the job queues. Take it inside the job without waiting, and queue again while it is busy:
 
@@ -45,7 +45,7 @@ Do not:
   The second line returns the command's own exit code. `69` stands for a busy lock here: pick a code your command never returns. Each try queues again and nothing keeps the lock for it, so busier work can win it every time.
 
 - Start a dev server or watcher through `fj` or `fj submit` expecting it to queue. It runs at once, outside the queue, under a time limit.
-- Raise `FLEETJOBS_MAX` for a job that hangs, or before you have read the `done in … of … (n%)` line it prints: a job well under its limit needs another fix. The limit is 1200 seconds, 300 for `--light`, and `FLEETJOBS_MAX=0` removes it. A `--light` job with a limit over 1200 seconds, or none, waits in the heavy lane.
+- Raise `FLEETJOBS_MAX` for a job that hangs, or before you have read the `done in … of … (n%)` line it prints: a job well under its limit needs another fix. The limit is 1200 seconds, 300 for `--light`, and `FLEETJOBS_MAX=0` removes it. Values above 2147483 seconds count as 2147483. A `--light` job with a limit over 1200 seconds, or none, waits in the heavy lane.
 
 A second local job can wait despite free machine memory if the shared slice lacks room. See [Placement limits](https://fleetjobs.wordswithagents.com/guide/placement#limits).
 

@@ -21,7 +21,7 @@ export interface Job {
   env?: Record<string, string>;
   /** The names of the variables the caller set that look like secrets; their values stay here. */
   secretEnv?: string[];
-  /** Started by a blocking `fj <cmd>`, so it leaves the queue sooner when nobody waits. */
+  /** Started by a blocking `fj <cmd>`, so it leaves the queue when nobody waits. */
   blocking?: boolean;
   state: "queued" | "running" | "done";
   submittedAt: number;
@@ -38,6 +38,8 @@ export interface Job {
   slot?: string;
   exit?: number;
   owner: { pid: number; start: number };
+  /** The command's own process while it runs here. It goes on when its supervisor is killed. */
+  command?: { pid: number; start: number; scope?: string };
   attempts: { where: string; exit: number; seconds: number; why?: string }[];
   /** The seconds this job stood in the queue, by what the scheduler or this machine said held it. */
   waits?: Record<string, number>;
