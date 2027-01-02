@@ -5,8 +5,7 @@ on:
   push:
     branches:
       - main
-      # Release PRs created with GITHUB_TOKEN may not trigger pull_request workflows.
-      - "release/v*"
+      # Release commits publish through pull_request to avoid duplicate immutable previews.
   # Publishes a preview of any branch.
   workflow_dispatch:
 

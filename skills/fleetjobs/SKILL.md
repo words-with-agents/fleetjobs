@@ -28,7 +28,7 @@ Many agents share one machine. `fj` puts your command in a queue and runs it whe
 
    When the first line of `fj status` ends with `; slow: heavy has <n> queued, the oldest for <time>` (text output prints a warning that the lane is slow), a new job of that lane may wait as long as the oldest queued one: give your shell that much time, or use `fj submit` and `fj wait`.
 
-With `--json` or `--format jsonl`, read the error from stderr when you omit the command or `fj` refuses it or cannot find it. See the [CLI reference](https://fleetjobs.wordswithagents.com/reference/cli#exit-codes) for exit codes.
+With `--json` or `--format jsonl`, read the error from stderr when you omit the command or `fj` refuses it or cannot find it. Read `fj cancel --json` errors from stdout. Run `fj status` to check the job ID. See the [CLI reference](https://fleetjobs.wordswithagents.com/reference/cli#exit-codes) for exit codes.
 
 Do not:
 

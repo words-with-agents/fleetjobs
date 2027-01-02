@@ -338,6 +338,43 @@ describe("structured JSON failure output", () => {
     expect(missing.stdout).toBe("");
     expect(missing.stderr).toContain("fj-test-no-such-command");
   });
+
+  it("points callers without a job id at fj status on stdout", async () => {
+    const res = await captureMain(["cancel", "--json"]);
+    expect(res.code).toBe(2);
+    expect(res.stderr).toBe("");
+    expect(JSON.parse(res.stdout).error.message).toContain("fj status");
+  });
+
+  it("writes cancel --json failures to stdout and points unknown jobs at fj status", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "fleetjobs-"));
+    process.env.FLEETJOBS_DIR = dir;
+    try {
+      const jsonRes = await captureMain(["cancel", "no-such-job", "--json"]);
+      expect(jsonRes.code).toBe(1);
+      expect(jsonRes.stderr).toBe("");
+      expect(JSON.parse(jsonRes.stdout)).toMatchObject({
+        schema: "fleetjobs/result@1",
+        status: "failed",
+        error: { message: expect.stringContaining("fj status") },
+      });
+
+      const textRes = await captureMain(["cancel", "no-such-job", "--format", "text"]);
+      expect(textRes.code).toBe(1);
+      expect(textRes.stderr).toContain("fj status");
+    } finally {
+      delete process.env.FLEETJOBS_DIR;
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps --help lines within 80 columns", async () => {
+    const res = await captureMain(["--help"]);
+    expect(res.code).toBe(0);
+    for (const line of res.stdout.split("\n")) {
+      expect(line.length).toBeLessThanOrEqual(80);
+    }
+  });
 });
 
 describe("time against the limit", () => {

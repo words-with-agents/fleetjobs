@@ -298,7 +298,7 @@ export async function listJobs(): Promise<Job[]> {
  */
 export async function cancelJob(id: string): Promise<string | undefined> {
   const job = await readJob(id);
-  if (job === undefined) throw new Error(`No job ${id}.`);
+  if (job === undefined) throw new Error(`No job ${id}. Run fj status to list jobs.`);
   if (orphaned(job)) {
     signalOrphan(job, "SIGTERM");
     const killAt = Date.now() + ORPHAN_KILL_SECONDS * 1000;
