@@ -74,7 +74,7 @@ fj cancel <id>
 
 | Error | Exit | Message |
 | --- | --- | --- |
-| Unknown ID | `1` | `No job <id>.` |
+| Unknown ID | `1` | `No job <id>. Run fj status to list jobs.` |
 
 ## `fj status`
 
