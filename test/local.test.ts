@@ -23,6 +23,7 @@ import {
   admit,
   classify,
   crowdsStall,
+  expectedWait,
   isServer,
   localState,
   readLocalConfig,
@@ -368,6 +369,17 @@ describe("the scheduler's inputs", () => {
     expect(kept).toEqual([retry, oldest]);
     expect(usageFrom(kept, now)).toEqual(usageFrom(logged, now));
     expect(usageFrom(kept, now + 1)).toEqual({ retry: 10 });
+  });
+
+  it("expects a wait from the jobs ahead, not from what earlier jobs waited", () => {
+    // A burst just filled the lane: the jobs that started in the last hour waited 80 seconds.
+    const ran = (seconds: number): Job =>
+      done({ lane: "light", submittedAt: 820, startedAt: 900, endedAt: 900 + seconds }, seconds);
+    const logged = [ran(30), ran(90), done({ lane: "heavy", startedAt: 900, endedAt: 1900 }, 1000)];
+    expect(expectedWait(logged, "light", 1000, 52, 2)).toBe(1560);
+    expect(expectedWait(logged, "light", 1000, 0, 2)).toBe(0);
+    expect(expectedWait(logged, "light", 1000, 3, 0)).toBe(180);
+    expect(expectedWait(logged, "light", 4501, 52, 2)).toBeUndefined();
   });
 
   it("calls a job short after runs of 30 seconds or less and long after 15 minutes", () => {

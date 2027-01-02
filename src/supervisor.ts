@@ -14,11 +14,11 @@ import {
   crowdsStall,
   duration,
   elapsedText,
+  expectedWait,
   isServer,
   limitText,
   localState,
   readLocalConfig,
-  recentWait,
   runLocal,
   systemMachine,
   usageFrom,
@@ -177,8 +177,6 @@ async function usage(): Promise<QueueState["usage"]> {
 
 const history = await readHistory();
 job = { ...job, ...classify(job, history) };
-/** What the lane's jobs waited lately, read once: the first waiting line says it. */
-const usualWait = recentWait(history, job.lane, now());
 let mirror: Mirror | undefined;
 let trustId = "";
 let stays: string | undefined;
@@ -386,6 +384,8 @@ async function queueUp(keys: DirWatch): Promise<boolean> {
   let saidAt: number | undefined;
   /** The jobs of this lane the scheduler ranks before this one now; not the order they start in. */
   let ahead = 0;
+  /** The jobs of this lane that run now, here or on a host. */
+  let places = 0;
   /** Starts the job when the scheduler gives it a slot, or returns why it waits. */
   const look = async (announce: boolean): Promise<string | undefined> => {
     if (unsaved) {
@@ -438,6 +438,7 @@ async function queueUp(keys: DirWatch): Promise<boolean> {
       if (decision === undefined) return "the scheduler skipped it";
       const lanes = new Map(state.queued.map((j) => [j.id, j.lane]));
       ahead = decisions.slice(0, at).filter((d) => lanes.get(d.id) === job.lane).length;
+      places = running.filter((j) => j.lane === job.lane).length;
       if ("wait" in decision) {
         if (job.remote === "never") await shareWaits(decisions, state.now);
         return decision.wait;
@@ -533,10 +534,12 @@ async function queueUp(keys: DirWatch): Promise<boolean> {
     }
     const behind =
       ahead === 0 ? "" : `, behind ${ahead} other ${job.lane} job${ahead === 1 ? "" : "s"}`;
-    if (saidAt === undefined)
+    if (saidAt === undefined) {
+      const expected = expectedWait(history, job.lane, now(), ahead, places);
       say(
-        `job ${job.id} is waiting because ${reason}${behind}${stays === undefined ? "" : `, and it stays on this machine because ${stays}`}.${usualWait === undefined || usualWait < 60 ? "" : ` The ${job.lane} jobs that started in the last hour waited about ${duration(usualWait)}.`} If your shell gives up, \`fj wait ${job.id}\` picks it up again; \`fj status\` lists the queue.`,
+        `job ${job.id} is waiting because ${reason}${behind}${stays === undefined ? "" : `, and it stays on this machine because ${stays}`}.${expected === undefined || expected < 60 ? "" : ` At the time the ${job.lane} jobs of the last hour ran, expect about ${duration(expected)} in the queue.`} If your shell gives up, \`fj wait ${job.id}\` picks it up again; \`fj status\` lists the queue.`,
       );
+    }
     // The reason and the place in the queue change while a job waits, and a caller who reads only
     // the first line takes a slot's holder of an hour ago for the one that blocks it now.
     else if (announce)

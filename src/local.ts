@@ -192,15 +192,30 @@ function recent(logged: Job[], match: (job: Job) => boolean): number | undefined
 }
 
 /**
- * The median time the lane's jobs that started in the last hour spent in the queue, for the line a
- * waiting job prints. Undefined when none started.
+ * How long a job with `ahead` jobs of its lane before it should wait, for the line a waiting job
+ * prints: they share the `running` places the lane holds now, each for the mean time the lane's
+ * jobs that started in the last hour ran. The time those jobs waited says how the queue was when
+ * they were submitted, which is a minute or two for a queue that a burst just filled. Undefined
+ * when none ended.
  */
-export function recentWait(logged: Job[], lane: Job["lane"], now: number): number | undefined {
-  const waits = logged
-    .filter((j) => j.lane === lane && j.startedAt !== undefined && now - j.startedAt <= 3600)
-    .map((j) => j.startedAt! - j.submittedAt)
-    .sort((a, b) => a - b);
-  return waits[Math.floor((waits.length - 1) / 2)];
+export function expectedWait(
+  logged: Job[],
+  lane: Job["lane"],
+  now: number,
+  ahead: number,
+  running: number,
+): number | undefined {
+  const runs = logged.flatMap((j) =>
+    j.lane === lane &&
+    j.startedAt !== undefined &&
+    j.endedAt !== undefined &&
+    now - j.startedAt <= 3600
+      ? [j.endedAt - j.startedAt]
+      : [],
+  );
+  if (runs.length === 0) return undefined;
+  const mean = runs.reduce((sum, seconds) => sum + seconds, 0) / runs.length;
+  return (ahead * mean) / Math.max(running, 1);
 }
 
 /**
