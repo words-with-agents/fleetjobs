@@ -20,7 +20,7 @@ A host can lack a tool or file in its mirror, or pass what fails here. Fleetjobs
 | Fails for any other reason | Host exit code stands |
 | Passes | Stands; about 2% rerun locally as class `sample` while this machine is idle |
 
-Only `confirm` starts ahead of the queue, by 30 minutes; `sample` waits in normal order. After any rerun, the local exit code stands.
+Only `confirm` starts ahead of the queue, by 30 minutes; `sample` waits in normal order. After any rerun, the local exit code stands and stdout holds only the local run's output.
 
 A disagreement happens when host and local pass/fail outcomes differ, adding `1` to `disagreements`. What stays local for 24 hours depends on the direction:
 
