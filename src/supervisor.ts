@@ -274,6 +274,17 @@ function hold(chunk: Uint8Array): void {
   }
 }
 
+function discardHeld(): void {
+  if (held === undefined) return;
+  try {
+    closeSync(held);
+  } catch (error) {
+    // Delayed disk errors must not prevent a rerun or the final record.
+    warn(`Could not close host stdout: ${errorText(error)}`);
+  }
+  held = undefined;
+}
+
 while (await takeSlot()) {
   if (waited)
     say(
@@ -354,8 +365,7 @@ while (await takeSlot()) {
     );
     job = { ...requeued(job), remote: "never", class: again };
   }
-  if (held !== undefined) closeSync(held);
-  held = undefined;
+  discardHeld();
   ran = undefined;
   timedOut = false;
   queuedAt = now();
@@ -375,7 +385,7 @@ if (held !== undefined) {
     // Preserve the exit code even if the output file fills the disk.
     warn(`Could not publish host stdout: ${errorText(error)}`);
   } finally {
-    closeSync(held);
+    discardHeld();
   }
 }
 // A cancelled local confirmation must never inherit the remote attempt’s exit code.
