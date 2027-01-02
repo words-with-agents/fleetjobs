@@ -41,7 +41,7 @@ export interface WaitOptions {
 | `submit(argv, options?)` | `Promise<string>` | Queues `argv` and returns its ID; matching live `cwd` and `argv` returns that ID |
 | `wait(id, options?)` | `Promise<number>` | Streams `stdout`/`stderr` chunks from start if `options.output` is set; resolves to exit code; rejects if unknown or supervisor died |
 | `status()` | `Promise<Job[]>` | Queued, running, and last-10-minute finished jobs, oldest first |
-| `cancel(id)` | `Promise<void>` | Stops job and resolves once done; no-op if ended; rejects `No job <id>.` if unknown |
+| `cancel(id)` | `Promise<void>` | Stops job and resolves once done; no-op if ended; rejects `No job <id>. Run fj status to list jobs.` if unknown |
 
 ## `fleetjobs/schedule`
 

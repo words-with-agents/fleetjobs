@@ -20,34 +20,37 @@ import type { Job } from "./schema.ts";
 import { storeDir } from "./store.ts";
 import { version } from "./version.ts";
 
-const usage = `fleetjobs: runs your agents' builds and tests on whichever machine finishes them first.
+const usage = `fleetjobs: runs builds and tests where they finish first.
 
 Usage:
-  fj [--light] <cmd>            run a command, wait for it, return its exit code
-  fj submit [--light] <cmd>     queue a command and print its job id
-  fj wait <id>                  wait for a job and return its exit code
-  fj cancel <id>                stop a job
-  fj status [--json]            list queued, running and recent jobs
-  fj night [list|run]           list the night queue or run all queued and accepted jobs
+  fj [--light] <cmd>                  run a command, wait, return its exit code
+  fj submit [--light] <cmd>           queue a command and print its job id
+  fj wait <id>                        wait for a job and return its exit code
+  fj cancel <id> [--json]             stop a job
+  fj status [--json]                  list queued, running and recent jobs
+  fj night [list|run]                 list or run queued and accepted jobs
   fj night <accept|reject|show> <id>  manage one night job
-  fj replay [options] [--json]  run the scheduler over the job log
+  fj replay [options] [--json]        run the scheduler over the job log
 
-A job outlives the fleetjobs that started it: Ctrl-C cancels it, a killed fleetjobs leaves it
-running, and fj wait <id> picks it up again. Stdin is not passed to the job. A non-empty file
-redirected to stdin gets a warning; pipes are not checked.
+A job outlives the fleetjobs that started it: Ctrl-C cancels it, a killed
+fleetjobs leaves it running, and fj wait <id> picks it up again. Stdin is not
+passed to the job. A non-empty file redirected to stdin gets a warning; pipes
+are not checked.
 
-A job from fj submit stays in the queue until it runs, with or without fj wait <id>. One that no
-slot takes in a day leaves with exit 75. A queued fj <cmd> whose caller was killed leaves with exit
-75 after 10 minutes, or the seconds in FLEETJOBS_ABANDON. A job that already runs is never dropped.
+A job from fj submit stays in the queue until it runs, with or without
+fj wait <id>. One that no slot takes in a day leaves with exit 75. A queued
+fj <cmd> whose caller was killed leaves with exit 75 after 10 minutes, or the
+seconds in FLEETJOBS_ABANDON. A job that already runs is never dropped.
 
-A job killed for memory on this machine is retried once if memory frees up in time. If it does
-not, or the retry is killed too, the job is queued for the night (fj night). A dev server or
-watcher is neither retried nor queued. Start a job that must not run later with
-FLEETJOBS_NIGHT_RUN=1: a memory kill then ends it with exit 137, with no retry and no night run.
+A job killed for memory here is retried once if memory frees up in time. If
+not, or the retry is killed too, the job is queued for the night (fj night). A
+dev server or watcher is neither retried nor queued. Start a job that must not
+run later with FLEETJOBS_NIGHT_RUN=1: a memory kill then ends it with exit 137,
+with no retry and no night run.
 
-A build, test, typecheck or lint may run on another machine, in a copy of the checkout without
-node_modules, .git, .env files and what git ignores. Start a job that needs those files with
-FLEETJOBS_LOCAL=1 to keep it here.
+A build, test, typecheck or lint may run on another machine, in a copy of the
+checkout without node_modules, .git, .env files and what git ignores. Start a
+job that needs those files with FLEETJOBS_LOCAL=1 to keep it here.
 
 Options:
   --light          use the light lane
@@ -56,7 +59,7 @@ Options:
   --version        print the version
 
 Replay options:
-  --log <file>     job log to read, repeatable (default: current and rolled job logs)
+  --log <file>     job log to read, repeatable (default: current & rolled logs)
   --from <day>     first day to replay (YYYY-MM-DD)
   --to <day>       last day to replay (YYYY-MM-DD)
   --host <h:n>     host with n slots for the scheduler, repeatable
@@ -129,7 +132,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     argv: ownArgs,
     renderers: { json },
     // run, submit and wait print the job's output or id on stdout; fleetjobs' own lines go to stderr.
-    stderrOnly: name !== "status" && name !== "replay" && name !== "night",
+    stderrOnly: name !== "status" && name !== "replay" && name !== "night" && name !== "cancel",
   });
   try {
     // createOut saves a bad flag for out.end(), which may run after a job starts or never run.
@@ -254,6 +257,8 @@ async function night(out: Out, [sub = "list", ...ids]: string[]): Promise<number
 }
 
 function onlyId(positionals: string[], command: string): string {
+  if (command === "cancel" && positionals.length === 0)
+    throw usageError("fleetjobs cancel takes one job id. Run fj status to list jobs.");
   if (positionals.length !== 1) throw usageError(`fleetjobs ${command} takes one job id.`);
   return positionals[0]!;
 }
