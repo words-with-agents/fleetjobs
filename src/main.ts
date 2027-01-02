@@ -20,15 +20,15 @@ import type { Job } from "./schema.ts";
 import { storeDir } from "./store.ts";
 import { version } from "./version.ts";
 
-const usage = `fleetjobs: runs agents' builds and tests on the first free machine.
+const usage = `fleetjobs: runs builds and tests where they finish first.
 
 Usage:
   fj [--light] <cmd>                  run a command, wait, return its exit code
   fj submit [--light] <cmd>           queue a command and print its job id
   fj wait <id>                        wait for a job and return its exit code
-  fj cancel <id>                      stop a job
+  fj cancel <id> [--json]             stop a job
   fj status [--json]                  list queued, running and recent jobs
-  fj night [list|run]                 list the night queue or run accepted jobs
+  fj night [list|run]                 list or run queued and accepted jobs
   fj night <accept|reject|show> <id>  manage one night job
   fj replay [options] [--json]        run the scheduler over the job log
 
@@ -257,6 +257,8 @@ async function night(out: Out, [sub = "list", ...ids]: string[]): Promise<number
 }
 
 function onlyId(positionals: string[], command: string): string {
+  if (command === "cancel" && positionals.length === 0)
+    throw usageError("fleetjobs cancel takes one job id. Run fj status to list jobs.");
   if (positionals.length !== 1) throw usageError(`fleetjobs ${command} takes one job id.`);
   return positionals[0]!;
 }

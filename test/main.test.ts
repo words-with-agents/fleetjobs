@@ -339,6 +339,13 @@ describe("structured JSON failure output", () => {
     expect(missing.stderr).toContain("fj-test-no-such-command");
   });
 
+  it("points callers without a job id at fj status on stdout", async () => {
+    const res = await captureMain(["cancel", "--json"]);
+    expect(res.code).toBe(2);
+    expect(res.stderr).toBe("");
+    expect(JSON.parse(res.stdout).error.message).toContain("fj status");
+  });
+
   it("writes cancel --json failures to stdout and points unknown jobs at fj status", async () => {
     const dir = await mkdtemp(join(tmpdir(), "fleetjobs-"));
     process.env.FLEETJOBS_DIR = dir;
