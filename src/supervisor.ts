@@ -384,8 +384,8 @@ async function queueUp(keys: DirWatch): Promise<boolean> {
   let saidAt: number | undefined;
   /** The jobs of this lane the scheduler ranks before this one now; not the order they start in. */
   let ahead = 0;
-  /** The jobs of this lane that run now, here or on a host. */
-  let places = 0;
+  /** Keep the same snapshot for the backlog and the running jobs. */
+  let running: Job[] = [];
   /** Starts the job when the scheduler gives it a slot, or returns why it waits. */
   const look = async (announce: boolean): Promise<string | undefined> => {
     if (unsaved) {
@@ -409,7 +409,7 @@ async function queueUp(keys: DirWatch): Promise<boolean> {
         await setKey(job.key, job.id);
         jobs.push(job);
       }
-      const running = jobs.filter((j) => j.state === "running");
+      running = jobs.filter((j) => j.state === "running");
       const local = localState(machine.proc);
       // The scheduler counts time in milliseconds; records and usage are in seconds.
       const ms = (j: Job): Job => ({
@@ -438,7 +438,6 @@ async function queueUp(keys: DirWatch): Promise<boolean> {
       if (decision === undefined) return "the scheduler skipped it";
       const lanes = new Map(state.queued.map((j) => [j.id, j.lane]));
       ahead = decisions.slice(0, at).filter((d) => lanes.get(d.id) === job.lane).length;
-      places = running.filter((j) => j.lane === job.lane).length;
       if ("wait" in decision) {
         if (job.remote === "never") await shareWaits(decisions, state.now);
         return decision.wait;
@@ -535,7 +534,7 @@ async function queueUp(keys: DirWatch): Promise<boolean> {
     const behind =
       ahead === 0 ? "" : `, behind ${ahead} other ${job.lane} job${ahead === 1 ? "" : "s"}`;
     if (saidAt === undefined) {
-      const expected = expectedWait(history, job.lane, now(), ahead, places);
+      const expected = expectedWait(history, job.lane, now(), ahead, running);
       say(
         `job ${job.id} is waiting because ${reason}${behind}${stays === undefined ? "" : `, and it stays on this machine because ${stays}`}.${expected === undefined || expected < 60 ? "" : ` At the time the ${job.lane} jobs of the last hour ran, expect about ${duration(expected)} in the queue.`} If your shell gives up, \`fj wait ${job.id}\` picks it up again; \`fj status\` lists the queue.`,
       );

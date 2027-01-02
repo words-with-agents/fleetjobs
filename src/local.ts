@@ -193,7 +193,7 @@ function recent(logged: Job[], match: (job: Job) => boolean): number | undefined
 
 /**
  * How long a job with `ahead` jobs of its lane before it should wait, for the line a waiting job
- * prints: they share the `running` places the lane holds now, each for the mean time the lane's
+ * prints: they share the places the lane holds now, each for the mean time the lane's
  * jobs that started in the last hour ran. The time those jobs waited says how the queue was when
  * they were submitted, which is a minute or two for a queue that a burst just filled. Undefined
  * when none ended.
@@ -203,19 +203,18 @@ export function expectedWait(
   lane: Job["lane"],
   now: number,
   ahead: number,
-  running: number,
+  running: Job[],
 ): number | undefined {
+  // Dev servers and watchers bypass the queue. Remote runs have no local slot.
+  const usesLane = (j: Job) => j.lane === lane && (j.where !== "local" || j.slot !== undefined);
   const runs = logged.flatMap((j) =>
-    j.lane === lane &&
-    j.startedAt !== undefined &&
-    j.endedAt !== undefined &&
-    now - j.startedAt <= 3600
+    usesLane(j) && j.startedAt !== undefined && j.endedAt !== undefined && now - j.startedAt <= 3600
       ? [j.endedAt - j.startedAt]
       : [],
   );
   if (runs.length === 0) return undefined;
   const mean = runs.reduce((sum, seconds) => sum + seconds, 0) / runs.length;
-  return (ahead * mean) / Math.max(running, 1);
+  return (ahead * mean) / Math.max(running.filter(usesLane).length, 1);
 }
 
 /**
