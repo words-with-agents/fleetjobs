@@ -419,7 +419,7 @@ async function queueUp(keys: DirWatch): Promise<boolean> {
       });
       const state: QueueState = {
         now: Date.now(),
-        queued: jobs.filter((j) => j.state === "queued").map(ms),
+        queued: jobs.filter((j) => j.state === "queued" && !isServer(j.argv)).map(ms),
         running: running.map(ms),
         usage: await usage(),
         local,
