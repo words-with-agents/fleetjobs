@@ -34,7 +34,7 @@ Run `fj status` after the agent's first build to confirm it queued.
 
 ## Read fleetjobs output
 
-A job's stdout and stderr stay separate. Status lines from fleetjobs go to stderr with the `fleetjobs: ` prefix.
+A job's stdout and stderr stay separate. A job on a host streams stderr as it runs and prints stdout once its result stands, so stdout holds one run's output even when the job [reruns locally](/guide/trust). Status lines from fleetjobs go to stderr with the `fleetjobs: ` prefix.
 
 While a job is queued, `fleetjobs: job <id> is waiting because <reason>` says why and how many jobs of its lane rank before it now, and `still waits after <time>` repeats that every 5 minutes. Read the latest line: the reason and the count change, and the count is no start order.
 

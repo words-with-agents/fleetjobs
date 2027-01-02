@@ -253,6 +253,9 @@ async function save(): Promise<void> {
 const attempts: Job["attempts"] = [];
 /** The remote result that a local rerun is checked against. */
 let remote: { exit: number; environment: boolean } | undefined;
+// A host run's stdout waits here until its result stands: a run that repeats here would otherwise
+// leave two reports in one stream, and only the second belongs to the exit code.
+let held: Uint8Array[] = [];
 while (await takeSlot()) {
   if (waited)
     say(
@@ -291,7 +294,7 @@ while (await takeSlot()) {
     mirror: mirror!,
     transport: transportFor(host),
     out: {
-      stdout: (chunk) => void process.stdout.write(chunk),
+      stdout: (chunk) => void held.push(chunk),
       stderr: (chunk) => void process.stderr.write(chunk),
     },
     say,
@@ -333,11 +336,13 @@ while (await takeSlot()) {
     );
     job = { ...requeued(job), remote: "never", class: again };
   }
+  held = [];
   ran = undefined;
   timedOut = false;
   queuedAt = now();
   await save();
 }
+for (const chunk of held) process.stdout.write(chunk);
 // A cancelled local confirmation must never inherit the remote attempt’s exit code.
 await finish(cancelled ? CANCELLED : exit, attempts);
 process.exit(0);

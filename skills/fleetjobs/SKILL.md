@@ -9,7 +9,7 @@ description: Use when you run a build, test, typecheck or lint that takes more t
 
 Many agents share one machine. `fj` puts your command in a queue and runs it where there is room, so you don't slow the others and they don't slow you.
 
-1. Run the command as `fj <cmd>`, for example `fj pnpm test` or `fj pnpm build`. Output streams as the job runs. Put fleetjobs flags before the command. In `fj pnpm test --json`, `--json` goes to `pnpm`. Add `--light` for a quick command such as lint or a single test file: `fj --light pnpm lint`.
+1. Run the command as `fj <cmd>`, for example `fj pnpm test` or `fj pnpm build`. Output streams as the job runs; a job on a host prints its stdout when it ends. Put fleetjobs flags before the command. In `fj pnpm test --json`, `--json` goes to `pnpm`. Add `--light` for a quick command such as lint or a single test file: `fj --light pnpm lint`.
 2. If your shell may give up before the job ends, queue it and come back:
    - `fj submit <cmd>` prints a job id and returns at once. The job stays in the queue until it runs, so run `fj wait <id>` whenever you want the result, within a day of its end. A plain `fj <cmd>` whose shell gave up leaves the queue with exit `75` after 10 minutes unless `fj wait <id>` picks it up. A job that already runs is never dropped.
    - `fj wait <id>` waits and returns the exit code. Run it again if it was interrupted: the job keeps running without it.

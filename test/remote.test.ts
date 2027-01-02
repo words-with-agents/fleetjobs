@@ -1949,8 +1949,10 @@ describe("the supervisor with hosts", () => {
     expect(await readFile(join(repo(), "out.txt"), "utf8")).toBe("ok\n");
     const record = await readJob(id);
     expect(record).toMatchObject({ where: "h1", exit: 0, attempts: [{ where: "h1", exit: 0 }] });
-    const failing = await submit(["sh", "-c", "exit 5"], { cwd: repo(), remote: "any" });
+    const failing = await submit(["sh", "-c", "echo kept; exit 5"], { cwd: repo(), remote: "any" });
     expect(await wait(failing)).toBe(5);
+    expect(await readJob(failing)).toMatchObject({ where: "h1" });
+    expect(await readFile(join(dir, "store", "jobs", failing, "stdout"), "utf8")).toBe("kept\n");
   }, 20_000);
 
   it("keeps a command the host could not run here, although it fails here too", async () => {
@@ -2056,13 +2058,15 @@ describe("the supervisor with hosts", () => {
 
   it("reruns a job here when the host lacked something the job needs", async () => {
     await fastHost();
-    const id = await submit(["sh", "-c", "git status --short >/dev/null || exit 9; echo here"], {
-      cwd: repo(),
-      remote: "any",
-    });
+    const id = await submit(
+      ["sh", "-c", "echo report; git status --short >/dev/null || exit 9; echo here"],
+      { cwd: repo(), remote: "any" },
+    );
     expect(await wait(id), await readFile(join(dir, "store", "jobs", id, "stderr"), "utf8")).toBe(
       0,
     );
+    // The host printed `report` too, but only the run whose exit code stands may reach stdout.
+    expect(await readFile(join(dir, "store", "jobs", id, "stdout"), "utf8")).toBe("report\nhere\n");
     const record = await readJob(id);
     expect(record?.attempts.map((a) => [a.where, a.why])).toEqual([
       ["h1", "environment"],
