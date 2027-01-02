@@ -2,7 +2,7 @@
 // scheduler for a slot, runs the command and writes the final record and log line. Its stdout and
 // stderr are the job's files, opened by the client that started it; fd 3 tells that client the
 // record exists.
-import { closeSync, writeSync } from "node:fs";
+import { closeSync, openSync, readSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { createOut } from "readerly";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -40,6 +40,7 @@ import {
   checkSlot,
   endJob,
   errorCode,
+  jobDir,
   keyedJob,
   liveJobs,
   LockReleaseError,
@@ -253,9 +254,26 @@ async function save(): Promise<void> {
 const attempts: Job["attempts"] = [];
 /** The remote result that a local rerun is checked against. */
 let remote: { exit: number; environment: boolean } | undefined;
-// A host run's stdout waits here until its result stands: a run that repeats here would otherwise
-// leave two reports in one stream, and only the second belongs to the exit code.
-let held: Uint8Array[] = [];
+// Keep tentative reports off the heap. Unlink immediately so even a killed supervisor
+// releases the file, and publish through fd 1 because followers already opened stdout.
+let held: number | undefined;
+let outputFailed = false;
+function hold(chunk: Uint8Array): void {
+  if (outputFailed) return;
+  try {
+    if (held === undefined) {
+      const file = join(jobDir(job.id), "host-stdout");
+      held = openSync(file, "wx+", 0o600);
+      unlinkSync(file);
+    }
+    writeFileSync(held, chunk);
+  } catch (error) {
+    // A full disk must not cost the job its result.
+    outputFailed = true;
+    warn(`Could not save host stdout: ${errorText(error)}`);
+  }
+}
+
 while (await takeSlot()) {
   if (waited)
     say(
@@ -294,7 +312,7 @@ while (await takeSlot()) {
     mirror: mirror!,
     transport: transportFor(host),
     out: {
-      stdout: (chunk) => void held.push(chunk),
+      stdout: hold,
       stderr: (chunk) => void process.stderr.write(chunk),
     },
     say,
@@ -336,13 +354,30 @@ while (await takeSlot()) {
     );
     job = { ...requeued(job), remote: "never", class: again };
   }
-  held = [];
+  if (held !== undefined) closeSync(held);
+  held = undefined;
   ran = undefined;
   timedOut = false;
   queuedAt = now();
   await save();
 }
-for (const chunk of held) process.stdout.write(chunk);
+if (held !== undefined) {
+  try {
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    let offset = 0;
+    for (;;) {
+      const size = readSync(held, buffer, 0, buffer.length, offset);
+      if (!size) break;
+      writeFileSync(1, buffer.subarray(0, size));
+      offset += size;
+    }
+  } catch (error) {
+    // Preserve the exit code even if the output file fills the disk.
+    warn(`Could not publish host stdout: ${errorText(error)}`);
+  } finally {
+    closeSync(held);
+  }
+}
 // A cancelled local confirmation must never inherit the remote attempt’s exit code.
 await finish(cancelled ? CANCELLED : exit, attempts);
 process.exit(0);

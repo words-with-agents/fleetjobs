@@ -1949,10 +1949,15 @@ describe("the supervisor with hosts", () => {
     expect(await readFile(join(repo(), "out.txt"), "utf8")).toBe("ok\n");
     const record = await readJob(id);
     expect(record).toMatchObject({ where: "h1", exit: 0, attempts: [{ where: "h1", exit: 0 }] });
-    const failing = await submit(["sh", "-c", "echo kept; exit 5"], { cwd: repo(), remote: "any" });
+    const failing = await submit(["sh", "-c", "head -c 131073 /dev/zero; echo kept; exit 5"], {
+      cwd: repo(),
+      remote: "any",
+    });
     expect(await wait(failing)).toBe(5);
     expect(await readJob(failing)).toMatchObject({ where: "h1" });
-    expect(await readFile(join(dir, "store", "jobs", failing, "stdout"), "utf8")).toBe("kept\n");
+    expect(await readFile(join(dir, "store", "jobs", failing, "stdout"), "utf8")).toBe(
+      "\0".repeat(131073) + "kept\n",
+    );
   }, 20_000);
 
   it("keeps a command the host could not run here, although it fails here too", async () => {
